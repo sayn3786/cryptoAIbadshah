@@ -251,6 +251,33 @@ def clusters(book: Dict[str, list], prices: Dict[str, float]) -> Dict[str, Dict]
     return out
 
 
+# ── whale watch (owner, Nov 29 2026): display only ──────────────────────────
+WHALE_MIN_USD = 10_000_000.0  # positions at least this big (owner: the real whales are $10M+)
+WHALE_NEAR = 0.03             # liquidation within 3% of price (owner: whales sit 1-3% away)
+WHALE_TOP = 3                 # per coin
+
+
+def whales(book: Dict[str, list], prices: Dict[str, float], *, min_usd: float = WHALE_MIN_USD,
+           near: float = WHALE_NEAR, top: int = WHALE_TOP) -> Dict[str, List[Dict]]:
+    """Per coin: the big positions closest to liquidation, from the same
+    tracked wallets as the clusters. {sym: [{side, usd, entry, liq, dist_pct,
+    wallet}]}, nearest first. Information only, not tested."""
+    out: Dict[str, List[Dict]] = {}
+    for a, (_, pos) in (book or {}).items():
+        for sym, szi, liq, entry, usd in pos:
+            px = prices.get(sym)
+            if not px or usd < min_usd or liq <= 0:
+                continue
+            long = szi > 0
+            dist = (px - liq) / px if long else (liq - px) / px
+            if not (0 < dist <= near):
+                continue                       # past its level (stale read) or far away
+            out.setdefault(sym, []).append({"side": "long" if long else "short", "usd": round(usd),
+                                            "entry": entry, "liq": liq, "dist_pct": round(dist * 100, 2),
+                                            "wallet": a})
+    return {sym: sorted(v, key=lambda w: w["dist_pct"])[:top] for sym, v in out.items()}
+
+
 def _m(v: float) -> str:
     if v <= 0:
         return "none"
