@@ -49,3 +49,26 @@ def test_half_needs_z_and_n():
 
 def test_render():
     assert "no events" in hs.render_telegram({"halves": {}})
+
+
+def test_wedge_back_inside_flag_is_display_only():
+    import patterns as pt
+    import random
+    r = random.Random(7)
+    seen = 0
+    for seed in range(40):
+        r.seed(seed)
+        p, c = 100.0, []
+        for i in range(160):
+            o = p
+            p *= 1 + r.gauss(0, 0.03)
+            c.append({"timestamp": i * 86_400_000, "open": o, "high": max(o, p) * 1.01,
+                      "low": min(o, p) * 0.99, "close": p, "volume": 1000})
+        for t in pt.detect_triangles_wedges(c, "1D"):
+            assert "back_inside" in t
+            if t["back_inside"]:
+                seen += 1
+                assert t["confirmed"] and t["status"] != "failed"
+                last = c[-1]["close"]
+                assert (last < t["break_level"]) if t["direction"] == "bullish" else (last > t["break_level"])
+    assert seen >= 1                     # the path is exercised (4 cases on these seeds)

@@ -2228,7 +2228,19 @@ def _pattern_from_pivots(candles: List[Dict], hs, ls, tf_label: str,
         # invalidation renders without a second code path.
         failed_ts, failure_reason = invalidated_ts, invalidation_reason
 
+    # DISPLAY ONLY (owner, Nov 29 2026): a confirmed breakout whose price is
+    # back on the wrong side of the level it broke (BTC 1W wedge: broke ~70k,
+    # ran to ~88k, back at ~59k). The failure rule above is unchanged (it is
+    # what the track record was measured with); this only warns on the card.
+    back_inside = bool(
+        confirmed and bo_i is not None and direction in ("bullish", "bearish")
+        and ((direction == "bullish" and current_price < upper(bo_i))
+             or (direction == "bearish" and current_price > lower(bo_i))))
+
     return {
+        "back_inside": back_inside,
+        "break_level": (round(upper(bo_i) if direction == "bullish" else lower(bo_i), 8)
+                        if (bo_i is not None and direction in ("bullish", "bearish")) else None),
         "sweep":      sweep,          # spring / upthrust, or None
         "conflict":   None,           # set by _mark_conflicts when two fits disagree
         "type":       kind, "label": label, "direction": direction,

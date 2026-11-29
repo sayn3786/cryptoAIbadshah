@@ -2513,3 +2513,6 @@ html { overflow-x: hidden; }
 .pattern-hidden-note { margin: 8px 2px 2px; font-size: .76rem; color: var(--muted2, #94a3b8); }
 .pattern-toggle { margin-left: 4px; padding: 2px 9px; border-radius: 10px; font-size: .74rem; cursor: pointer;
   background: rgba(96, 165, 250, .12); color: #93c5fd; border: 1px solid rgba(96, 165, 250, .35); }
+
+/* a confirmed breakout whose price is back past the level it broke (display only) */
+.pattern-back-inside { color: #f5a524; font-weight: 600; }
