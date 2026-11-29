@@ -397,3 +397,18 @@ def test_record_report_flags_the_1d_resettled_figure():
            "by_tf": {"1D": {"tracker": t, "resettled": r}, "BW": empty, "1W": empty}}
     text = cr.render_telegram(res)
     assert "overstates 1D" in text and text.count("overstates") == 1
+
+
+def test_amd_business_days_only():
+    import amd_live as al
+    from datetime import datetime, timezone
+    ms = lambda y, m, d, h: int(datetime(y, m, d, h, tzinfo=timezone.utc).timestamp() * 1000)  # noqa: E731
+    assert al.business_day(ms(2026, 11, 27, 7))          # Friday
+    assert not al.business_day(ms(2026, 11, 28, 7))      # Saturday
+    assert not al.business_day(ms(2026, 11, 29, 7))      # Sunday
+    assert not al.business_day(ms(2026, 11, 30, 0))      # the 23:45-00:00 Sunday candle closes Mon 00:00
+    assert al.business_day(ms(2026, 11, 30, 0) + al.M15)  # Monday's first candle
+    bars = [{"timestamp": ms(2026, 11, 29, 6) + k * al.M15, "open": 1, "high": 1, "low": 1, "close": 1}
+            for k in range(4)]
+    now = int(bars[-1]["timestamp"]) + al.M15 + 1000
+    assert al.latest("BTC", bars, now) is None           # Sunday: never a setup

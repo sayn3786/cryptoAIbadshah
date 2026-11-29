@@ -22,6 +22,10 @@ the swing target or 1.5R), the scalp's max hold (24h) and its risk sizing
 ($10 at the stop) - instead of the fixed -10% / +15% of $50 margin, 4h.
 Trades opened before keep the levels and size they were booked with.
 
+Nov 29 2026 (owner): business days only - no new setups on a Saturday or
+Sunday (UTC), when London and New York are shut. Trades opened before keep
+running; the record's earlier trades include weekends.
+
 AMD_FORWARD=0 turns it off. Pure apart from the env switch; app.py does I/O.
 """
 from __future__ import annotations
@@ -142,6 +146,12 @@ def setups(sym: str, bars: Sequence[Dict], *, start_ms: int, end_h: int = LONDON
 
 # ── live: the setup on the latest close, paper levels ───────────────────────
 
+def business_day(ms: int) -> bool:
+    """Monday-Friday (UTC) of the candle that closes at `ms`."""
+    import datetime as _dt
+    return _dt.datetime.fromtimestamp((int(ms) - 1) / 1000, tz=_dt.timezone.utc).weekday() < 5
+
+
 def latest(sym: str, bars: Sequence[Dict], now_ms: int) -> Optional[Dict]:
     """The London AMD setup completed on the LAST closed candle (closed within
     the last 15 minutes), with paper levels, or None."""
@@ -150,6 +160,8 @@ def latest(sym: str, bars: Sequence[Dict], now_ms: int) -> Optional[Dict]:
     close_ms = int(bars[-1]["timestamp"]) + M15
     if not (0 <= now_ms - close_ms < M15):
         return None
+    if not business_day(close_ms):
+        return None                          # owner, Nov 29 2026: Mon-Fri only
     got = [s for s in setups(sym, bars, start_ms=close_ms) if s["slot_ms"] == close_ms]
     if not got:
         return None
