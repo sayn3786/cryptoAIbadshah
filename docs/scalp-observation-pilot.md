@@ -8,6 +8,16 @@ caller with an immutable `PilotScope`, one-hour maximum window, durable cohort
 claim, atomic post-protection flush and optional local status callback. It is
 not imported or constructed by any production caller or scheduler.
 
+Updated 2026-11-30: `_scalp_run` and `_scalp_hl` accept an explicit optional
+`observation_pilot`. The value is forwarded only when supplied. The book offers
+only new engine-market entries after its existing gates to `run_market`;
+the pilot then performs its own account/window/cohort admission. Limits, held
+positions, management, adds and flips are outside this observation path. The
+HTTP cron route supplies no pilot, and no environment variable constructs one.
+The tests exercise the real book, caller and capture with a synthetic executor,
+and verify that duplicate/failed observation admission preserves trade sizing
+and results. No live order, claim or persistence is performed by those tests.
+
 ## Release gate
 
 PR #481 code review completed without findings at `8a43719`; its test workflow
@@ -38,8 +48,9 @@ Before activation the owner and operator must record these concrete values:
 | Operator | One named operator observing completion; no concurrent instance |
 
 No address, credentials, scheduled start or slot has been selected here.
-The application does not construct a capture today. Scheduler-level selection
-and wiring still need review before activation. The inactive caller uses
+The application does not construct a capture today. Explicit forwarding is
+implemented; selecting and constructing an actual cohort still needs approval
+and review before activation. The inactive caller uses
 `kv.claim_durable` (Redis NX, no local-file fallback) to admit at most one
 capture per environment/account/symbol/slot across processes. The claim lives
 48 hours, longer than the whole one-hour window, and is never released or
@@ -137,6 +148,6 @@ in this pilot.
 Still pending: preview validation, merge/release decision, exact cohort values,
 production schema approval and separate collection approval.
 The caller is now implemented but remains unconnected;
-scheduler wiring and end-to-end review are pending. No Telegram delivery,
+real cohort configuration, deployed validation and end-to-end review are pending. No Telegram delivery,
 order placement, migration or
 collection activation is performed by this document or its tests.

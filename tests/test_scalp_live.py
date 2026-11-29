@@ -440,15 +440,27 @@ def test_blend_engine_triggers_and_sweep_only_adds_strength(monkeypatch):
     assert sl.mode() == "sweep_fvg"
 
 
-def test_blend_run_alerts_engine_scalps(app_mod, monkeypatch):
+@pytest.mark.parametrize("injected", [False, True])
+def test_blend_run_alerts_engine_scalps(app_mod, monkeypatch, injected):
     calls = []
-    monkeypatch.setattr(app_mod, "_scalp_hl", lambda s, now, **kw: calls.append(s) or {"ran": False})
+    received = []
+    def book(s, now, **kw):
+        calls.append(s)
+        received.append(kw)
+        return {"ran": False}
+    monkeypatch.setattr(app_mod, "_scalp_hl", book)
     h1 = [b(i, 1, 1, 1, 1) for i in range(sl.H1_WINDOW)]
     fetch = lambda sym, iv: padded() if iv == "15m" else h1                          # noqa: E731
     read = lambda w, tf, s: {"direction": "LONG", "strength": 80} if s == "ETH" else {}  # noqa
-    out = app_mod._scalp_run(NOW_B, fetch_fn=fetch, read_fn=read)
+    pilot = object()
+    kwargs = {"observation_pilot": pilot} if injected else {}
+    out = app_mod._scalp_run(NOW_B, fetch_fn=fetch, read_fn=read, **kwargs)
     assert out["new"] == 1 and calls[0][0]["kind"] == "engine"
     assert "15m 80 + sweep 10 + 1H 5 = 95" in app_mod._sent[0]
+    if injected:
+        assert received[0]["observation_pilot"] is pilot
+    else:
+        assert "observation_pilot" not in received[0]
 
 
 def _h1_bars(trend: bool):
@@ -473,12 +485,13 @@ def test_no_adx_filter_in_the_live_book(app_mod, monkeypatch):
     assert out["new"] == 1 and not any("ADX" in r for r in out["rejected"])
 
 
-def test_engine_scalp_opens_at_market_risk_sized(app_mod, hl_fake, monkeypatch):
+@pytest.mark.parametrize("pilot_mode", [None, "claimed", "duplicate", "claim_failed", "wrong_scope"])
+def test_engine_scalp_opens_at_market_risk_sized(app_mod, hl_fake, monkeypatch, pilot_mode):
     import hl_autoexec
     seen = {}
 
     def execute(signals, **kw):
-        seen.update(sig=signals[0], cfg=kw["cfg"])
+        seen.update(sig=signals[0], cfg=kw["cfg"], observed="open_fn" in kw)
         return {"results": [{"ok": True, "coin": "ETH", "mark_px": 103.1, "size": 2.4,
                              "notional_usd": 247.4, "exits_ok": True}]}
     monkeypatch.setattr(hl_autoexec, "execute", execute)
@@ -487,7 +500,33 @@ def test_engine_scalp_opens_at_market_risk_sized(app_mod, hl_fake, monkeypatch):
     setup = {"kind": "engine", "symbol": "ETH", "direction": "LONG", "strength": 80.0,
              "engine_strength": 80.0, "sweep_bonus": 0.0, "entry": 103.0, "limit": 103.0,
              "sl": 102.6, "target": 104.0, "rr": 2.5, "slot_ms": 7, "quality": GOOD_Q}
-    out = app_mod._scalp_hl([setup], H)
+    kwargs = {}
+    reports = []
+    if pilot_mode is not None:
+        from datetime import datetime, timedelta, timezone
+        from unittest.mock import Mock
+        import hashlib
+        import deploy_context
+        import kv
+        from scalp_observation_pilot import PilotCaller, PilotScope
+        address = "0x" + "1" * 40
+        monkeypatch.setattr(hl_account, "account_address", lambda: address)
+        monkeypatch.setattr(hl_account, "account_state", lambda: dict(
+            configured=True, env="testnet", address=address,
+            open_positions=[], account_value_usd=1000))
+        monkeypatch.setattr(deploy_context, "environment", lambda: "research")
+        claim = Mock(return_value=pilot_mode != "duplicate")
+        if pilot_mode == "claim_failed":
+            claim.side_effect = TimeoutError("synthetic claim failure")
+        monkeypatch.setattr(kv, "claim_durable", claim)
+        now = datetime.now(timezone.utc)
+        scope = PilotScope("research", hashlib.sha256(address.encode()).hexdigest(),
+                           "SOL" if pilot_mode == "wrong_scope" else "ETH", 7,
+                           now, now + timedelta(hours=1))
+        engine = Mock()
+        kwargs["observation_pilot"] = PilotCaller(
+            scope=scope, engine=engine, clock=lambda: now, report=reports.append)
+    out = app_mod._scalp_hl([setup], H, **kwargs)
     assert seen["sig"]["tp1"] == 104.0 and seen["sig"]["sl"] == 102.6 and seen["sig"]["entry"] == 103
     # $1 / 0.39% stop -> ~$256, capped at $25 x 10 = $250, rounded to the lot size
     assert 240 < seen["cfg"]["notional_usd"] <= 250 and seen["cfg"]["leverage"] == 10
@@ -495,6 +534,51 @@ def test_engine_scalp_opens_at_market_risk_sized(app_mod, hl_fake, monkeypatch):
     assert recs["ETH"]["state"] == "open" and recs["ETH"]["kind"] == "engine"
     assert any("opened ETH LONG 80 at market ($247 at 10x" in t for t in app_mod._sent)
     assert out["results"][0]["ok"]
+    assert seen["observed"] is (pilot_mode == "claimed")
+    if pilot_mode is not None:
+        engine.begin.assert_not_called()  # Synthetic executor emitted no events.
+        assert len(reports) == 1
+        assert reports[0]["admission"] == {
+            "claimed": "CLAIMED", "duplicate": "DUPLICATE",
+            "claim_failed": "ADMISSION_FAILED", "wrong_scope": "OUT_OF_SCOPE"}[pilot_mode]
+        assert claim.call_count == (0 if pilot_mode == "wrong_scope" else 1)
+
+
+@pytest.mark.parametrize("path", ["blocked", "held", "limit", "disarmed", "mainnet", "managed", "flip"])
+def test_book_never_offers_ineligible_or_limit_entries_to_pilot(app_mod, hl_fake, monkeypatch, path):
+    from unittest.mock import Mock
+    import hl_account
+    import hl_execution
+    pilot = Mock()
+    setup = _setup("ETH") | dict(kind="engine", entry=10, strength=80)
+    if path == "blocked":
+        monkeypatch.setattr(app_mod, "_scalp_gate", lambda *a, **kw: ("SYNTHETIC_BLOCK", {}, None))
+    if path == "held":
+        hl_fake["positions"] = [dict(coin="ETH", side="long", entry_px=10)]
+    if path == "limit":
+        setup.pop("kind")
+    if path == "disarmed":
+        monkeypatch.setattr(hl_execution, "arm_status", lambda: {"armed": False})
+    if path == "mainnet":
+        monkeypatch.setattr(hl_account, "_env", lambda env=None: "mainnet")
+    if path in ("managed", "flip"):
+        app_mod._scalp_save({"ETH": rec(state="open", opened_ms=H)})
+        hl_fake["positions"] = [dict(coin="ETH", side="long", entry_px=100)]
+        if path == "flip":
+            setup["direction"] = "SHORT"
+        handler = Mock(return_value=dict(ok=False, reason="SYNTHETIC_MANAGEMENT"))
+        monkeypatch.setattr(app_mod, "_scalp_flip" if path == "flip" else "_scalp_update", handler)
+    result = app_mod._scalp_hl([setup], H, observation_pilot=pilot)
+    pilot.run_market.assert_not_called()
+    assert result.get("error") is None
+    if path == "blocked":
+        assert result["results"][0]["reason"] == "SYNTHETIC_BLOCK"
+    if path == "held":
+        assert result["results"][0]["reason"] == "POSITION_EXISTS"
+    if path == "limit":
+        assert len(hl_fake["sent"]) == 1
+    if path in ("managed", "flip"):
+        handler.assert_called_once()
 
 
 
