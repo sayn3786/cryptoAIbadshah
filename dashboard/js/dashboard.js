@@ -11,7 +11,7 @@
 
    The old single stamp read the query string and called itself "the build",
    which is the shell's answer to a question about the code.                  */
-const CODE_BUILD = '288';                 // bump with index.html's ?v= — tested
+const CODE_BUILD = '289';                 // bump with index.html's ?v= — tested
 const SHELL_BUILD = (() => {
   try {
     const src = (document.currentScript && document.currentScript.src) || '';
@@ -5343,7 +5343,12 @@ function renderTriangles(patterns, candles) {
       ? `❌ ${isVoid ? 'INVALIDATED' : 'FAILED'}${t.failure_reason ? ` — ${t.failure_reason}` : ''}${_failedWhen(t.failed_ts)}`
       : t.confirmed
         ? `✅ confirmed — broke ${t.breakout_dir === 'up' ? 'up' : 'down'}${_volTag(t.breakout_volume)}${_retestTag(t.retest)}` +
-          `${t.tracked ? ' · tracked until target or invalidation' : ''}`
+          `${t.tracked ? ' · tracked until target or invalidation' : ''}` +
+          (t.back_inside
+            ? `<br><span class="pattern-back-inside">⚠️ back inside — price is ${t.breakout_dir === 'up' ? 'below' : 'above'} ` +
+              `the $${p(t.break_level)} it broke; the breakout is being tested. The track record was measured ` +
+              `from the breakout close, not from here</span>`
+            : '')
         // A single close through the WRONG rail that was reclaimed is a spring
         // (below support) or an upthrust (above resistance) — a stop-run, and
         // classically a point FOR the pattern rather than against it.
