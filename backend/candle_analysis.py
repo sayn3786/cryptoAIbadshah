@@ -50,7 +50,7 @@ from patterns import (
     analyze_elliott_wave, detect_acc_eql_fvg_setup, detect_bos_streak,
     detect_choch, detect_equal_levels, detect_flags, detect_liquidity_grab,
     detect_liquidity_pools, detect_reversals, detect_sr_zones,
-    detect_trendline, detect_triangles_wedges, pick_dominant_flags,
+    detect_major_trendline, detect_trendline, detect_triangles_wedges, pick_dominant_flags,
     session_ranges, summarize_flag_diagnostics,
 )
 from signals import _swing_levels
@@ -108,7 +108,7 @@ CANDLE_DERIVED_KEYS = (
     "equal_levels", "bos_streak", "liquidity_pools", "session_ranges",
     "deep_swing_highs", "deep_swing_lows",
     "volume_spikes", "whale_activity",
-    "structure_candles", "structure_supertrend", "structure_trendline",
+    "structure_candles", "structure_supertrend", "structure_trendline", "major_trendline",
     "range_boxes", "order_blocks", "volume_profile",
     "market_cap",
 )
@@ -588,6 +588,8 @@ def build_candle_analysis(candles: List[Dict], timeframe: str, symbol: str, *,
         "structure_supertrend": structure_supertrend,
         "structure_trendline": detect_trendline(candles[-STRUCTURE_CHART_BARS:],
                                                 window=3),
+        # The hand-drawn-style MAJOR line over every fetched candle (display only).
+        "major_trendline": detect_major_trendline(candles),
 
         # External, threaded through rather than fetched. Present here because
         # it tiers ATR caps, stops, targets and leverage — the caller owns where
