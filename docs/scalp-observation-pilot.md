@@ -3,6 +3,11 @@
 Prepared 2026-11-28. Inactive. This is the scalp order journal pilot, separate
 from the account-info runner in `testnet-observation-pilot.md`.
 
+Updated 2026-11-29: `scalp_observation_pilot.PilotCaller` implements an explicit
+caller with an immutable `PilotScope`, one-hour maximum window, durable cohort
+claim, atomic post-protection flush and optional local status callback. It is
+not imported or constructed by any production caller or scheduler.
+
 ## Release gate
 
 PR #481 code review completed without findings at `8a43719`; its test workflow
@@ -33,10 +38,16 @@ Before activation the owner and operator must record these concrete values:
 | Operator | One named operator observing completion; no concurrent instance |
 
 No address, credentials, scheduled start or slot has been selected here.
-The application does not construct a capture today. Scheduler-level selection,
-cross-process single-use enforcement and operational status reporting still
-need a reviewed implementation before unattended activation. The single-use
-Python object alone cannot enforce one capture across serverless invocations.
+The application does not construct a capture today. Scheduler-level selection
+and wiring still need review before activation. The inactive caller uses
+`kv.claim_durable` (Redis NX, no local-file fallback) to admit at most one
+capture per environment/account/symbol/slot across processes. The claim lives
+48 hours, longer than the whole one-hour window, and is never released or
+retried. Changing the configured window does not change its key. Duplicate or
+failed admission preserves the original market workflow without observation;
+this claim is not a trade deduplication mechanism. A claim consumed by a crash
+or rejected workflow is not reusable. Redis loss/eviction is outside this
+guarantee; use the reviewed durable store and stop the pilot on store incidents.
 
 ## Schema approval and verification
 
@@ -54,6 +65,17 @@ workflow, including emergency protection, must remain inside that call.
 Supply a fresh testnet account snapshot and the reviewed fixed scope. The
 scope check verifies configuration consistency; independently verify venue
 account identity before approving collection.
+
+`PilotCaller.run_market(market, setup, acct=acct, **kwargs)` supplies that capture
+to the existing market function only after checking the configured deployment,
+network, account, symbol, slot and window. It rechecks scope after the durable
+claim. Capture itself rechecks account/window before observed sends. Construct
+the caller only with an explicit reviewed engine; construction performs no I/O.
+The optional report callback runs after the workflow and receives only
+`admission`, `flush_status` and `event_count`. Its failure cannot replace the
+workflow result/exception. `event_count` counts events handed to flush, not
+committed rows; FAILED may have an ambiguous commit outcome. This callback is
+not a durable completion ledger or a Telegram notifier.
 
 The flush callback must have this transaction shape (illustration only;
 not connected to a scheduler, engine or exchange):
@@ -113,6 +135,8 @@ in this pilot.
 ## Approval boundary
 
 Still pending: preview validation, merge/release decision, exact cohort values,
-operational caller implementation, production schema approval and separate
-collection approval. No Telegram delivery, order placement, migration or
+production schema approval and separate collection approval.
+The caller is now implemented but remains unconnected;
+scheduler wiring and end-to-end review are pending. No Telegram delivery,
+order placement, migration or
 collection activation is performed by this document or its tests.
