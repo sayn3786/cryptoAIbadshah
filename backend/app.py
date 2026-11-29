@@ -7663,10 +7663,18 @@ def _scalp_size(sym, coin, setup, *, acct, table, recs):
 
 
 def _scalp_market(setup, *, acct, table, recs, now_ms, orders=None,
-                  observation_order_functions=None) -> dict:
+                  observation_order_functions=None, observation_capture=None) -> dict:
     """An engine-triggered scalp: a MARKET open through hl_autoexec.execute
     (stale-entry guard against the 15m close, exact-once id, the structure stop
     and target attached right after the fill), risk-sized. Never raises."""
+    # Explicit injection only. Keep the entire workflow, including emergency
+    # protection, inside run so journal persistence cannot precede protection.
+    if observation_capture is not None:
+        return observation_capture.run(
+            lambda wrappers: _scalp_market(
+                setup, acct=acct, table=table, recs=recs, now_ms=now_ms,
+                orders=orders, observation_order_functions=wrappers),
+            account_state=acct)
     import scalp_live as _sl
     import hl_autoexec as _ax
     import hl_exchange as _he
@@ -8254,7 +8262,7 @@ def _scalp_gate(setup, *, memory, batch, mids, table, now_ms, heat=None) -> tupl
     return why, {"live": live, "quality": q}, risk
 
 
-def _scalp_hl(setups, now_ms, reads=None) -> dict:
+def _scalp_hl(setups, now_ms, reads=None, *, observation_pilot=None) -> dict:
     """Manage the running scalps (cancel stale entries, promote fills, time out,
     settle and remember how each ended), then take NEW entries from the RANKED
     setups within the book's limits (scalp_guard): per candle, per direction,
@@ -8480,8 +8488,15 @@ def _scalp_hl(setups, now_ms, reads=None) -> dict:
                     continue
                 try:
                     place = _scalp_market if s.get("kind") == "engine" else _scalp_place
-                    r = place(s, acct=acct, table=table, recs=recs, now_ms=now_ms,
-                              orders=orders)
+                    # Explicit injection only, after all existing admission gates.
+                    # Limits, adds, flips and manager actions keep their own paths.
+                    if observation_pilot is not None and s.get("kind") == "engine":
+                        r = observation_pilot.run_market(
+                            place, s, acct=acct, table=table, recs=recs,
+                            now_ms=now_ms, orders=orders)
+                    else:
+                        r = place(s, acct=acct, table=table, recs=recs, now_ms=now_ms,
+                                  orders=orders)
                 except Exception as exc:
                     r = {"symbol": s["symbol"], "ok": False, "reason": "ERROR",
                          "error": type(exc).__name__}
@@ -8561,7 +8576,7 @@ def _scalp_why_not(new, hl) -> str:
     return ("🚦 Alerted but NOT traded:\n" + "\n".join(lines)) if lines else ""
 
 
-def _scalp_run(now_ms=None, *, fetch_fn=None, read_fn=None) -> dict:
+def _scalp_run(now_ms=None, *, fetch_fn=None, read_fn=None, observation_pilot=None) -> dict:
     """One 15m pass of the sweep -> FVG scalp book: find setups completed on
     the latest close with the 1H read agreeing, alert them privately, run the
     HL book. Never raises."""
@@ -8661,7 +8676,9 @@ def _scalp_run(now_ms=None, *, fetch_fn=None, read_fn=None) -> dict:
             pass
     if new:
         _scalp_private(_sl.message(new, auto=_sl.auto_enabled()))
-    hl = _scalp_hl(new, now_ms, reads=reads)
+    pilot_kwargs = ({"observation_pilot": observation_pilot}
+                    if observation_pilot is not None else {})
+    hl = _scalp_hl(new, now_ms, reads=reads, **pilot_kwargs)
     if new:
         why_not = _scalp_why_not(new, hl)
         if why_not:
