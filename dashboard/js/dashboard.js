@@ -1010,12 +1010,12 @@ async function renderHlLiq(sym) {
     if (!c || (!(c.above || []).length && !(c.below || []).length)) { el.style.display = 'none'; return; }
     const m = v => v >= 1e9 ? `$${(v / 1e9).toFixed(2)}B` : v >= 1e6 ? `$${(v / 1e6).toFixed(1)}M` : `$${Math.round(v / 1e3)}K`;
     const px = v => v >= 100 ? `$${Math.round(v).toLocaleString('en-US')}` : `$${(+v).toPrecision(4)}`;
-    // 🐋 Whale watch (owner, Nov 29 2026): the $1M+ positions of the same tracked
-    // wallets that sit within 10% of their liquidation, nearest first. Public
+    // 🐋 Whale watch (owner, Nov 29 2026): the $10M+ positions of the same tracked
+    // wallets that sit within 3% of their liquidation, nearest first. Public
     // on-chain data; information only, not tested.
     const short = a => `${String(a).slice(0, 6)}…${String(a).slice(-4)}`;
     const whales = wh.length
-      ? `<div style="margin-top:8px;font-weight:600">🐋 Whale watch <span style="font-weight:400;font-size:11px;opacity:.7">$1M+ positions within 10% of liquidation</span></div>` +
+      ? `<div style="margin-top:8px;font-weight:600">🐋 Whale watch <span style="font-weight:400;font-size:11px;opacity:.7">$10M+ positions within 3% of liquidation</span></div>` +
         `<div style="font-size:12px;line-height:1.5">` + wh.map(w =>
           `<span class="${w.side === 'long' ? 'bullish' : 'bearish'}">${w.side === 'long' ? '▲ long' : '▼ short'} ` +
           `${m(w.usd)} · entry ${px(w.entry)} · liq ${px(w.liq)} (${w.dist_pct.toFixed(1)}% away)</span> ` +

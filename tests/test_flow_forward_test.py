@@ -65,11 +65,11 @@ def test_flush_direction_follows_the_move():
 
 def test_whales_nearest_big_positions_first():
     import hl_liq_levels as hq
-    book = {"0xaaa": [0, [["BTC", 10.0, 57000.0, 59500.0, 5_000_000],      # long, 4.2% away
-                          ["BTC", -5.0, 60500.0, 59000.0, 2_000_000]]],   # short, 0.8% away
-            "0xbbb": [0, [["BTC", 1.0, 50000.0, 59000.0, 500_000],        # too small
-                          ["BTC", 3.0, 40000.0, 59000.0, 9_000_000],      # 32% away: too far
-                          ["ETH", 1.0, 3100.0, 2900.0, 3_000_000]]]}      # long liq ABOVE price: stale
+    book = {"0xaaa": [0, [["BTC", 10.0, 58000.0, 59500.0, 50_000_000],     # long, 2.5% away
+                          ["BTC", -5.0, 60500.0, 59000.0, 20_000_000],    # short, 1.7% away
+                          ["BTC", 8.0, 57000.0, 59500.0, 40_000_000]]],   # long, 4.2% away: beyond 3%
+            "0xbbb": [0, [["BTC", 1.0, 59000.0, 59400.0, 5_000_000],      # under $10M
+                          ["ETH", 1.0, 3100.0, 2900.0, 30_000_000]]]}     # long liq ABOVE price: stale
     w = hq.whales(book, {"BTC": 59500.0, "ETH": 3000.0})
     assert [x["side"] for x in w["BTC"]] == ["short", "long"]
     assert w["BTC"][0]["dist_pct"] < 2 and "ETH" not in w

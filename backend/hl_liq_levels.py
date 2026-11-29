@@ -252,8 +252,8 @@ def clusters(book: Dict[str, list], prices: Dict[str, float]) -> Dict[str, Dict]
 
 
 # ── whale watch (owner, Nov 29 2026): display only ──────────────────────────
-WHALE_MIN_USD = 1_000_000.0   # positions at least this big
-WHALE_NEAR = 0.10             # liquidation within 10% of price
+WHALE_MIN_USD = 10_000_000.0  # positions at least this big (owner: the real whales are $10M+)
+WHALE_NEAR = 0.03             # liquidation within 3% of price (owner: whales sit 1-3% away)
 WHALE_TOP = 3                 # per coin
 
 
