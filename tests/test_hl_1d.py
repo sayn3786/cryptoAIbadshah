@@ -199,3 +199,23 @@ def test_default_risk_is_30(monkeypatch):
     assert h.cfg()["risk_usd"] == 30.0
     monkeypatch.setenv("HL_1D_RISK_USD", "10")
     assert h.cfg()["risk_usd"] == 10.0
+
+
+def test_record_counts_only_filled_trades_and_attaches_pnl():
+    book = {
+        "a": {"signal_id": "a", "coin": "ICP", "symbol": "ICP", "direction": "SHORT", "state": "closed",
+              "filled_ms": 1_000, "closed_ms": 9_000, "risk_usd": 30.0},
+        "b": {"signal_id": "b", "coin": "SOL", "symbol": "SOL", "direction": "LONG", "state": "cancelled",
+              "placed_ms": 0, "closed_ms": 5_000},                                  # never filled
+        "c": {"signal_id": "c", "coin": "ETH", "symbol": "ETH", "direction": "LONG", "state": "open",
+              "filled_ms": 2_000, "risk_usd": 30.0},
+    }
+    trades = [{"coin": "ICP", "side": "short", "closed_at": 8_000, "pnl_usd": 45.0, "exit_px": 4.1},
+              {"coin": "ICP", "side": "long", "closed_at": 8_500, "pnl_usd": -9.0}]   # wrong side: ignored
+    assert h.attach_pnl(book, trades) == 1
+    assert book["a"]["pnl_usd"] == 45.0 and book["a"]["r_mult"] == 1.5
+    rec = h.record(book)
+    assert rec["traded"] == 2 and rec["closed"] == 1 and rec["open"] == 1 and rec["not_filled"] == 1
+    assert rec["win_pct"] == 100.0 and rec["pnl_usd"] == 45.0
+    text = h.note("closed", {**book["a"], "reason": "stop or target on HL", "_record": rec})
+    assert "P&L $+45.00 (+1.50R)" in text and "1 picks never filled (not counted)" in text
