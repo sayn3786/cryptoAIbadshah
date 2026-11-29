@@ -11,7 +11,7 @@
 
    The old single stamp read the query string and called itself "the build",
    which is the shell's answer to a question about the code.                  */
-const CODE_BUILD = '290';                 // bump with index.html's ?v= — tested
+const CODE_BUILD = '291';                 // bump with index.html's ?v= — tested
 const SHELL_BUILD = (() => {
   try {
     const src = (document.currentScript && document.currentScript.src) || '';
@@ -1006,9 +1006,22 @@ async function renderHlLiq(sym) {
     const r = await fetch(`${API}/hl-liq?symbol=${sym}`);
     const d = r.ok ? await r.json() : {};
     const c = (d.coins || {})[sym];
+    const wh = ((d.whales || {})[sym] || []);
     if (!c || (!(c.above || []).length && !(c.below || []).length)) { el.style.display = 'none'; return; }
     const m = v => v >= 1e9 ? `$${(v / 1e9).toFixed(2)}B` : v >= 1e6 ? `$${(v / 1e6).toFixed(1)}M` : `$${Math.round(v / 1e3)}K`;
     const px = v => v >= 100 ? `$${Math.round(v).toLocaleString('en-US')}` : `$${(+v).toPrecision(4)}`;
+    // 🐋 Whale watch (owner, Nov 29 2026): the $1M+ positions of the same tracked
+    // wallets that sit within 10% of their liquidation, nearest first. Public
+    // on-chain data; information only, not tested.
+    const short = a => `${String(a).slice(0, 6)}…${String(a).slice(-4)}`;
+    const whales = wh.length
+      ? `<div style="margin-top:8px;font-weight:600">🐋 Whale watch <span style="font-weight:400;font-size:11px;opacity:.7">$1M+ positions within 10% of liquidation</span></div>` +
+        `<div style="font-size:12px;line-height:1.5">` + wh.map(w =>
+          `<span class="${w.side === 'long' ? 'bullish' : 'bearish'}">${w.side === 'long' ? '▲ long' : '▼ short'} ` +
+          `${m(w.usd)} · entry ${px(w.entry)} · liq ${px(w.liq)} (${w.dist_pct.toFixed(1)}% away)</span> ` +
+          `<a href="https://app.hyperliquid.xyz/explorer/address/${w.wallet}" target="_blank" rel="noopener" ` +
+          `style="font-size:11px;opacity:.7">${short(w.wallet)}</a>`).join('<br>') + `</div>`
+      : '';
     const row = (side, who, cls) => (c[side] || []).slice().sort((x, y) => y.usd - x.usd)
       .map(b => `<span class="${cls}">${who} ${m(b.usd)} @ ${px(b.px)} (${b.pct > 0 ? '+' : ''}${b.pct.toFixed(1)}%)</span>`)
       .join('<br>');
@@ -1018,7 +1031,8 @@ async function renderHlLiq(sym) {
       `<div style="font-size:12px;line-height:1.5">` +
       `${row('above', '▲ shorts', 'bullish')}${both ? '<br>' : ''}${row('below', '▼ longs', 'bearish')}</div>` +
       `<div style="font-size:11px;opacity:.7;margin-top:4px" title="Hyperliquid is on-chain, so these are the exact liquidation prices of real positions. Shorts above price get force-bought if price rises there; longs below get force-sold. Only Hyperliquid, and only its larger wallets. Not yet tested as a signal.">` +
-      `exact, Hyperliquid's larger wallets only · ${c.wallets} wallets${age != null ? ` · ${age} min ago` : ''} · information, not yet tested ⓘ</div>`;
+      `exact, Hyperliquid's larger wallets only · ${c.wallets} wallets${age != null ? ` · ${age} min ago` : ''} · information, not yet tested ⓘ</div>` +
+      whales;
     el.style.display = '';
   } catch (_) { el.style.display = 'none'; }
 }

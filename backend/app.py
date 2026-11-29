@@ -3754,7 +3754,7 @@ def _hlliq_run(*, post=None, leaderboard=None, budget_s: float = HLLIQ_BUDGET_S)
         except Exception:
             pass
         summary = {"ts": now, "wallets_tracked": len(wallets), "wallets_with_positions": len(book),
-                   "coins": _hq.clusters(book, mids)}
+                   "coins": _hq.clusters(book, mids), "whales": _hq.whales(book, mids)}
         _hlliq_set("wallets", {"wallets": wallets, "cursor": cursor, "leader_ts": lb_ts})
         _hlliq_set("positions", book)
         if mids:
@@ -3885,6 +3885,7 @@ def api_swiftedge():
     coins = s.get("coins") or {}
     return jsonify({"ts": s.get("ts"), "source": "swiftedge.uk (free API)",
                     "coins": ({sym: coins[sym]} if sym in coins else {}) if sym else coins,
+                    "whales": ({sym: (s.get("whales") or {}).get(sym, [])} if sym else (s.get("whales") or {})),
                     "note": "Third-party order flow; liquidation levels off Hyperliquid are "
                             "estimates. Information, not yet tested."})
 
@@ -3907,6 +3908,7 @@ def api_hl_liq():
     return jsonify({"ts": s.get("ts"), "wallets_tracked": s.get("wallets_tracked"),
                     "wallets_with_positions": s.get("wallets_with_positions"),
                     "coins": ({sym: coins[sym]} if sym in coins else {}) if sym else coins,
+                    "whales": ({sym: (s.get("whales") or {}).get(sym, [])} if sym else (s.get("whales") or {})),
                     "note": "Hyperliquid only: exact liquidation prices of its larger wallets' "
                             "positions. Information, not yet tested."})
 

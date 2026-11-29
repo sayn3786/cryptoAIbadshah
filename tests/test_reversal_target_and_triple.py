@@ -39,7 +39,7 @@ def test_not_reached_while_price_is_above_the_target():
 def test_the_card_shows_it():
     js = open(os.path.join(os.path.dirname(__file__), "..", "dashboard", "js", "dashboard.js")).read()
     assert "🎯 TARGET REACHED" in js and "🎯 Target hit" in js
-    assert "&& !pat.target_reached && pat.status !== 'failed')" in js       # no "tested edge" once played out
+    assert "&& !pat.target_reached && pat.status !== 'failed' && !ownSaysNo)" in js   # no "tested edge" once played out, or when its own record says chance (#493)
     assert "/^(peak|trough)\\d$/.test(p.role) ? String(++k)" in js
     assert "Track record with the pattern's own target" in js
 
