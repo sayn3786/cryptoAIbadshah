@@ -301,7 +301,61 @@ def note(kind: str, r: Dict[str, Any]) -> str:
                 f"${r['risk_usd']:g} at the stop{cap} · cancelled if not filled in 24h")
     if kind == "filled":
         return f"{head}: filled ~{_px(r.get('fill_px') or r['entry'])} · TP1/TP2 placed, a third each"
+    if r.get("pnl_usd") is not None:
+        rr = f" ({r['r_mult']:+.2f}R)" if r.get("r_mult") is not None else ""
+        rec = record_line(r.get("_record"))
+        return (f"{head}: closed ({r.get('reason')}) · P&L ${r['pnl_usd']:+,.2f}{rr}"
+                + (f"\n{rec}" if rec else ""))
     return f"{head}: {r.get('state')} ({r.get('reason')})"
+
+
+# ── the record of what was actually TRADED (owner, Nov 30 2026) ─────────────
+# Only picks whose order FILLED count (e.g. one day only ICP filled of five);
+# unfilled / cancelled picks are not trades. P&L is Hyperliquid's own: the
+# closed round trip rebuilt from the account's fills (hl_account.closed_trades),
+# fees included.
+
+def attach_pnl(book: Dict[str, Dict[str, Any]], trades: List[Dict[str, Any]]) -> int:
+    """Fill pnl_usd / exit_px / r_mult on closed records that have none yet,
+    from closed round trips on the same coin and side that closed after the
+    fill. In place; returns how many got one."""
+    used, n = set(), 0
+    for r in sorted(book.values(), key=lambda x: x.get("filled_ms") or 0):
+        if r.get("state") != "closed" or r.get("pnl_usd") is not None or not r.get("filled_ms"):
+            continue
+        side = "long" if r.get("direction") == "LONG" else "short"
+        cands = [t for t in trades if str(t.get("coin") or "").upper() == r["coin"] and t.get("side") == side
+                 and int(t.get("closed_at") or 0) >= int(r["filled_ms"]) - 60_000 and id(t) not in used]
+        if not cands:
+            continue
+        t = min(cands, key=lambda x: int(x.get("closed_at") or 0))
+        used.add(id(t))
+        r["pnl_usd"] = round(float(t.get("pnl_usd") or 0), 2)
+        r["exit_px"] = t.get("exit_px")
+        r["r_mult"] = round(r["pnl_usd"] / float(r["risk_usd"]), 2) if r.get("risk_usd") else None
+        n += 1
+    return n
+
+
+def record(book: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
+    """Only the picks that were actually traded (filled)."""
+    traded = [r for r in book.values() if r.get("filled_ms")]
+    done = [r for r in traded if r.get("pnl_usd") is not None]
+    pnl = [float(r["pnl_usd"]) for r in done]
+    rs = [float(r["r_mult"]) for r in done if r.get("r_mult") is not None]
+    return {"traded": len(traded), "open": sum(1 for r in traded if r.get("state") == "open"),
+            "closed": len(done), "wins": sum(1 for x in pnl if x > 0),
+            "win_pct": round(100 * sum(1 for x in pnl if x > 0) / len(pnl), 1) if pnl else None,
+            "pnl_usd": round(sum(pnl), 2), "avg_r": round(sum(rs) / len(rs), 2) if rs else None,
+            "not_filled": sum(1 for r in book.values() if r.get("state") == "cancelled" and not r.get("filled_ms"))}
+
+
+def record_line(rec: Optional[Dict[str, Any]]) -> str:
+    if not rec or not rec.get("closed"):
+        return ""
+    return (f"1D traded record: {rec['closed']} closed · win {rec['win_pct']}% · ${rec['pnl_usd']:+,.2f}"
+            + (f" · avg {rec['avg_r']:+.2f}R" if rec.get("avg_r") is not None else "")
+            + f" · {rec['open']} open · {rec['not_filled']} picks never filled (not counted)")
 
 
 def summary(book: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:

@@ -6852,10 +6852,37 @@ def _hl_1d_pass(now_ms=None) -> dict:
                 _kv.set_value(_hl_1d_key(), json.dumps(_h1.trim(book)), ttl_seconds=HL1D_TTL)
             except Exception:
                 res["errors"].append({"step": "save", "error": "KV"})
+            # P&L of the trades that closed (only FILLED picks count): Hyperliquid's
+            # own round trips from the account's fills, fees included.
+            need = [r for r in book.values() if r.get("state") == "closed" and r.get("pnl_usd") is None
+                    and r.get("filled_ms") and now_ms - int(r.get("closed_ms") or now_ms) <= 3 * 86_400_000]
+            if need:
+                try:
+                    start = min(int(r["filled_ms"]) for r in need) - 3_600_000
+                    fills = _ha.fills_paged(_ha.account_address(), start, env=_h1.ENV)
+                    if _h1.attach_pnl(book, _ha.closed_trades(fills, now_ms, days=10)):
+                        import kv as _kv
+                        _kv.set_value(_hl_1d_key(), json.dumps(_h1.trim(book)), ttl_seconds=HL1D_TTL)
+                except Exception:
+                    res["errors"].append({"step": "pnl", "error": "fills"})
             mng = hl_manage.run(env=_h1.ENV, evidence=False)
-        for kind in ("placed", "filled", "closed"):
+        rec = _h1.record(book)
+        for kind in ("placed", "filled"):
             for r in res[kind]:
-                _scalp_private(_h1.note(kind, r))
+                _scalp_private(_h1.note(kind, {**r, "_record": rec}))
+        for r in res["closed"]:
+            if r.get("pnl_usd") is None:              # cancelled, or the P&L comes a pass later
+                _scalp_private(_h1.note("closed", {**r, "_record": rec}))
+        # each traded close's P&L is said ONCE - now, or in a later pass when it arrives
+        for r in book.values():
+            if r.get("pnl_usd") is None or not r.get("signal_id"):
+                continue
+            try:
+                import kv as _kv
+                if _kv.claim(f"hl1d:pnl:{_deploy_env()}:{r['signal_id']}", ttl_seconds=30 * 86_400):
+                    _scalp_private(_h1.note("closed", {**r, "_record": rec}))
+            except Exception:
+                pass
         last = {"at": datetime.fromtimestamp(now_ms / 1000, timezone.utc).isoformat(timespec="seconds"),
                 "picks_today": [f"{p.get('symbol')} {p.get('direction')}" for p in picks],
                 "placed": len(res["placed"]), "skipped": res["skipped"], "errors": res["errors"],
@@ -6893,7 +6920,8 @@ def api_hl_1d():
     rows = sorted(book.values(), key=lambda r: r.get("placed_ms") or 0)[-60:]
     return jsonify({"gate": _h1.gate(), "config": _h1.cfg(), "network": _h1.ENV,
                     "account": _ha._mask(_h1.address()) if _h1.address() else None,
-                    "summary": _h1.summary(book), "last_pass": _hl_1d_last(), "trades": rows})
+                    "summary": _h1.summary(book), "record": _h1.record(book),
+                    "last_pass": _hl_1d_last(), "trades": rows})
 
 
 def _hl_1d_last():
