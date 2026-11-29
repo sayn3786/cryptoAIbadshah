@@ -73,3 +73,25 @@ def test_whales_nearest_big_positions_first():
     w = hq.whales(book, {"BTC": 59500.0, "ETH": 3000.0})
     assert [x["side"] for x in w["BTC"]] == ["short", "long"]
     assert w["BTC"][0]["dist_pct"] < 2 and "ETH" not in w
+
+
+def test_whale_alerts_once_and_seeded_quietly(monkeypatch):
+    import app
+    import kv
+    store = set()
+
+    def claim(k, ttl_seconds=None):
+        if k in store:
+            return False
+        store.add(k)
+        return True
+    monkeypatch.setattr(kv, "claim", claim)
+    sent = []
+    wm = {"BTC": [{"side": "short", "usd": 20_000_000, "entry": 59000.0, "liq": 60500.0, "dist_pct": 1.7,
+                   "wallet": "0x1f25aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaf925"}]}
+    assert app._hlliq_whale_alerts(wm, send=sent.append) == 0 and not sent        # first run: record only
+    wm2 = {"BTC": wm["BTC"] + [{"side": "long", "usd": 50_000_000, "entry": 59500.0, "liq": 58000.0,
+                                "dist_pct": 2.5, "wallet": "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}]}
+    assert app._hlliq_whale_alerts(wm2, send=sent.append) == 1                    # only the new one
+    assert len(sent) == 1 and "BTC LONG $50.0M" in sent[0] and "2.5% away" in sent[0]
+    assert app._hlliq_whale_alerts(wm2, send=sent.append) == 0                    # not again

@@ -3759,11 +3759,37 @@ def _hlliq_run(*, post=None, leaderboard=None, budget_s: float = HLLIQ_BUDGET_S)
         _hlliq_set("positions", book)
         if mids:
             _hlliq_set("summary", summary)
-        return {"ran": True, "wallets": len(wallets), "checked": checked, "errors": errors,
+        whale_alerts = _hlliq_whale_alerts(summary.get("whales") or {}) if mids else 0
+        return {"ran": True, "whale_alerts": whale_alerts, "wallets": len(wallets), "checked": checked,
+                "errors": errors,
                 "with_positions": len(book), "coins": len(summary["coins"]),
                 "new_traders": len(fresh), "leaderboard_error": lb_err}
     except Exception as exc:
         return {"ran": False, "error": type(exc).__name__}
+
+
+def _hlliq_whale_alerts(whale_map: dict, *, send=None) -> int:
+    """Private Telegram: each $10M+ position newly within 3% of liquidation,
+    once per wallet / coin / side a day. The first run after deploy only
+    records what is already there (no burst of old positions). Never raises."""
+    try:
+        import hl_liq_levels as _hq
+        import kv as _kv
+        env = _deploy_env()
+        claim = lambda k: _kv.claim(f"hlliq:whale:{env}:{k}", ttl_seconds=_hq.WHALE_ALERT_TTL_S)  # noqa: E731
+        seeded = _kv.claim(f"hlliq:whale_seeded:{env}", ttl_seconds=400 * 86_400)
+        fresh = _hq.new_whales(whale_map, claim)
+        if seeded:                      # True = this is the FIRST run: record only
+            return 0
+        send = send or _scalp_private
+        for sym, w in fresh[:_hq.WHALE_ALERT_MAX]:
+            send(_hq.whale_note(sym, w))
+        if len(fresh) > _hq.WHALE_ALERT_MAX:
+            send(f"🐋 … and {len(fresh) - _hq.WHALE_ALERT_MAX} more whale positions near liquidation "
+                 "(see Whale watch on each coin's page)")
+        return len(fresh)
+    except Exception:
+        return 0
 
 
 def _hlliq_log_close(day: str) -> None:

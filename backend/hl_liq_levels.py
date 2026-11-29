@@ -278,6 +278,29 @@ def whales(book: Dict[str, list], prices: Dict[str, float], *, min_usd: float = 
     return {sym: sorted(v, key=lambda w: w["dist_pct"])[:top] for sym, v in out.items()}
 
 
+WHALE_ALERT_TTL_S = 24 * 3600   # one alert per wallet / coin / side per day
+WHALE_ALERT_MAX = 5              # per run; the rest are summed in one line
+
+
+def whale_note(sym: str, w: Dict) -> str:
+    a = str(w["wallet"])
+    return (f"🐋 Whale near liquidation · {sym} {w['side'].upper()} {_m(w['usd'])}\n"
+            f"entry {_p(w['entry'])} · liquidation {_p(w['liq'])} ({w['dist_pct']:.1f}% away)\n"
+            f"wallet {a[:6]}…{a[-4:]} · https://app.hyperliquid.xyz/explorer/address/{a}\n"
+            "Hyperliquid, public on-chain data · information only, not tested")
+
+
+def new_whales(whale_map: Dict[str, List[Dict]], claim: Callable[[str], bool]) -> List[tuple]:
+    """[(sym, whale)] not alerted in the last day - `claim(key)` is a KV
+    set-if-absent that returns True the first time."""
+    out = []
+    for sym, ws in sorted((whale_map or {}).items()):
+        for w in ws:
+            if claim(f"{w['wallet']}:{sym}:{w['side']}"):
+                out.append((sym, w))
+    return out
+
+
 def _m(v: float) -> str:
     if v <= 0:
         return "none"
