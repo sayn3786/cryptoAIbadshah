@@ -11,7 +11,7 @@
 
    The old single stamp read the query string and called itself "the build",
    which is the shell's answer to a question about the code.                  */
-const CODE_BUILD = '291';                 // bump with index.html's ?v= — tested
+const CODE_BUILD = '292';                 // bump with index.html's ?v= — tested
 const SHELL_BUILD = (() => {
   try {
     const src = (document.currentScript && document.currentScript.src) || '';
@@ -123,6 +123,8 @@ function initCharts() {
   // (grey, dashed). Colours match the chart legend.
   S.trendlineSeries      = S.mainChart.addLineSeries({ ..._overlayOpts, color: '#ef4444', lineWidth: 3 });
   S.trendlineMacroSeries = S.mainChart.addLineSeries({ ..._overlayOpts, color: '#cbd5e1', lineWidth: 2, lineStyle: 2 });
+  // MAJOR = the hand-drawn-style line from the window's biggest swing (amber).
+  S.trendlineMajorSeries = S.mainChart.addLineSeries({ ..._overlayOpts, color: '#f59e0b', lineWidth: 2 });
 
   // EMA 50 (pink) and EMA 200 (yellow) — the 200 is the key dynamic S/R the
   // "200 EMA retest" play trades off. autoscale off so a far EMA200 can't
@@ -461,7 +463,8 @@ function renderAll(a) {
   renderPolymarket();
   renderSmartMoney(a.smart_money);
   renderMarketCap(a.market_cap);
-  renderMainChart(a.candles, a.fvgs, a.supertrend, a.ichimoku, a.btc_mining, a.symbol, a.trendline, a.sr_zones, a.ema_lines, a.htf_levels, a.fib);
+  renderMainChart(a.candles, a.fvgs, a.supertrend, a.ichimoku, a.btc_mining, a.symbol,
+                  { ...(a.trendline || {}), major: a.major_trendline }, a.sr_zones, a.ema_lines, a.htf_levels, a.fib);
   renderRSIChart(a.rsi_series, a.rsi_markers);
   renderCVDCharts(a.spot_cvd, a.agg_cvd || a.futures_cvd, a.futures_available);
   renderCVDDivergence(a.cvd_divergence);
@@ -1174,7 +1177,8 @@ function _toggleLayer(k) {
   // price-line overlays (FVG / swings / zones / HTF) honour the new state.
   const a = S.lastAnalysis;
   if (a) renderMainChart(a.candles, a.fvgs, a.supertrend, a.ichimoku, a.btc_mining,
-                         a.symbol, a.trendline, a.sr_zones, a.ema_lines, a.htf_levels, a.fib);
+                         a.symbol, { ...(a.trendline || {}), major: a.major_trendline }, a.sr_zones,
+                         a.ema_lines, a.htf_levels, a.fib);
 }
 
 function initLegendToggles() {
@@ -1383,6 +1387,35 @@ function renderMainChart(candles, fvgs, supertrend, ichimoku, btcMining, symbol,
   _drawTrend(S.trendlineMacroSeries, trendline?.macro, true);
   S.trendlineSeries.applyOptions({ visible: _layerVisible('trendline') });
   S.trendlineMacroSeries.applyOptions({ visible: _layerVisible('macro') });
+
+  // ── MAJOR trendline (owner, Nov 30 2026; display only) ───────────────────
+  // From the biggest swing in all the fetched candles (e.g. TAO's October top on
+  // 12H) through the later swing that touches it most - the line a trader draws
+  // by hand. It usually starts before the chart's first candle, so it is CLIPPED
+  // to that candle (its value there by the same slope): drawing the real anchor
+  // would stretch the time axis.
+  if (S.trendlineMajorSeries) {
+    const mj = trendline?.major;
+    if (mj?.anchor && mj?.end && unique.length) {
+      const ta = Math.floor(mj.anchor.timestamp / 1000), te = Math.floor(mj.end.timestamp / 1000);
+      const first = unique[0].time;
+      const val = tt => mj.anchor.value + (mj.end.value - mj.anchor.value) * (tt - ta) / ((te - ta) || 1);
+      const t0 = Math.max(ta, first);
+      const step = Math.max(1, Math.round(_barSec));
+      const pts = te > t0 ? [{ time: t0, value: val(t0) }, { time: te, value: mj.end.value }] : [];
+      for (let k = 1; pts.length && k <= PROJ_BARS; k++) pts.push({ time: te + k * step, value: val(te + k * step) });
+      const broke = mj.broken;
+      S.trendlineMajorSeries.applyOptions({
+        color: broke ? (broke === 'up' ? '#22c55e' : '#ef4444') : '#f59e0b',
+        lineStyle: broke ? 3 : 0,
+        title: `Major ${mj.type} ${mj.touches}x${broke ? ' (broken)' : ''}`,
+      });
+      S.trendlineMajorSeries.setData(pts);
+    } else {
+      S.trendlineMajorSeries.setData([]);
+    }
+    S.trendlineMajorSeries.applyOptions({ visible: _layerVisible('major') });
+  }
 
   // ── EMA 50 / EMA 200 lines ────────────────────────────────────────────────
   const _emaData = (arr) => (arr || [])

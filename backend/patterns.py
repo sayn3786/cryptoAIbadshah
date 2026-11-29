@@ -1328,6 +1328,68 @@ def detect_acc_eql_fvg_setup(candles: List[Dict], fvgs: List[Dict],
     return chosen
 
 
+MAJOR_PIVOT_WINDOW = 5      # a "big" swing: the extreme of 5 candles either side
+MAJOR_TOL = 0.01            # a touch = a swing within 1% of the line
+
+
+def detect_major_trendline(candles: List[Dict], window: int = MAJOR_PIVOT_WINDOW,
+                           tol: float = MAJOR_TOL) -> Optional[Dict]:
+    """The MAJOR trendline, drawn the way a trader does by hand (owner, Nov 30
+    2026) - DISPLAY ONLY, not used by any signal or pattern.
+
+    In a downtrend (the window's biggest swing high came before its biggest
+    swing low): from that swing HIGH through a later lower swing high, the one
+    giving the most touches (swing highs within 1% of the line), the longer
+    line on a tie. Wicks may poke through; a CLOSE more than 1% beyond the line
+    between its two anchors disqualifies it. An uptrend mirrors it from the
+    biggest swing low. Returns the line (same shape as detect_trendline's
+    sub-dicts plus "point2") or None."""
+    n = len(candles)
+    if n < window * 4:
+        return None
+    ph, pl = find_pivots(candles, window=window)
+    if not ph and not pl:
+        return None
+    top = max(ph, key=lambda p: p["price"]) if ph else None
+    bot = min(pl, key=lambda p: p["price"]) if pl else None
+    res = bot is None or (top is not None and top["index"] < bot["index"])   # only highs = a fall
+    A = top if res else bot
+    piv = ph if res else pl
+    if A["index"] > n * 0.9:
+        return None                                   # too recent to draw a line from
+    closes = [c["close"] for c in candles]
+    best = None
+    for B in piv:
+        if B["index"] <= A["index"] + window:
+            continue
+        if (B["price"] >= A["price"]) if res else (B["price"] <= A["price"]):
+            continue
+        slope = (B["price"] - A["price"]) / (B["index"] - A["index"])
+        at = lambda x: A["price"] + slope * (x - A["index"])   # noqa: E731
+        if any((closes[i] > at(i) * (1 + tol)) if res else (closes[i] < at(i) * (1 - tol))
+               for i in range(A["index"] + 1, B["index"])):
+            continue
+        touches = sum(1 for p in piv if p["index"] >= A["index"]
+                      and abs(p["price"] - at(p["index"])) / p["price"] <= tol)
+        key = (touches, B["index"])
+        if best is None or key > best[0]:
+            best = (key, B, slope)
+    if best is None:
+        return None
+    (touches, _), B, slope = best
+    now = A["price"] + slope * (n - 1 - A["index"])
+    cur = closes[-1]
+    buf = abs(now) * 0.0015
+    broken = ("up" if cur > now + buf else None) if res else ("down" if cur < now - buf else None)
+    return {"type": "resistance" if res else "support", "direction": "descending" if res else "ascending",
+            "scale": "major", "touches": touches,
+            "anchor": {"timestamp": A["timestamp"], "value": round(A["price"], 8)},
+            "point2": {"timestamp": B["timestamp"], "value": round(B["price"], 8)},
+            "end": {"timestamp": candles[-1]["timestamp"], "value": round(now, 8)},
+            "current_value": round(now, 8), "price": round(cur, 8),
+            "dist_pct": round((cur - now) / (now + 1e-9) * 100, 2), "broken": broken}
+
+
 def detect_trendline(candles: List[Dict], window: int = 3) -> Dict:
     """Two-scale auto-drawn diagonal trendlines.
 
