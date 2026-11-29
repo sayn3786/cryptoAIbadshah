@@ -11,7 +11,7 @@
 
    The old single stamp read the query string and called itself "the build",
    which is the shell's answer to a question about the code.                  */
-const CODE_BUILD = '289';                 // bump with index.html's ?v= — tested
+const CODE_BUILD = '290';                 // bump with index.html's ?v= — tested
 const SHELL_BUILD = (() => {
   try {
     const src = (document.currentScript && document.currentScript.src) || '';
@@ -5084,13 +5084,17 @@ function _recordKey(pat, kind) {
 }
 
 function _recordLine(pat, kind) {
+  const r = _patternRecord(_recordKey(pat, kind), pat.timeframe);
+  // The family-level "Tested edge" note (a different test: 1:1 at 1.5 × the daily
+  // range) is hidden when this pattern's OWN record is at chance or worse, so the
+  // card never shows "✓ Tested edge" next to "≈ About chance" (owner, Nov 29 2026).
+  const ownSaysNo = r && (r.verdict === 'chance' || r.verdict === 'worse');
   const tested = (kind === 'rev' && pat.timeframe === '1D' && TESTED_1D_REVERSALS.includes(pat.type)
-                  && !pat.target_reached && pat.status !== 'failed')
+                  && !pat.target_reached && pat.status !== 'failed' && !ownSaysNo)
     ? '<div class="pattern-record"><span class="rec-tag rec-better">✓ Tested edge</span> On 1D, ' +
       'trading these patterns won 55–60% in two separate tests (stop and target 1.5 × the daily ' +
       'range, up to 20 days), against 39–45% for the opposite trade. Being paper-tested live now.</div>'
     : '';
-  const r = _patternRecord(_recordKey(pat, kind), pat.timeframe);
   if (!r) return tested;
   const tag = {
     worse:  '<span class="rec-tag rec-worse">⚠ Worse than random</span>',
