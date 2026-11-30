@@ -138,6 +138,38 @@ def _m(v: Optional[float]) -> str:
     return f"${v / 1e9:.2f}B" if v >= 1e9 else f"${v / 1e6:.1f}M" if v >= 1e6 else f"${v / 1e3:.0f}K"
 
 
+STRONG_IMBALANCE = 1.20      # one side >= 20% bigger: the pre-registered "whale aggression" bar
+
+
+def imbalance(buy: Optional[float], sell: Optional[float], count: Any = None) -> Optional[Dict[str, Any]]:
+    """Net $1M+ flow over 24h (owner, Nov 30 2026): net $, how much the bigger
+    side exceeds the other (%, the test's own measure), which way, whether it
+    clears the 20% bar, and the average trade size when the count is known."""
+    if buy is None or sell is None or (buy <= 0 and sell <= 0):
+        return None
+    big, small = max(buy, sell), min(buy, sell)
+    out = {"net_usd": round(buy - sell, 2), "lean": "buy" if buy > sell else "sell" if sell > buy else "even",
+           "excess_pct": round((big / small - 1) * 100, 1) if small > 0 else None,
+           "strong": bool(small > 0 and big / small >= STRONG_IMBALANCE) or (small <= 0 < big)}
+    try:
+        n = int(count)
+        out["count"], out["avg_usd"] = n, round((buy + sell) / n, 2) if n > 0 else None
+    except (TypeError, ValueError):
+        pass
+    return out
+
+
+def imbalance_text(buy: Optional[float], sell: Optional[float], count: Any = None) -> Optional[str]:
+    im = imbalance(buy, sell, count)
+    if not im:
+        return None
+    word = {"buy": "buying", "sell": "selling", "even": "even"}[im["lean"]]
+    head = f"net {'+' if im['net_usd'] >= 0 else '−'}{_m(abs(im['net_usd']))} {word}" if im["lean"] != "even" else "even"
+    ex = f" (+{im['excess_pct']:g}%{' ⚡' if im['strong'] else ''})" if im.get("excess_pct") is not None else ""
+    avg = f" · {im['count']} trades, avg {_m(im['avg_usd'])}" if im.get("avg_usd") else ""
+    return f"$1M+ trades 24h: {head}{ex} · buys {_m(buy)} vs sells {_m(sell)}{avg}"
+
+
 def note_lines(summary: Optional[Dict], symbols: Sequence[str] = ("BTC", "ETH", "SOL")) -> List[str]:
     coins = (summary or {}).get("coins") or {}
     lines = []
@@ -147,8 +179,9 @@ def note_lines(summary: Optional[Dict], symbols: Sequence[str] = ("BTC", "ETH", 
             continue
         parts = []
         b, s = c.get("large_buy_usd"), c.get("large_sell_usd")
-        if b is not None and s is not None:
-            parts.append(f"$1M+ trades 24h: buys {_m(b)} vs sells {_m(s)}")
+        t = imbalance_text(b, s, c.get("large_count"))
+        if t:
+            parts.append(t)
         flip = (c.get("positioning") or {}).get("flip")
         if flip:
             parts.append(f"flip {flip:,.6g}")
