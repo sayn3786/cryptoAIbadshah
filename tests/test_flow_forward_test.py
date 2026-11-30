@@ -95,3 +95,21 @@ def test_whale_alerts_once_and_seeded_quietly(monkeypatch):
     assert app._hlliq_whale_alerts(wm2, send=sent.append) == 1                    # only the new one
     assert len(sent) == 1 and "BTC LONG $50.0M" in sent[0] and "2.5% away" in sent[0]
     assert app._hlliq_whale_alerts(wm2, send=sent.append) == 0                    # not again
+
+
+def test_whale_alert_shows_leverage_account_and_pnl():
+    import hl_liq_levels as hq
+    st = {"marginSummary": {"accountValue": "2286057.7"},
+          "assetPositions": [{"position": {"coin": "BTC", "szi": "-1500", "liquidationPx": "60322",
+                                           "entryPx": "59892", "positionValue": "89100000",
+                                           "leverage": {"type": "cross", "value": 40},
+                                           "unrealizedPnl": "-120345.6"}},
+                             {"position": {"coin": "ETH", "szi": "10", "liquidationPx": "1500", "entryPx": "1675",
+                                           "positionValue": "16750", "leverage": {"type": "cross", "value": 5}}}]}
+    rows = hq.positions_of(st, ["BTC", "ETH"])
+    assert len(rows[0]) == 9 and len(rows[1]) == 5          # extras only on whale-sized rows
+    w = hq.whales({"0x1f25aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaf925": [0, rows]}, {"BTC": 59500.0, "ETH": 1680.0})
+    text = hq.whale_note("BTC", w["BTC"][0])
+    assert "leverage 40x cross · account value $2.3M · unrealized P&L −$120K" in text
+    old_row = {"0xold0000000000000000000000000000000000000": [0, [["BTC", -1500.0, 60322.0, 59892.0, 89_100_000]]]}
+    assert "leverage" not in hq.whale_note("BTC", hq.whales(old_row, {"BTC": 59500.0})["BTC"][0])   # old rows still work

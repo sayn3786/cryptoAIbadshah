@@ -11,7 +11,7 @@
 
    The old single stamp read the query string and called itself "the build",
    which is the shell's answer to a question about the code.                  */
-const CODE_BUILD = '292';                 // bump with index.html's ?v= — tested
+const CODE_BUILD = '293';                 // bump with index.html's ?v= — tested
 const SHELL_BUILD = (() => {
   try {
     const src = (document.currentScript && document.currentScript.src) || '';
@@ -1021,7 +1021,7 @@ async function renderHlLiq(sym) {
       ? `<div style="margin-top:8px;font-weight:600">🐋 Whale watch <span style="font-weight:400;font-size:11px;opacity:.7">$10M+ positions within 3% of liquidation</span></div>` +
         `<div style="font-size:12px;line-height:1.5">` + wh.map(w =>
           `<span class="${w.side === 'long' ? 'bullish' : 'bearish'}">${w.side === 'long' ? '▲ long' : '▼ short'} ` +
-          `${m(w.usd)} · entry ${px(w.entry)} · liq ${px(w.liq)} (${w.dist_pct.toFixed(1)}% away)</span> ` +
+          `${m(w.usd)}${w.leverage ? ` · ${w.leverage}x` : ''} · entry ${px(w.entry)} · liq ${px(w.liq)} (${w.dist_pct.toFixed(1)}% away)</span> ` +
           `<a href="https://app.hyperliquid.xyz/explorer/address/${w.wallet}" target="_blank" rel="noopener" ` +
           `style="font-size:11px;opacity:.7">${short(w.wallet)}</a>`).join('<br>') + `</div>`
       : '';
