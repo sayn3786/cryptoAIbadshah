@@ -3781,6 +3781,22 @@ def _hlliq_whale_alerts(whale_map: dict, *, send=None) -> int:
         fresh = _hq.new_whales(whale_map, claim)
         if seeded:                      # True = this is the FIRST run: record only
             return 0
+        # The whale-hunting test's record (liq_forward_test): every NEW event
+        # with the price when it was seen. Kept ~400 days. Never raises.
+        if fresh:
+            try:
+                import time as _time
+                log = _hlliq_get("whale_events", []) or []
+                now_s = int(_time.time())
+                for sym, w in fresh:
+                    d = float(w["dist_pct"]) / 100
+                    px_now = w["liq"] / (1 - d) if w["side"] == "long" else w["liq"] / (1 + d)
+                    log.append({"ts": now_s, "sym": sym, "side": w["side"], "usd": w["usd"],
+                                "lev": w.get("leverage"), "entry": w["entry"], "liq": w["liq"],
+                                "dist_pct": w["dist_pct"], "price": round(px_now, 8), "wallet": w["wallet"]})
+                _hlliq_set("whale_events", log[-2000:], ttl=400 * 86_400)
+            except Exception:
+                pass
         send = send or _scalp_private
         for sym, w in fresh[:_hq.WHALE_ALERT_MAX]:
             send(_hq.whale_note(sym, w))
@@ -3937,6 +3953,25 @@ def api_hl_liq():
                     "whales": ({sym: (s.get("whales") or {}).get(sym, [])} if sym else (s.get("whales") or {})),
                     "note": "Hyperliquid only: exact liquidation prices of its larger wallets' "
                             "positions. Information, not yet tested."})
+
+
+@app.get("/api/hl-liq/log")
+def api_hl_liq_log():
+    """The pre-registered liquidation tests' data (liq_forward_test): the daily
+    cluster snapshots (?days=N, 1-200, default 120) and the whale events.
+    CRON_SECRET or the HL admin token."""
+    if not (_cron_authorized() or _hl_admin_ok()):
+        return jsonify({"ok": False, "error": "Unauthorized"}), 401
+    days = _int_arg("days", 120, 1, 200)
+    end = datetime.now(timezone.utc).date()
+    snaps = []
+    for k in range(days):
+        day = (end - timedelta(days=k)).strftime("%Y-%m-%d")
+        s = _hlliq_get(f"log:{day}", None)
+        if s and s.get("coins"):
+            snaps.append({"date": day, "ts": s.get("ts"), "coins": s["coins"]})
+    snaps.sort(key=lambda x: x["date"])
+    return jsonify({"ok": True, "snapshots": snaps, "whale_events": _hlliq_get("whale_events", []) or []})
 
 
 @app.get("/api/cron/rev-forward")
