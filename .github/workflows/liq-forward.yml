@@ -1,0 +1,41 @@
+name: Liquidation forward tests (private Telegram)
+
+# The pre-registered Hyperliquid liquidation tests (backend/liq_forward_test.py):
+# the cluster MAGNET (rules Nov 21 2026; 60+ daily snapshots from ~Jan 20) and
+# WHALE HUNTING (rules Nov 30 2026; decides at 30+ events). Runs Jan 20, then
+# the 1st of each month; with too little data it only says so. This repo is public, so its Actions logs are too: the job prints only
+# how many days it read and whether the send worked, never the results.
+# Manual run: Actions tab -> Run workflow.
+
+on:
+  schedule:
+    - cron: "41 6 20 1 *"         # Jan 20, 06:41 UTC (the magnet test's 60 days)
+    - cron: "43 6 1 * *"          # the 1st of each month (whale hunting, as events add up)
+  workflow_dispatch:
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run the test, send to private Telegram
+        working-directory: backend
+        env:
+          TELEGRAM_BOT_TOKEN:      ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_REPORT_CHAT_ID: ${{ secrets.TELEGRAM_REPORT_CHAT_ID }}
+          TELEGRAM_EXTRA_CHAT_IDS: ${{ secrets.TELEGRAM_EXTRA_CHAT_IDS }}
+          DISABLE_REC_SCHEDULER:   "1"
+          APP_URL:                 ${{ secrets.APP_URL }}
+          CRON_SECRET:             ${{ secrets.CRON_SECRET }}
+        run: python -m liq_forward_test --telegram
