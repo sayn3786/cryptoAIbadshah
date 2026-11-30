@@ -2516,3 +2516,11 @@ html { overflow-x: hidden; }
 
 /* a confirmed breakout whose price is back past the level it broke (display only) */
 .pattern-back-inside { color: #f5a524; font-weight: 600; }
+
+/* Hyperliquid positioning card (ladder + whales | Swiftedge): full width,
+   two columns on wide screens, stacked on phones. */
+#hlPosSection { margin-bottom: 16px; }
+.hl-pos-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px 28px;
+  align-items: start; }
+.hl-pos-grid .liq-total { text-align: left; margin-top: 0; font-size: .8rem; }
+.hl-pos-grid #liqHl { max-width: 620px; }

@@ -11,7 +11,7 @@
 
    The old single stamp read the query string and called itself "the build",
    which is the shell's answer to a question about the code.                  */
-const CODE_BUILD = '296';                 // bump with index.html's ?v= — tested
+const CODE_BUILD = '297';                 // bump with index.html's ?v= — tested
 const SHELL_BUILD = (() => {
   try {
     const src = (document.currentScript && document.currentScript.src) || '';
@@ -1000,6 +1000,14 @@ function renderLiquidations(l) {
   }
 }
 
+/* Show the Hyperliquid positioning card when either of its blocks has data. */
+function _hlPosSync() {
+  const sec = document.getElementById('hlPosSection');
+  if (!sec) return;
+  const on = ['liqHl', 'liqSwift'].some(id => { const e = document.getElementById(id); return e && e.style.display !== 'none'; });
+  sec.style.display = on ? '' : 'none';
+}
+
 /* Hyperliquid liquidation clusters: exact liquidation prices of its larger
    wallets' open positions (hl_liq_levels). Information only, untested. */
 async function renderHlLiq(sym) {
@@ -1071,7 +1079,7 @@ async function renderHlLiq(sym) {
       `exact · Hyperliquid's larger wallets only · ${c.wallets} wallets${age != null ? ` · ${age} min ago` : ''} · information, not tested ⓘ</div>` +
       whales;
     el.style.display = '';
-  } catch (_) { el.style.display = 'none'; }
+  } catch (_) { el.style.display = 'none'; } finally { _hlPosSync(); }
 }
 
 /* Swiftedge order flow (third-party, free API; swiftedge.py): $1M+ trades,
@@ -1117,7 +1125,7 @@ async function renderSwift(sym) {
       `data: <a href="https://swiftedge.uk" target="_blank" rel="noopener">swiftedge.uk</a> · ` +
       `estimates off Hyperliquid · information, not yet tested ⓘ</div>`;
     el.style.display = '';
-  } catch (_) { el.style.display = 'none'; }
+  } catch (_) { el.style.display = 'none'; } finally { _hlPosSync(); }
 }
 
 /* Swiftedge's free live order-book widget, BTC page only (the embed snippet
