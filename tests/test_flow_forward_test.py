@@ -112,4 +112,6 @@ def test_whale_alert_shows_leverage_account_and_pnl():
     text = hq.whale_note("BTC", w["BTC"][0])
     assert "leverage 40x cross · account value $2.3M · unrealized P&L −$120K" in text
     old_row = {"0xold0000000000000000000000000000000000000": [0, [["BTC", -1500.0, 60322.0, 59892.0, 89_100_000]]]}
-    assert "leverage" not in hq.whale_note("BTC", hq.whales(old_row, {"BTC": 59500.0})["BTC"][0])   # old rows still work
+    old_text = hq.whale_note("BTC", hq.whales(old_row, {"BTC": 59500.0})["BTC"][0])
+    assert "x cross" not in old_text and "account value" not in old_text   # old rows still work
+    assert "hypurrscan.io/address/" in text and "hyperdash.info/trader/" in text
