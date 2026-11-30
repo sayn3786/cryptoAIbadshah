@@ -126,3 +126,16 @@ def test_swiftedge_net_imbalance():
     assert strong["lean"] == "sell" and strong["strong"] and "avg_usd" not in strong
     assert "net −$300.0M selling (+37.5% ⚡)" in se.imbalance_text(0.8e9, 1.1e9)
     assert se.imbalance(None, 1.0) is None
+
+
+def test_edge_check_watches_btc_wild_without_flagging():
+    import edge_check as ec
+    rows = {"calm": {"n": 100, "avg_r": 0.1}, "normal": {"n": 80, "avg_r": 0.08},
+            "wild": {"n": 50, "avg_r": -0.05, "win_pct": 48, "z": -2.3}}
+    assert ec.grade_wild(rows)["status"] == "worse"
+    rows["wild"] = {"n": 50, "avg_r": 0.0, "z": -1.0}
+    assert ec.grade_wild(rows)["status"] == "lagging"
+    rows["wild"] = {"n": 10, "avg_r": -1.0, "z": -3.0}
+    assert ec.grade_wild(rows)["status"] == "too few"
+    edges = {"👀 watch: 1D picks when BTC is wild": {"recent": {"status": "worse"}, "prior": {"status": "worse"}}}
+    assert ec.flagged(edges) == []                      # a watch is never flagged for removal
