@@ -11,7 +11,7 @@
 
    The old single stamp read the query string and called itself "the build",
    which is the shell's answer to a question about the code.                  */
-const CODE_BUILD = '294';                 // bump with index.html's ?v= — tested
+const CODE_BUILD = '295';                 // bump with index.html's ?v= — tested
 const SHELL_BUILD = (() => {
   try {
     const src = (document.currentScript && document.currentScript.src) || '';
@@ -1013,55 +1013,62 @@ async function renderHlLiq(sym) {
     if (!c || (!(c.above || []).length && !(c.below || []).length)) { el.style.display = 'none'; return; }
     const m = v => v >= 1e9 ? `$${(v / 1e9).toFixed(2)}B` : v >= 1e6 ? `$${(v / 1e6).toFixed(1)}M` : `$${Math.round(v / 1e3)}K`;
     const px = v => v >= 100 ? `$${Math.round(v).toLocaleString('en-US')}` : `$${(+v).toPrecision(4)}`;
-    // Laid out as a PRICE LADDER (owner, Nov 30 2026): shorts' liquidation
-    // levels above the "price now" row, longs' below, nearest to price in the
-    // middle, each with a bar sized by its $ against the biggest level.
+    // PRICE LADDER (owner, Nov 30 2026), built for phone width: shorts'
+    // liquidation levels above a "price now" divider, longs' below, a bar sized by
+    // each level's $; then a split bar of the totals near price; then the whales
+    // as two-line cards (no wide table to cut off). Explicit small font sizes so
+    // the card's larger base font does not blow it up.
     const short = a => `${String(a).slice(0, 6)}…${String(a).slice(-4)}`;
     const above = (c.above || []).slice().sort((x, y) => y.px - x.px);      // far → near
     const below = (c.below || []).slice().sort((x, y) => y.px - x.px);      // near → far
     const maxUsd = Math.max(1, ...above.concat(below).map(b => b.usd));
-    const whaleAt = new Set(wh.map(w => Math.round(w.liq)));
-    const cell = 'padding:3px 6px;white-space:nowrap';
+    const whaleNear = p => wh.some(w => Math.abs(w.liq - p) / p < 0.003);
+    const G = '#22c55e', R = '#ef4444', box = 'font-size:12px;line-height:1.35';
     const lrow = (b, bull) => {
-      const col = bull ? '#22c55e' : '#ef4444';
-      const w = Math.max(4, Math.round(b.usd / maxUsd * 100));
-      const fish = [...whaleAt].some(x => Math.abs(x - b.px) / b.px < 0.003) ? ' 🐋' : '';
-      return `<tr><td style="${cell};color:${col}">${bull ? '▲ shorts' : '▼ longs'}</td>` +
-        `<td style="${cell};text-align:right">${px(b.px)}</td>` +
-        `<td style="${cell};text-align:right;opacity:.75">${b.pct > 0 ? '+' : ''}${b.pct.toFixed(1)}%</td>` +
-        `<td style="${cell};width:40%"><div style="height:10px;border-radius:3px;background:${col};opacity:.75;width:${w}%"></div></td>` +
-        `<td style="${cell};text-align:right;font-weight:600">${m(b.usd)}${fish}</td></tr>`;
+      const col = bull ? G : R;
+      const w = Math.max(3, Math.round(b.usd / maxUsd * 100));
+      return `<div style="display:flex;align-items:center;gap:6px;padding:3px 0;${box}">` +
+        `<span style="flex:0 0 74px;font-variant-numeric:tabular-nums">${px(b.px)}</span>` +
+        `<span style="flex:0 0 44px;text-align:right;opacity:.6;font-size:11px">${b.pct > 0 ? '+' : ''}${b.pct.toFixed(1)}%</span>` +
+        `<span style="flex:1 1 auto;min-width:30px"><span style="display:block;height:8px;border-radius:4px;background:${col};width:${w}%"></span></span>` +
+        `<span style="flex:0 0 62px;text-align:right;font-weight:600;color:${col}">${m(b.usd)}</span>` +
+        `<span style="flex:0 0 16px;text-align:center">${whaleNear(b.px) ? '🐋' : ''}</span></div>`;
     };
-    const nowRow = `<tr style="border-top:1px dashed #64748b;border-bottom:1px dashed #64748b">` +
-      `<td style="${cell};font-weight:600" colspan="2">● price now ${px(c.price)}</td><td colspan="3"></td></tr>`;
-    const ladder = `<table style="width:100%;border-collapse:collapse;font-size:12px;margin-top:4px">` +
-      above.map(b => lrow(b, true)).join('') + nowRow + below.map(b => lrow(b, false)).join('') + `</table>`;
-    const t5 = side => c[`${side}_5pct_usd`], t10 = side => c[`${side}_10pct_usd`];
-    const totals = (t5('above') != null && t5('below') != null)
-      ? `<div style="font-size:11px;margin-top:4px">within 5%: <span class="bullish">shorts ${m(t5('above'))}</span> vs ` +
-        `<span class="bearish">longs ${m(t5('below'))}</span>` +
-        (t10('above') != null ? ` · within 10%: <span class="bullish">${m(t10('above'))}</span> vs <span class="bearish">${m(t10('below'))}</span>` : '') +
-        `</div>` : '';
-    // 🐋 Whale watch: $10M+ positions within 3% of liquidation, as a table.
+    const side = (lbl, col) => `<div style="font-size:10px;letter-spacing:.06em;opacity:.7;color:${col};margin-top:4px">${lbl}</div>`;
+    const nowRow = `<div style="display:flex;justify-content:space-between;align-items:center;margin:4px 0;padding:4px 6px;` +
+      `border-radius:6px;background:rgba(148,163,184,.12);${box}"><span>● price now</span>` +
+      `<span style="font-weight:700">${px(c.price)}</span></div>`;
+    const ladder = (above.length ? side('▲ SHORTS LIQUIDATED ABOVE (forced buying)', G) + above.map(b => lrow(b, true)).join('') : '') +
+      nowRow +
+      (below.length ? below.map(b => lrow(b, false)).join('') + side('▼ LONGS LIQUIDATED BELOW (forced selling)', R) : '');
+    const split = (lbl, up, dn) => {
+      if (up == null || dn == null || up + dn <= 0) return '';
+      const pu = Math.round(up / (up + dn) * 100);
+      return `<div style="margin-top:6px;${box}"><div style="display:flex;justify-content:space-between;font-size:11px">` +
+        `<span style="color:${G}">shorts ${m(up)}</span><span style="opacity:.7">${lbl}</span><span style="color:${R}">longs ${m(dn)}</span></div>` +
+        `<div style="display:flex;height:6px;border-radius:3px;overflow:hidden;margin-top:2px">` +
+        `<span style="width:${pu}%;background:${G}"></span><span style="width:${100 - pu}%;background:${R}"></span></div></div>`;
+    };
+    const totals = split('within 5%', c.above_5pct_usd, c.below_5pct_usd) + split('within 10%', c.above_10pct_usd, c.below_10pct_usd);
+    // 🐋 Whale watch: $10M+ positions within 3% of liquidation, one card each.
     const whales = wh.length
-      ? `<div style="margin-top:10px;font-weight:600">🐋 Whale watch <span style="font-weight:400;font-size:11px;opacity:.7">$10M+ within 3% of liquidation</span></div>` +
-        `<table style="width:100%;border-collapse:collapse;font-size:12px;margin-top:2px">` +
-        `<tr style="opacity:.6;font-size:11px"><td style="${cell}">side</td><td style="${cell};text-align:right">size</td>` +
-        `<td style="${cell};text-align:right">lev</td><td style="${cell};text-align:right">entry</td>` +
-        `<td style="${cell};text-align:right">liq</td><td style="${cell};text-align:right">away</td><td style="${cell}">wallet</td></tr>` +
-        wh.map(w => `<tr><td style="${cell}" class="${w.side === 'long' ? 'bullish' : 'bearish'}">${w.side === 'long' ? '▲ long' : '▼ short'}</td>` +
-          `<td style="${cell};text-align:right;font-weight:600">${m(w.usd)}</td>` +
-          `<td style="${cell};text-align:right">${w.leverage ? `${w.leverage}x` : '—'}</td>` +
-          `<td style="${cell};text-align:right">${px(w.entry)}</td><td style="${cell};text-align:right">${px(w.liq)}</td>` +
-          `<td style="${cell};text-align:right">${w.dist_pct.toFixed(1)}%</td>` +
-          `<td style="${cell}"><a href="https://hypurrscan.io/address/${w.wallet}" target="_blank" rel="noopener" ` +
-          `style="font-size:11px">${short(w.wallet)}</a></td></tr>`).join('') + `</table>`
+      ? `<div style="margin-top:12px;font-weight:600;font-size:13px">🐋 Whale watch <span style="font-weight:400;font-size:11px;opacity:.7">$10M+ within 3% of liquidation</span></div>` +
+        wh.map(w => {
+          const col = w.side === 'long' ? G : R;
+          return `<div style="margin-top:6px;padding:6px 8px;border-radius:8px;border-left:3px solid ${col};background:rgba(148,163,184,.08);${box}">` +
+            `<div style="display:flex;justify-content:space-between"><span style="color:${col};font-weight:700">` +
+            `${w.side === 'long' ? '▲ LONG' : '▼ SHORT'} ${m(w.usd)}${w.leverage ? ` · ${w.leverage}x` : ''}</span>` +
+            `<span style="font-weight:600">${w.dist_pct.toFixed(1)}% to liq</span></div>` +
+            `<div style="display:flex;justify-content:space-between;font-size:11px;opacity:.85;margin-top:2px">` +
+            `<span>entry ${px(w.entry)} → liq ${px(w.liq)}</span>` +
+            `<a href="https://hypurrscan.io/address/${w.wallet}" target="_blank" rel="noopener">${short(w.wallet)} ↗</a></div></div>`;
+        }).join('')
       : '';
     const age = d.ts ? Math.round((Date.now() - d.ts * 1000) / 60000) : null;
-    el.innerHTML = `<div style="margin-top:8px;font-weight:600">💧 Hyperliquid liquidation ladder</div>` +
+    el.innerHTML = `<div style="margin-top:8px;font-weight:600;font-size:13px">💧 Hyperliquid liquidation ladder</div>` +
       ladder + totals +
-      `<div style="font-size:11px;opacity:.7;margin-top:4px" title="Hyperliquid is on-chain, so these are the exact liquidation prices of real positions. Shorts above price get force-bought if price rises there; longs below get force-sold. Only Hyperliquid, and only its larger wallets. 🐋 = a single whale makes up most of that level. Not yet tested as a signal.">` +
-      `exact, Hyperliquid's larger wallets only · ${c.wallets} wallets${age != null ? ` · ${age} min ago` : ''} · information, not yet tested ⓘ</div>` +
+      `<div style="font-size:10px;opacity:.6;margin-top:6px;line-height:1.35" title="Hyperliquid is on-chain, so these are the exact liquidation prices of real positions. Shorts above price get force-bought if price rises there; longs below get force-sold. Only Hyperliquid, and only its larger wallets. 🐋 = one whale makes up most of that level. Not yet tested as a signal.">` +
+      `exact · Hyperliquid's larger wallets only · ${c.wallets} wallets${age != null ? ` · ${age} min ago` : ''} · information, not tested ⓘ</div>` +
       whales;
     el.style.display = '';
   } catch (_) { el.style.display = 'none'; }
