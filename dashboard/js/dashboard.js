@@ -11,7 +11,7 @@
 
    The old single stamp read the query string and called itself "the build",
    which is the shell's answer to a question about the code.                  */
-const CODE_BUILD = '295';                 // bump with index.html's ?v= — tested
+const CODE_BUILD = '296';                 // bump with index.html's ?v= — tested
 const SHELL_BUILD = (() => {
   try {
     const src = (document.currentScript && document.currentScript.src) || '';
@@ -1087,9 +1087,22 @@ async function renderSwift(sym) {
     const m = v => !v ? '—' : v >= 1e9 ? `$${(v / 1e9).toFixed(2)}B` : v >= 1e6 ? `$${(v / 1e6).toFixed(1)}M` : `$${Math.round(v / 1e3)}K`;
     const px = v => v >= 100 ? `$${Math.round(v).toLocaleString('en-US')}` : `$${(+v).toPrecision(4)}`;
     const lines = [];
-    if (c.large_buy_usd != null && c.large_sell_usd != null)
-      lines.push(`$1M+ trades 24h: <span class="bullish">buys ${m(c.large_buy_usd)}</span> · ` +
-                 `<span class="bearish">sells ${m(c.large_sell_usd)}</span>`);
+    if (c.large_buy_usd != null && c.large_sell_usd != null) {
+      // Net imbalance (owner, Nov 30 2026): which side the $1M+ market orders
+      // lean, by how much (the bigger side vs the smaller - the pre-registered
+      // "whale aggression" test's own measure; ⚡ at 20%+), and the avg size.
+      const b = +c.large_buy_usd, s = +c.large_sell_usd, net = b - s;
+      const big = Math.max(b, s), small = Math.min(b, s);
+      const ex = small > 0 ? (big / small - 1) * 100 : null;
+      const strong = small > 0 ? big / small >= 1.2 : big > 0;
+      const cls = net > 0 ? 'bullish' : net < 0 ? 'bearish' : '';
+      const n = parseInt(c.large_count, 10);
+      const avg = n > 0 ? ` · ${n} trades, avg ${m((b + s) / n)}` : '';
+      lines.push(`$1M+ trades 24h: <b class="${cls}">net ${net >= 0 ? '+' : '−'}${m(Math.abs(net))} ` +
+                 `${net > 0 ? 'buying' : net < 0 ? 'selling' : 'even'}${ex != null ? ` (+${ex.toFixed(0)}%${strong ? ' ⚡' : ''})` : ''}</b>` +
+                 `<br><span style="font-size:11px;opacity:.75"><span class="bullish">buys ${m(b)}</span> vs ` +
+                 `<span class="bearish">sells ${m(s)}</span>${avg}${strong ? ' · ⚡ one side 20%+ bigger (untested)' : ''}</span>`);
+    }
     const h = c.heatmap || {};
     const top = arr => (arr || []).slice().sort((x, y) => y.usd - x.usd)[0];
     const up = top(h.above), dn = top(h.below);

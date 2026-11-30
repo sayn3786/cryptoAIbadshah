@@ -115,3 +115,14 @@ def test_whale_alert_shows_leverage_account_and_pnl():
     old_text = hq.whale_note("BTC", hq.whales(old_row, {"BTC": 59500.0})["BTC"][0])
     assert "x cross" not in old_text and "account value" not in old_text   # old rows still work
     assert "hypurrscan.io/address/" in text and "hyperdash.info/trader/" in text
+
+
+def test_swiftedge_net_imbalance():
+    import swiftedge as se
+    im = se.imbalance(1.22e9, 1.04e9, 312)
+    assert im["lean"] == "buy" and round(im["net_usd"]) == 180_000_000 and not im["strong"]
+    assert round(im["avg_usd"] / 1e6, 1) == 7.2
+    strong = se.imbalance(0.8e9, 1.1e9)
+    assert strong["lean"] == "sell" and strong["strong"] and "avg_usd" not in strong
+    assert "net −$300.0M selling (+37.5% ⚡)" in se.imbalance_text(0.8e9, 1.1e9)
+    assert se.imbalance(None, 1.0) is None
