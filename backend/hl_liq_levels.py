@@ -140,9 +140,15 @@ def merge_wallets(current: Sequence[str], new: Sequence[str], limit: int = MAX_W
 
 # ── positions ────────────────────────────────────────────────────────────────
 def positions_of(state: Optional[Dict], known: Iterable[str]) -> List[list]:
-    """[[symbol, size (+long/-short), liq px, entry px, notional usd]] of one
-    wallet's positions that have a liquidation price."""
+    """[[symbol, size (+long/-short), liq px, entry px, notional usd,
+    leverage, leverage type, unrealized P&L usd, account value usd]] of one
+    wallet's positions that have a liquidation price. The last four (Nov 30
+    2026, for the whale alert) may be missing on rows stored before."""
     out = []
+    try:
+        acct = float(((state or {}).get("marginSummary") or {}).get("accountValue") or 0) or None
+    except (TypeError, ValueError):
+        acct = None
     for ap in (state or {}).get("assetPositions") or []:
         p = (ap or {}).get("position") or {}
         m = hl_symbol(str(p.get("coin") or ""), known)
@@ -157,8 +163,21 @@ def positions_of(state: Optional[Dict], known: Iterable[str]) -> List[list]:
             usd = abs(float(p.get("positionValue") or 0))
         except (TypeError, ValueError):
             continue
+        lev = p.get("leverage") or {}
+        try:
+            lev_v = float(lev.get("value")) if lev.get("value") is not None else None
+        except (TypeError, ValueError):
+            lev_v = None
+        try:
+            upnl = round(float(p.get("unrealizedPnl")), 2) if p.get("unrealizedPnl") is not None else None
+        except (TypeError, ValueError):
+            upnl = None
         if usd >= POS_MIN_USD and liq > 0:
-            out.append([m[0], round(szi, 6), round(liq, 8), round(entry, 8), round(usd)])
+            row = [m[0], round(szi, 6), round(liq, 8), round(entry, 8), round(usd)]
+            if usd >= WHALE_MIN_USD:          # only whale-sized rows carry the extras (keeps the KV small)
+                row += [round(lev_v) if lev_v else None, lev.get("type"),
+                        round(upnl) if upnl is not None else None, round(acct) if acct else None]
+            out.append(row)
     return sorted(out, key=lambda x: -x[4])[:MAX_POS_PER_WALLET]
 
 
@@ -217,7 +236,7 @@ def clusters(book: Dict[str, list], prices: Dict[str, float]) -> Dict[str, Dict]
     wallets: Dict[str, set] = {}
     wpx: Dict[str, Dict[tuple, float]] = {}      # size-weighted liquidation price per bin
     for a, (_, pos) in (book or {}).items():
-        for sym, szi, liq, _entry, usd in pos:
+        for sym, szi, liq, _entry, usd, *_extra in pos:
             px = prices.get(sym)
             if not px:
                 continue
@@ -264,7 +283,8 @@ def whales(book: Dict[str, list], prices: Dict[str, float], *, min_usd: float = 
     wallet}]}, nearest first. Information only, not tested."""
     out: Dict[str, List[Dict]] = {}
     for a, (_, pos) in (book or {}).items():
-        for sym, szi, liq, entry, usd in pos:
+        for sym, szi, liq, entry, usd, *extra in pos:
+            lev, lev_type, upnl, acct = (list(extra) + [None] * 4)[:4]
             px = prices.get(sym)
             if not px or usd < min_usd or liq <= 0:
                 continue
@@ -274,7 +294,8 @@ def whales(book: Dict[str, list], prices: Dict[str, float], *, min_usd: float = 
                 continue                       # past its level (stale read) or far away
             out.setdefault(sym, []).append({"side": "long" if long else "short", "usd": round(usd),
                                             "entry": entry, "liq": liq, "dist_pct": round(dist * 100, 2),
-                                            "wallet": a})
+                                            "wallet": a, "leverage": lev, "leverage_type": lev_type,
+                                            "upnl_usd": upnl, "account_usd": acct})
     return {sym: sorted(v, key=lambda w: w["dist_pct"])[:top] for sym, v in out.items()}
 
 
@@ -284,8 +305,17 @@ WHALE_ALERT_MAX = 5              # per run; the rest are summed in one line
 
 def whale_note(sym: str, w: Dict) -> str:
     a = str(w["wallet"])
+    extra = []
+    if w.get("leverage"):
+        extra.append(f"leverage {w['leverage']:g}x{' ' + w['leverage_type'] if w.get('leverage_type') else ''}")
+    if w.get("account_usd"):
+        extra.append(f"account value {_m(w['account_usd'])}")
+    if w.get("upnl_usd") is not None:
+        u = w["upnl_usd"]
+        extra.append(f"unrealized P&L {'+' if u >= 0 else '−'}{_m(abs(u)) if abs(u) >= 1000 else f'${abs(u):,.0f}'}")
     return (f"🐋 Whale near liquidation · {sym} {w['side'].upper()} {_m(w['usd'])}\n"
             f"entry {_p(w['entry'])} · liquidation {_p(w['liq'])} ({w['dist_pct']:.1f}% away)\n"
+            + (" · ".join(extra) + "\n" if extra else "") +
             f"wallet {a[:6]}…{a[-4:]} · https://app.hyperliquid.xyz/explorer/address/{a}\n"
             "Hyperliquid, public on-chain data · information only, not tested")
 
