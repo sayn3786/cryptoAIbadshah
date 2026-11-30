@@ -316,7 +316,9 @@ def whale_note(sym: str, w: Dict) -> str:
     return (f"🐋 Whale near liquidation · {sym} {w['side'].upper()} {_m(w['usd'])}\n"
             f"entry {_p(w['entry'])} · liquidation {_p(w['liq'])} ({w['dist_pct']:.1f}% away)\n"
             + (" · ".join(extra) + "\n" if extra else "") +
-            f"wallet {a[:6]}…{a[-4:]} · https://app.hyperliquid.xyz/explorer/address/{a}\n"
+            f"wallet {a[:6]}…{a[-4:]}\n"
+            f"position (leverage, P&L, orders): https://hypurrscan.io/address/{a}\n"
+            f"history (trades, P&L chart): https://hyperdash.info/trader/{a}\n"
             "Hyperliquid, public on-chain data · information only, not tested")
 
 
