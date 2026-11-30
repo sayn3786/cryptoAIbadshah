@@ -139,3 +139,31 @@ def test_edge_check_watches_btc_wild_without_flagging():
     assert ec.grade_wild(rows)["status"] == "too few"
     edges = {"👀 watch: 1D picks when BTC is wild": {"recent": {"status": "worse"}, "prior": {"status": "worse"}}}
     assert ec.flagged(edges) == []                      # a watch is never flagged for removal
+
+
+def test_whale_follow_opened_closed_flipped_and_first_read_silent(monkeypatch):
+    import app
+    import hl_liq_levels as hq
+    a = "0x1f250df59a777d61cb8bd043c12970f3afe4f925"
+
+    def state(*pos):
+        return {"assetPositions": [{"position": {"coin": c, "szi": str(sz), "positionValue": str(v), "entryPx": str(e),
+                                                 "liquidationPx": str(lq), "leverage": {"type": "cross", "value": lv}}}
+                                   for c, sz, v, e, lq, lv in pos]}
+    reads = iter([state(("BTC", -1464, 87_700_000, 59892, 60348, 40)),          # first read: silent
+                  state(("BTC", 760, 45_200_000, 59380, 57050, 25), ("ETH", 2, 50_000, 3000, 2000, 5)),   # flip
+                  state()])                                                       # closed
+    store = {}
+    monkeypatch.setattr(app, "_hlliq_get", lambda k, d: store.get(k, d))
+    monkeypatch.setattr(app, "_hlliq_set", lambda k, v, ttl=None: store.__setitem__(k, v))
+    sent = []
+    post = lambda body: next(reads)     # noqa: E731
+    r1 = app._hlliq_whale_follow({}, {"BTC": 59400.0}, post, ["BTC", "ETH"], send=sent.append)
+    assert r1["followed"] >= 1 and r1["moves"] == 0 and not sent
+    r2 = app._hlliq_whale_follow({}, {"BTC": 59400.0}, post, ["BTC", "ETH"], send=sent.append)
+    assert r2["moves"] == 1 and "FLIPPED BTC: closed SHORT $87.7M" in sent[0] and "now BTC LONG $45.2M · 25x cross" in sent[0]
+    assert "≈ +$720K at ~$59,400" in sent[0]                       # (59400 - 59892) * -1464 ≈ +$720K
+    r3 = app._hlliq_whale_follow({}, {"BTC": 59000.0}, post, ["BTC", "ETH"], send=sent.append)
+    assert r3["moves"] == 1 and "CLOSED BTC LONG $45.2M" in sent[1]
+    assert len(store["whale_follow_events"]) == 2 and a in store["whale_follow"]
+    assert hq.follow_diff({}, {"SOL": {"side": "long", "usd": 2e7, "szi": 1, "entry": 1}}, {})[0]["kind"] == "opened"

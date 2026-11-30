@@ -333,6 +333,80 @@ def new_whales(whale_map: Dict[str, List[Dict]], claim: Callable[[str], bool]) -
     return out
 
 
+# ── whale FOLLOW (owner, Nov 30 2026): display / alerts only ────────────────
+# Every wallet that has shown up in whale watch is followed; each pass reads
+# its $10M+ positions and alerts when one is OPENED, CLOSED or FLIPPED (size
+# changes are ignored). A wallet's first read is recorded silently.
+FOLLOW_MIN_USD = 10_000_000.0
+FOLLOW_MAX = 40                  # wallets followed (most recently seen kept)
+# Seeded by the owner (Nov 30 2026): the 40x BTC whale that left whale watch
+# (closed its $88M short, opened a new position) before following existed.
+FOLLOW_SEED = ("0x1f250df59a777d61cb8bd043c12970f3afe4f925",)
+
+
+def big_positions(state: Optional[Dict], known: Iterable[str], min_usd: float = FOLLOW_MIN_USD) -> Dict[str, Dict]:
+    """{symbol: {side, usd, szi, entry, lev, lev_type, liq}} of one wallet's $min_usd+ positions."""
+    out = {}
+    for ap in (state or {}).get("assetPositions") or []:
+        p = (ap or {}).get("position") or {}
+        m = hl_symbol(str(p.get("coin") or ""), known)
+        if not m:
+            continue
+        try:
+            szi = float(p.get("szi") or 0)
+            usd = abs(float(p.get("positionValue") or 0))
+            entry = float(p.get("entryPx") or 0) * m[1]
+            liq = float(p["liquidationPx"]) * m[1] if p.get("liquidationPx") is not None else None
+        except (TypeError, ValueError):
+            continue
+        if not szi or usd < min_usd:
+            continue
+        lev = p.get("leverage") or {}
+        out[m[0]] = {"side": "long" if szi > 0 else "short", "usd": round(usd), "szi": szi, "entry": entry,
+                     "lev": lev.get("value"), "lev_type": lev.get("type"), "liq": liq}
+    return out
+
+
+def follow_diff(prev: Dict[str, Dict], now: Dict[str, Dict], mids: Dict[str, float]) -> List[Dict]:
+    """Opened / closed / flipped $10M+ positions between two reads of one wallet."""
+    ev = []
+    for sym, p in prev.items():
+        q = now.get(sym)
+        px = mids.get(sym)
+        pnl = (px - p["entry"]) * p["szi"] if px and p.get("entry") else None
+        if q is None:
+            ev.append({"kind": "closed", "sym": sym, "was": p, "exit": px, "pnl": pnl})
+        elif q["side"] != p["side"]:
+            ev.append({"kind": "flipped", "sym": sym, "was": p, "now": q, "exit": px, "pnl": pnl})
+    for sym, q in now.items():
+        if sym not in prev:
+            ev.append({"kind": "opened", "sym": sym, "now": q})
+    return ev
+
+
+def follow_note(wallet: str, e: Dict) -> str:
+    a = str(wallet)
+    def pos(p, with_liq=True):
+        lev = f" · {p['lev']:g}x{' ' + p['lev_type'] if p.get('lev_type') else ''}" if p.get("lev") else ""
+        liq = ""
+        if with_liq and p.get("liq"):
+            d = abs(p["liq"] / p["entry"] - 1) * 100 if p.get("entry") else None
+            liq = f" · liq {_p(p['liq'])}" + (f" (~{d:.1f}% from entry)" if d is not None else "")
+        return f"{e['sym']} {p['side'].upper()} {_m(p['usd'])}{lev} · entry {_p(p['entry'])}{liq}"
+    pnl = ""
+    if e.get("pnl") is not None:
+        pnl = f" · ≈ {'+' if e['pnl'] >= 0 else '−'}{_m(abs(e['pnl']))} at ~{_p(e['exit'])}"
+    if e["kind"] == "opened":
+        head = f"🐋 {a[:6]}…{a[-4:]} OPENED {pos(e['now'])}"
+    elif e["kind"] == "closed":
+        head = f"🐋 {a[:6]}…{a[-4:]} CLOSED {pos(e['was'], False)}{pnl}"
+    else:
+        head = (f"🐋 {a[:6]}…{a[-4:]} FLIPPED {e['sym']}: closed {e['was']['side'].upper()} {_m(e['was']['usd'])}{pnl}"
+                f"\nnow {pos(e['now'])}")
+    return (head + f"\nposition: https://hypurrscan.io/address/{a}\nhistory: https://hyperdash.info/trader/{a}\n"
+            "followed whale (was near liquidation) · Hyperliquid public data · information only, not tested")
+
+
 def _m(v: float) -> str:
     if v <= 0:
         return "none"

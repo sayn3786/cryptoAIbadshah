@@ -3760,7 +3760,9 @@ def _hlliq_run(*, post=None, leaderboard=None, budget_s: float = HLLIQ_BUDGET_S)
         if mids:
             _hlliq_set("summary", summary)
         whale_alerts = _hlliq_whale_alerts(summary.get("whales") or {}) if mids else 0
-        return {"ran": True, "whale_alerts": whale_alerts, "wallets": len(wallets), "checked": checked,
+        follow = _hlliq_whale_follow(summary.get("whales") or {}, mids, post, known) if mids else {}
+        return {"ran": True, "whale_alerts": whale_alerts, "whale_follow": follow, "wallets": len(wallets),
+                "checked": checked,
                 "errors": errors,
                 "with_positions": len(book), "coins": len(summary["coins"]),
                 "new_traders": len(fresh), "leaderboard_error": lb_err}
@@ -3806,6 +3808,50 @@ def _hlliq_whale_alerts(whale_map: dict, *, send=None) -> int:
         return len(fresh)
     except Exception:
         return 0
+
+
+def _hlliq_whale_follow(whale_map: dict, mids: dict, post, known, *, send=None) -> dict:
+    """Follow every wallet that has been in whale watch: read its $10M+
+    positions each pass, alert privately when one is OPENED, CLOSED or FLIPPED,
+    and log the move (whale_follow_events, ~400 days) for a later test. A
+    wallet's first read is silent. Never raises."""
+    try:
+        import time as _time
+        import hl_liq_levels as _hq
+        now = int(_time.time())
+        fol = _hlliq_get("whale_follow", {}) or {}            # {wallet: last seen in whale watch (s)}
+        for a in _hq.FOLLOW_SEED:
+            fol.setdefault(a, now)
+        for e in _hlliq_get("whale_events", []) or []:       # anything whale watch has alerted on
+            if e.get("wallet"):
+                fol.setdefault(e["wallet"], int(e.get("ts") or now))
+        for ws in (whale_map or {}).values():
+            for w in ws:
+                fol[w["wallet"]] = now
+        fol = dict(sorted(fol.items(), key=lambda kv: -kv[1])[:_hq.FOLLOW_MAX])
+        state = _hlliq_get("whale_follow_state", {}) or {}   # {wallet: {sym: position}}
+        send = send or _scalp_private
+        events, errors = [], 0
+        for a in fol:
+            try:
+                cur = _hq.big_positions(post({"type": "clearinghouseState", "user": a}), known)
+            except Exception:
+                errors += 1
+                continue
+            if a in state:
+                for e in _hq.follow_diff(state[a], cur, mids):
+                    send(_hq.follow_note(a, e))
+                    events.append({"ts": now, "wallet": a, **{k: v for k, v in e.items()}})
+            state[a] = cur
+        state = {a: v for a, v in state.items() if a in fol}
+        _hlliq_set("whale_follow", fol, ttl=400 * 86_400)
+        _hlliq_set("whale_follow_state", state, ttl=400 * 86_400)
+        if events:
+            log = (_hlliq_get("whale_follow_events", []) or []) + events
+            _hlliq_set("whale_follow_events", log[-2000:], ttl=400 * 86_400)
+        return {"followed": len(fol), "moves": len(events), "errors": errors}
+    except Exception as exc:
+        return {"error": type(exc).__name__}
 
 
 def _hlliq_log_close(day: str) -> None:
