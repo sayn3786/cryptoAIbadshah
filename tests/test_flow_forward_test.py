@@ -167,3 +167,24 @@ def test_whale_follow_opened_closed_flipped_and_first_read_silent(monkeypatch):
     assert r3["moves"] == 1 and "CLOSED BTC LONG $45.2M" in sent[1]
     assert len(store["whale_follow_events"]) == 2 and a in store["whale_follow"]
     assert hq.follow_diff({}, {"SOL": {"side": "long", "usd": 2e7, "szi": 1, "entry": 1}}, {})[0]["kind"] == "opened"
+
+
+def test_whale_follow_tick_once_per_two_minute_slot(monkeypatch):
+    import app
+    import kv
+    claimed = set()
+
+    def claim(k, ttl_seconds=None):
+        if k in claimed:
+            return False
+        claimed.add(k)
+        return True
+    monkeypatch.setattr(kv, "claim", claim)
+    calls = []
+    monkeypatch.setattr(app, "_hlliq_whale_follow", lambda w, mids, post, known: calls.append(mids) or {"followed": 1, "moves": 0})
+    monkeypatch.setattr(app, "_hlliq_get", lambda k, d: d)
+    post = lambda body: {"BTC": "59400"}     # noqa: E731
+    assert app._whale_follow_tick(1_000_020, post=post)["ran"]
+    assert app._whale_follow_tick(1_000_050, post=post)["reason"] == "SLOT_TAKEN"   # same 2-minute slot
+    assert app._whale_follow_tick(1_000_140, post=post)["ran"]                      # the next slot
+    assert calls[0]["BTC"] == 59400.0 and len(calls) == 2

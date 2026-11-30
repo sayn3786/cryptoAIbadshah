@@ -3760,8 +3760,7 @@ def _hlliq_run(*, post=None, leaderboard=None, budget_s: float = HLLIQ_BUDGET_S)
         if mids:
             _hlliq_set("summary", summary)
         whale_alerts = _hlliq_whale_alerts(summary.get("whales") or {}) if mids else 0
-        follow = _hlliq_whale_follow(summary.get("whales") or {}, mids, post, known) if mids else {}
-        return {"ran": True, "whale_alerts": whale_alerts, "whale_follow": follow, "wallets": len(wallets),
+        return {"ran": True, "whale_alerts": whale_alerts, "wallets": len(wallets),
                 "checked": checked,
                 "errors": errors,
                 "with_positions": len(book), "coins": len(summary["coins"]),
@@ -3832,10 +3831,16 @@ def _hlliq_whale_follow(whale_map: dict, mids: dict, post, known, *, send=None) 
         state = _hlliq_get("whale_follow_state", {}) or {}   # {wallet: {sym: position}}
         send = send or _scalp_private
         events, errors = [], 0
-        for a in fol:
+
+        def _read(a):                       # parallel: 40 wallets in a few seconds
             try:
-                cur = _hq.big_positions(post({"type": "clearinghouseState", "user": a}), known)
+                return a, _hq.big_positions(post({"type": "clearinghouseState", "user": a}), known)
             except Exception:
+                return a, None
+        with ThreadPoolExecutor(max_workers=6) as ex:
+            reads = list(ex.map(_read, list(fol)))
+        for a, cur in reads:
+            if cur is None:
                 errors += 1
                 continue
             if a in state:
@@ -3852,6 +3857,35 @@ def _hlliq_whale_follow(whale_map: dict, mids: dict, post, known, *, send=None) 
         return {"followed": len(fol), "moves": len(events), "errors": errors}
     except Exception as exc:
         return {"error": type(exc).__name__}
+
+
+WHALE_FOLLOW_EVERY_S = 120
+
+
+def _whale_follow_tick(now_s=None, *, post=None) -> dict:
+    """The whale-follow pass every 2 minutes (owner, Nov 30 2026), riding the
+    every-minute /api/hl/manage call so no scheduler change is needed. A KV
+    claim per 2-minute slot makes it run once per slot even if calls overlap
+    (no double alerts). Mainnet reads only; never raises."""
+    try:
+        import time as _time
+        import kv as _kv
+        import hl_liq_levels as _hq
+        now_s = int(now_s if now_s is not None else _time.time())
+        if not _kv.claim(f"hlliq:follow_slot:{_deploy_env()}:{now_s // WHALE_FOLLOW_EVERY_S}",
+                         ttl_seconds=WHALE_FOLLOW_EVERY_S * 3):
+            return {"ran": False, "reason": "SLOT_TAKEN"}
+        post = post or _hq._post
+        known = list(SYMBOLS)
+        mids = {}
+        for coin, px in (post({"type": "allMids"}) or {}).items():
+            m = _hq.hl_symbol(coin, known)
+            if m:
+                mids[m[0]] = float(px) * m[1]
+        whales = (_hlliq_get("summary", None) or {}).get("whales") or {}
+        return {"ran": True, **_hlliq_whale_follow(whales, mids, post, known)}
+    except Exception as exc:
+        return {"ran": False, "error": type(exc).__name__}
 
 
 def _hlliq_log_close(day: str) -> None:
@@ -6861,14 +6895,15 @@ def api_hl_manage():
             return guard
     import hl_account as _hl
     one_d = _hl_1d_pass()           # the 1D book's own testnet account (hl_1d)
+    whale = _whale_follow_tick()    # 🐋 followed whales, every 2 minutes (mainnet reads only)
     if not _hl.configured():
-        return jsonify({"ok": False, "error_code": "HL_NOT_CONFIGURED", "hl_1d": one_d}), 503
+        return jsonify({"ok": False, "error_code": "HL_NOT_CONFIGURED", "hl_1d": one_d, "whale_follow": whale}), 503
     try:
         import hl_manage
         with _hl_execute_lock:
             out = hl_manage.run()
         _alert_manager_pass(out)
-        return jsonify({**out, "hl_1d": one_d})
+        return jsonify({**out, "hl_1d": one_d, "whale_follow": whale})
     except Exception:
         app.logger.exception("hyperliquid position manager failed")
         return jsonify({"ok": False, "error_code": "HL_MANAGE_FAILED",
