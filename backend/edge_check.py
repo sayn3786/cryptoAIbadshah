@@ -28,6 +28,14 @@ test code on recent data only, and graded on rules fixed here, now:
                     factor at least the unfiltered one · GONE: else
   fewer trades than the rule needs -> TOO FEW (no grade)
 
+WATCHED, NOT ADOPTED (added Nov 30 2026; graded, never flagged):
+  1D picks, BTC wild (vol_regime_1d_test: BTC's ATR% in the top third of its
+                    last year) WORSE: 30+ wild picks, avg R below the other
+                    picks by z <= -2 (its test's own bar) · LAGGING: avg R
+                    below the others · NO GAP: else. It passed one era of its
+                    test (2022-now, z -2.12) but not the other; a WORSE in
+                    both windows here is the cue to re-test it, not to act.
+
 A rule GONE in both windows is FLAGGED for removal - the owner decides;
 nothing switches off automatically. One edge failing to compute never
 stops the others. Results go only to the private Telegram chat.
@@ -43,7 +51,8 @@ from typing import Callable, Dict, List, Optional, Sequence, Tuple
 DAY_MS = 86_400_000
 WINDOWS = {"recent": (200, 20), "prior": (290, 110)}      # (start, end) days ago
 MIN_N = 30
-ICON = {"working": "✅", "weakening": "🟡", "gone": "❌", "too few": "⚪", "error": "⚠️"}
+ICON = {"working": "✅", "weakening": "🟡", "gone": "❌", "too few": "⚪", "error": "⚠️",
+        "worse": "👀", "lagging": "🟡", "no gap": "✅"}
 
 
 def window_ms(name: str, now_ms: int) -> Tuple[int, int]:
@@ -139,11 +148,26 @@ def grade_scalp(res: Dict) -> Dict:
     return {"status": s, "st": {**a, "baseline_pf": b.get("pf_usd")}}
 
 
+def grade_wild(rows: Dict) -> Dict:
+    """vol_regime_1d_test.era rows -> the watch grade for picks made while BTC is wild."""
+    w = rows.get("wild") or {}
+    others = [rows[k] for k in ("calm", "normal") if (rows.get(k) or {}).get("n")]
+    rest_r = (sum(o["avg_r"] * o["n"] for o in others) / sum(o["n"] for o in others)) if others else None
+    st = {"n": w.get("n"), "avg_r": w.get("avg_r"), "win_pct": w.get("win_pct"), "rest_avg_r": None if rest_r is None
+          else round(rest_r, 3), "z": w.get("z")}
+    if (w.get("n") or 0) < MIN_N or w.get("avg_r") is None or rest_r is None:
+        return {"status": "too few", "st": st}
+    if w.get("z") is not None and w["z"] <= -2:
+        return {"status": "worse", "st": st}
+    return {"status": "lagging" if w["avg_r"] < rest_r else "no gap", "st": st}
+
+
 def _line(st: Dict) -> str:
     bits = []
     for k, lab in (("n", "n"), ("trades", "trades"), ("resolved", "n"), ("win_pct", "win"), ("avg_r", "avg R"),
                    ("ratio", "return/DD"), ("shuffled", "shuffled"), ("daily_avg_r", "daily exit R"),
-                   ("current_avg_r", "current R"), ("random", "random skip R"), ("pf_usd", "PF"), ("baseline_pf", "unfiltered PF")):
+                   ("current_avg_r", "current R"), ("random", "random skip R"), ("pf_usd", "PF"), ("baseline_pf", "unfiltered PF"),
+                   ("rest_avg_r", "other picks R"), ("z", "z")):
         v = st.get(k)
         if v is None or (lab == "n" and any(b.startswith("n ") for b in bits)):
             continue
@@ -228,6 +252,16 @@ def run(*, log=print) -> Dict:
         return {"1D lean filter": {w: grade_lean_filter(lf.era(pick(evs, *window_ms(w, now))))
                                    for w in WINDOWS}}
     res.update(_safe("1D lean filter", lean_filter, log))
+
+    def wild():
+        import vol_regime_1d_test as vr
+        states = vr.btc_states(daily.get("BTC") or [])
+        evs = []
+        for sym, c in daily.items():
+            evs += vr.scan(c, sym, fg, states, signal_fn=sig)
+        return {"👀 watch: 1D picks when BTC is wild": {w: grade_wild(vr.era(pick(evs, *window_ms(w, now))))
+                                                       for w in WINDOWS}}
+    res.update(_safe("👀 watch: 1D picks when BTC is wild", wild, log))
 
     def exit8h():
         import exit_8h_test as e8
