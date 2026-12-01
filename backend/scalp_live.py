@@ -44,7 +44,25 @@ H1_MS = 3_600_000
 H1_WINDOW = 240
 SYMBOLS = ("BTC", "ETH", "SOL", "XRP", "BNB", "ADA", "AVAX", "LINK", "SUI",
            "HYPE", "TRX", "AAVE", "TAO", "ONDO", "INJ", "FET", "XLM", "HBAR")
-MAX_BASIS = 0.01          # skip a coin whose HL price is >1% from the candles' price
+MAX_BASIS = 0.01          # skip a coin whose HL price is >1% from the candles' price (mainnet)
+# TESTNET (owner, Dec 1 2026): 3%. Testnet's thin books drift from the real
+# market (BTC was skipped ~40% of runs, SUI / HYPE nearly always); the levels
+# are already moved onto HL's price before an order, so on testnet a wider gap
+# only costs paper accuracy. Mainnet keeps 1%. SCALP_MAX_BASIS overrides both.
+MAX_BASIS_TESTNET = 0.03
+
+
+def max_basis() -> float:
+    raw = os.getenv("SCALP_MAX_BASIS", "").strip()
+    if raw:
+        try:
+            v = float(raw)
+            if 0 < v < 1:
+                return v
+        except ValueError:
+            pass
+    import hl_account
+    return MAX_BASIS if hl_account._env() == "mainnet" else MAX_BASIS_TESTNET
 ENTRY_AT = "top"
 ENTRY_MS = sweep_fvg.ENTRY_BARS * M15_MS          # a limit is good for 2 hours
 DEFAULT_MAX_HOLD_HOURS = 24.0    # owner, Nov 17: was 4h - too few trades reached their exits
@@ -678,7 +696,7 @@ def fetch_closed(pair: str, now_ms: int, *, interval: str = "15m", count: int = 
 def untradeable(symbol: str, close: Optional[float], table: Optional[Dict[str, Any]],
                 mids: Optional[Dict[str, Any]], resolve: Callable) -> Optional[str]:
     """Why HL can't trade this coin right now, or None. Not listed on this HL
-    network; or its HL price more than MAX_BASIS from the candles' latest
+    network; or its HL price more than max_basis() from the candles' latest
     close (HL TESTNET's thin books drift — HYPE sat ~2.4% off — so the stop
     and target would land on the wrong prices). Unknown table / mids: None."""
     if not table:
@@ -689,7 +707,7 @@ def untradeable(symbol: str, close: Optional[float], table: Optional[Dict[str, A
     mid = _num((mids or {}).get(coin))
     if mid and close:
         gap = abs(mid - close) / close
-        if gap > MAX_BASIS:
+        if gap > max_basis():
             return f"HL price {gap * 100:.1f}% off"
     return None
 

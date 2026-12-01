@@ -26,7 +26,7 @@ Nov 29 2026 (owner): business days only - no new setups on a Saturday or
 Sunday (UTC), when London and New York are shut. Trades opened before keep
 running; the record's earlier trades include weekends.
 
-AMD_FORWARD=0 turns it off. Pure apart from the env switch; app.py does I/O.
+DISMANTLED Dec 1 2026 (owner): off by default; AMD_FORWARD=1 turns it back on. Pure apart from the env switch; app.py does I/O.
 """
 from __future__ import annotations
 
@@ -57,7 +57,10 @@ KEEP = 400                      # paper trades kept (about 6-8 weeks)
 
 
 def enabled() -> bool:
-    return os.getenv("AMD_FORWARD", "").strip().lower() not in ("0", "off", "false", "no")
+    """OFF by default since Dec 1 2026 (owner: dismantled - 236 paper trades,
+    39% wins, PF 0.66, against the backtest's one good period PF 1.34; most of
+    the loss was costs on tight stops). AMD_FORWARD=1 turns it back on."""
+    return os.getenv("AMD_FORWARD", "").strip().lower() in ("1", "on", "true", "yes")
 
 
 # ── the detector (shared with scalp_amd_compare) ────────────────────────────

@@ -961,7 +961,9 @@ def test_add_averages_in_and_relays_the_exits(app_mod, hl_fake, monkeypatch):
 
 
 
-def test_untradeable_coins_are_skipped():
+def test_untradeable_coins_are_skipped(monkeypatch):
+    monkeypatch.setenv("HYPERLIQUID_ENV", "mainnet")      # 1% there; testnet allows 3% (Dec 1 2026)
+    monkeypatch.delenv("SCALP_MAX_BASIS", raising=False)
     table = {"ETH": {}, "HYPE": {}}
     resolve = lambda sym, t: sym if sym in t else None                      # noqa: E731
     assert sl.untradeable("XRP", 2.4, table, {}, resolve) == "not on HL"

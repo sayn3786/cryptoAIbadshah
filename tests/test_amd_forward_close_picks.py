@@ -91,6 +91,9 @@ def test_paper_settle_tp_stop_timeout_and_void():
 
 
 def test_switch(monkeypatch):
+    monkeypatch.delenv("AMD_FORWARD", raising=False)
+    assert not al.enabled()                          # dismantled Dec 1 2026: off by default
+    monkeypatch.setenv("AMD_FORWARD", "1")
     assert al.enabled()
     monkeypatch.setenv("AMD_FORWARD", "0")
     assert not al.enabled()
@@ -114,7 +117,7 @@ def app_mod(monkeypatch):
         raise AssertionError("the AMD forward test must never place an order")
     for name in ("send_market_open", "send_stop", "send_take_profit", "cancel_order"):
         monkeypatch.setattr(hl_exchange, name, _no_orders, raising=False)
-    monkeypatch.delenv("AMD_FORWARD", raising=False)
+    monkeypatch.setenv("AMD_FORWARD", "1")          # off by default since Dec 1 2026; these test it running
     app._sent, app._mem = sent, mem
     return app
 
@@ -141,6 +144,8 @@ def test_amd_run_is_off_and_never_raises(app_mod, monkeypatch):
     monkeypatch.setenv("AMD_FORWARD", "0")
     assert app_mod._amd_run(0, fetch_fn=lambda s: [])["reason"] == "AMD_OFF"
     monkeypatch.delenv("AMD_FORWARD")
+    assert app_mod._amd_run(0, fetch_fn=lambda s: [])["reason"] == "AMD_OFF"   # off by default (dismantled)
+    monkeypatch.setenv("AMD_FORWARD", "1")
 
     def boom(sym):
         raise RuntimeError("down")
