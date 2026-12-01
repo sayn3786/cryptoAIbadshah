@@ -15,3 +15,20 @@ def test_analyse_tallies_blocking_steps():
     assert a["hl_reason"] == [("AUTO_EXEC_OFF", 1)]
     text = sc.render_telegram(a)
     assert "1 setups found" in text and "BTC: HL price #% off" in text
+
+
+def test_max_basis_testnet_3pct_mainnet_1pct(monkeypatch):
+    import scalp_live as sl
+    monkeypatch.delenv("SCALP_MAX_BASIS", raising=False)
+    monkeypatch.setenv("HYPERLIQUID_ENV", "testnet")
+    assert sl.max_basis() == 0.03
+    monkeypatch.setenv("HYPERLIQUID_ENV", "mainnet")
+    assert sl.max_basis() == 0.01
+    monkeypatch.setenv("SCALP_MAX_BASIS", "0.02")
+    assert sl.max_basis() == 0.02
+    monkeypatch.setenv("HYPERLIQUID_ENV", "testnet")
+    monkeypatch.delenv("SCALP_MAX_BASIS")
+    table = {"BTC": {"sz_decimals": 5}}
+    res = lambda s, t: s if s in t else None    # noqa: E731
+    assert sl.untradeable("BTC", 100.0, table, {"BTC": "102"}, res) is None          # 2% off: ok on testnet
+    assert "off" in sl.untradeable("BTC", 100.0, table, {"BTC": "104"}, res)         # 4%: still skipped
