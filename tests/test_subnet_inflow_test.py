@@ -86,11 +86,11 @@ def test_relay_is_locked_and_limited(monkeypatch):
     import app
     c = app.app.test_client()
     monkeypatch.delenv("CRON_SECRET", raising=False)
-    assert c.get("/api/tao/relay?path=/v1/subnets/pools").status_code == 401     # no secret set = closed
+    assert c.get("/api/tao/relay?ep=/v1/subnets/pools").status_code == 401     # no secret set = closed
     monkeypatch.setenv("CRON_SECRET", "s3cret")
-    assert c.get("/api/tao/relay?path=/v1/subnets/pools").status_code == 401
+    assert c.get("/api/tao/relay?ep=/v1/subnets/pools").status_code == 401
     h = {"x-cron-secret": "s3cret"}
-    assert c.get("/api/tao/relay?path=/v1/accounts", headers=h).status_code == 400
+    assert c.get("/api/tao/relay?ep=/v1/accounts", headers=h).status_code == 400
 
     import bittensor_eco as be
 
@@ -102,6 +102,50 @@ def test_relay_is_locked_and_limited(monkeypatch):
     seen = {}
     monkeypatch.setattr(be, "TAOSTATS_KEY", "k")
     monkeypatch.setattr(be._s, "get", lambda url, params, timeout: seen.update(url=url, params=params) or R())
-    r = c.get("/api/tao/relay?path=/v1/subnets/pools/history&netuid=3,5&page=2&evil=1", headers=h)
+    r = c.get("/api/tao/relay?ep=/v1/subnets/pools/history&netuid=3,5&page=2&evil=1", headers=h)
     assert r.status_code == 200 and r.get_json() == {"data": [1]}
     assert seen["url"].endswith("/v1/subnets/pools/history") and seen["params"] == {"netuid": "3,5", "page": "2"}
+
+
+def test_relay_ignores_a_vercel_path_param(monkeypatch):
+    import pytest
+    pytest.importorskip("flask")
+    import app
+    import bittensor_eco as be
+
+    class R:
+        status_code = 200
+
+        def json(self):
+            return {"data": []}
+    monkeypatch.setenv("CRON_SECRET", "s3cret")
+    monkeypatch.setattr(be, "TAOSTATS_KEY", "k")
+    monkeypatch.setattr(be._s, "get", lambda url, params, timeout: R())
+    r = app.app.test_client().get("/api/tao/relay?ep=/v1/subnets/pools&path=tao/relay",
+                                  headers={"x-cron-secret": "s3cret"})
+    assert r.status_code == 200
+
+
+def test_make_get_names_the_refusal():
+    import pytest
+
+    class R:
+        status_code = 400
+
+        def json(self):
+            return {"error": "path not allowed"}
+
+    class S:
+        headers = {}
+
+        def get(self, *a, **k):
+            return R()
+    import requests
+    orig = requests.Session
+    requests.Session = S
+    try:
+        g = sit.make_get(app_url="https://x", secret="s", sleep=lambda s: None)
+        with pytest.raises(RuntimeError, match="HTTP 400 path not allowed"):
+            g("/v1/subnets/pools", {})
+    finally:
+        requests.Session = orig

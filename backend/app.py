@@ -2318,13 +2318,14 @@ _TAO_RELAY_PARAMS = ("netuid", "frequency", "timestamp_start", "timestamp_end", 
 @app.get("/api/tao/relay")
 def api_tao_relay():
     """One read-only Taostats call for subnet_inflow_test (the key stays here,
-    never in GitHub): ?path= one of the subnet pool paths, plus its params.
+    never in GitHub): ?ep= one of the subnet pool paths, plus its params
+    (not ?path=: Vercel's /api/:path* rewrite puts its own `path` in the query).
     Taostats' status is passed through (429 = slow down). CRON_SECRET only -
     and it must be SET (an unset secret would open the key to anyone)."""
     if not (os.getenv("CRON_SECRET") and _cron_authorized()):
         return jsonify({"ok": False, "error": "Unauthorized"}), 401
     import bittensor_eco as _be
-    path = request.args.get("path", "")
+    path = request.args.get("ep", "")
     if path not in _TAO_RELAY_PATHS:
         return jsonify({"ok": False, "error": "path not allowed"}), 400
     if not _be.TAOSTATS_KEY:

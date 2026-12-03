@@ -74,13 +74,19 @@ def make_get(*, key: str = "", app_url: str = "", secret: str = "", sleep=time.s
             if key:
                 r = s.get(f"{BASE}{path}", params=params, timeout=30)
             else:
-                r = s.get(f"{app_url.rstrip('/')}/api/tao/relay", params={"path": path, **params},
+                r = s.get(f"{app_url.rstrip('/')}/api/tao/relay", params={"ep": path, **params},
                           headers={"x-cron-secret": secret}, timeout=40)
             sleep(RATE_S)
             if r.status_code in (429, 502, 503, 504):
                 sleep(30 * (attempt + 1))
                 continue
-            r.raise_for_status()
+            if r.status_code != 200:
+                why = ""
+                try:
+                    why = str((r.json() or {}).get("error") or "")[:60]   # a status line, never data
+                except ValueError:
+                    pass
+                raise RuntimeError(f"HTTP {r.status_code} {why}".strip())
             return r.json()
         raise RuntimeError("Taostats kept refusing (rate limit)")
     return _get
@@ -238,7 +244,7 @@ def main(argv=None) -> int:
     try:
         hist = fetch(make_get(key=key, app_url=app_url, secret=secret), args.days, log=log)
     except Exception as exc:                             # noqa: BLE001
-        print(f"error reading Taostats: {type(exc).__name__}", file=sys.stderr)
+        print(f"error reading Taostats: {type(exc).__name__}: {str(exc)[:80]}", file=sys.stderr)
         return 2
     ps = periods(hist)
     j = judge(ps)
