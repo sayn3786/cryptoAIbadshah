@@ -45,9 +45,19 @@ def test_new_paths_and_fields(monkeypatch):
     assert eco["stats"]["alpha_share_pct"] == 29.0
     assert eco["flow"]["net_24h_tao"] == 1_000 and eco["flow"]["net_7d_tao"] == 7_000
     assert not any(c.startswith("/api/") for c in calls)            # nothing on the retired paths
-    names = {r["netuid"]: r for r in eco["subnets"]["top"]} if isinstance(eco.get("subnets"), dict) else {}
-    if names:
-        assert names[64]["name"] == "Chutes"
+    assert be.P_NAMES not in calls                      # never a 6th call in the same refresh
+    calls.clear()
+    be._cache.clear()                                   # the next refresh: names unknown, stats fresh
+    eco2 = be.get_tao_ecosystem()
+    assert be.P_NAMES in calls and be.P_STATS not in calls and be.P_STATS_HIST not in calls
+    assert len(calls) <= 5
+    by = {r["netuid"]: r for r in eco2["subnets"]["top"]}
+    assert by[64]["name"] == "Chutes" and by[8]["name"] == "PTN"
+    assert eco2["stats"]["supply_tao"] == 10_500_000    # reused from the last good read
+    calls.clear()
+    be._cache.clear()                                   # names known now: back to the normal 5
+    be.get_tao_ecosystem()
+    assert be.P_NAMES not in calls and be.P_STATS in calls
 
 
 def test_tao_units():
