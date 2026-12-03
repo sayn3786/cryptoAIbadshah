@@ -2310,6 +2310,35 @@ def api_tao_ecosystem():
     return jsonify(data)
 
 
+_TAO_RELAY_PATHS = ("/v1/subnets/pools", "/v1/subnets/pools/history")
+_TAO_RELAY_PARAMS = ("netuid", "frequency", "timestamp_start", "timestamp_end", "page", "limit", "order_by",
+                     "order_dir")
+
+
+@app.get("/api/tao/relay")
+def api_tao_relay():
+    """One read-only Taostats call for subnet_inflow_test (the key stays here,
+    never in GitHub): ?path= one of the subnet pool paths, plus its params.
+    Taostats' status is passed through (429 = slow down). CRON_SECRET only -
+    and it must be SET (an unset secret would open the key to anyone)."""
+    if not (os.getenv("CRON_SECRET") and _cron_authorized()):
+        return jsonify({"ok": False, "error": "Unauthorized"}), 401
+    import bittensor_eco as _be
+    path = request.args.get("path", "")
+    if path not in _TAO_RELAY_PATHS:
+        return jsonify({"ok": False, "error": "path not allowed"}), 400
+    if not _be.TAOSTATS_KEY:
+        return jsonify({"ok": False, "error": "no TAOSTATS_API_KEY"}), 503
+    params = {k: request.args[k] for k in _TAO_RELAY_PARAMS if k in request.args}
+    try:
+        r = _be._s.get(f"{_be.TAOSTATS_BASE}{path}", params=params, timeout=25)
+    except Exception as exc:                             # noqa: BLE001
+        return jsonify({"ok": False, "error": type(exc).__name__}), 502
+    if r.status_code != 200:
+        return jsonify({"ok": False, "error": f"taostats HTTP {r.status_code}"}), r.status_code
+    return jsonify(r.json())
+
+
 @app.get("/api/gomining-tokenomics")
 def api_gomining_tokenomics():
     """GOMINING supply/burn data; ?debug=1 shows key status and a live probe."""
