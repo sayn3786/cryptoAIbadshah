@@ -112,6 +112,23 @@ def _num(row: dict, *keys, div: float = 1.0):
 RAO = 1e9   # 1 TAO = 1e9 rao — Taostats returns many amounts in rao
 
 
+def _tao(v: Optional[float]) -> Optional[float]:
+    """An amount in TAO whether the API sent rao or TAO (Dec 2026 API: amounts
+    are strings, unit undocumented). >= 1e9 can only be rao (a billion TAO
+    does not exist); below it, TAO."""
+    if v is None:
+        return None
+    return v / RAO if abs(v) >= RAO else v
+
+
+# Taostats retired its v1 paths on Dec 1 2026 (HTTP 410); the new API
+# (https://api.taostats.io/openapi.json) - same Authorization header.
+P_STATS, P_STATS_HIST = "/v1/network/stats", "/v1/network/stats/history"
+P_SUBNETS, P_NAMES = "/v1/subnets/metrics", "/v1/subnets/identities"
+P_POOLS, P_POOLS_AGG = "/v1/subnets/pools", "/v1/subnets/pools/aggregate"
+PAGE = 200                     # the API's maximum
+
+
 def _flow_fields(row: dict) -> Dict:
     """Per-subnet net TAO flow — the /api/subnet/latest/v1 payload carries
     explicit net_flow_1_day / net_flow_7_days / net_flow_30_days fields
@@ -257,25 +274,20 @@ def chain_buy_momentum_note(today_total, d7_avg) -> Optional[Dict]:
 
 
 def _network_stats() -> Optional[Dict]:
-    j = _get("/api/stats/latest/v1")
+    j = _get(P_STATS)
     if not j:
         return None
     rows = j.get("data") or []
     row = rows[0] if isinstance(rows, list) and rows else (rows if isinstance(rows, dict) else None)
     if not row:
         return None
-    supply  = _num(row, "issued", "total_supply", "circulating_supply", div=RAO)
-    staked  = _num(row, "staked", "total_stake", "delegated_stake", div=RAO)
+    supply  = _tao(_num(row, "issued", "total_supply", "circulating_supply"))
+    staked  = _tao(_num(row, "staked", "total_stake", "delegated_stake"))
     # Root-vs-Alpha split — the cleanest dTAO adoption metric: TAO staked into
     # subnet Alpha pools vs parked on the root network.
-    st_alpha = _num(row, "staked_alpha", div=RAO)
-    st_root  = _num(row, "staked_root", div=RAO)
-    free     = _num(row, "free", div=RAO)
-    # some deployments return plain TAO not rao — sanity-correct
-    if supply and supply < 1000:
-        supply = _num(row, "issued", "total_supply", "circulating_supply") or supply
-    if staked and supply and staked > supply:
-        staked = staked / RAO
+    st_alpha = _tao(_num(row, "staked_alpha"))
+    st_root  = _tao(_num(row, "staked_root"))
+    free     = _tao(_num(row, "free"))
     out = {"supply_tao": supply, "staked_tao": staked,
            "staked_alpha_tao": round(st_alpha) if st_alpha else None,
            "staked_root_tao":  round(st_root) if st_root else None,
@@ -288,12 +300,13 @@ def _network_stats() -> Optional[Dict]:
 
 
 def _subnets() -> Optional[List[Dict]]:
-    j = _get("/api/subnet/latest/v1", {"limit": 200})
+    j = _get(P_SUBNETS, {"limit": PAGE})
     if not j:
         return None
     rows = j.get("data") or []
     if not isinstance(rows, list) or not rows:
         return None
+    names = _subnet_names()
     out = []
     for r in rows:
         if not isinstance(r, dict):
@@ -301,11 +314,11 @@ def _subnets() -> Optional[List[Dict]]:
         netuid = r.get("netuid")
         if netuid in (None, 0):        # skip root
             continue
-        name  = (r.get("name") or r.get("subnet_name") or f"SN{netuid}")
+        name  = (r.get("name") or r.get("subnet_name") or names.get(int(netuid)) or f"SN{netuid}")
         price = _num(r, "price", "alpha_price", "alpha_price_tao")
         emis  = _num(r, "emission", "tao_emission", "emission_pct")
         mcap  = _num(r, "market_cap", "market_cap_tao", "alpha_market_cap")
-        tao_in = _num(r, "tao_in", "tao_reserve", "tao_in_pool", div=RAO)
+        tao_in = _tao(_num(r, "tao_in", "tao_reserve", "tao_in_pool"))
         chg7  = _num(r, "price_change_7_day", "price_change_7d", "seven_day_change")
         chg1  = _num(r, "price_change_1_day", "price_change_24h", "one_day_change")
         out.append({"netuid": netuid, "name": str(name)[:24], "alpha_price_tao": price,
@@ -317,14 +330,57 @@ def _subnets() -> Optional[List[Dict]]:
     return out or None
 
 
+_names_cache: Dict[str, tuple] = {}
+_NAMES_TTL = 24 * 3600
+
+
+def _subnet_names() -> Dict[int, str]:
+    """{netuid: subnet name} from /v1/subnets/identities, fetched at most once a
+    day (KV-backed when available) so the 5-calls/min budget stays for the
+    data that changes. Never raises; {} when unavailable."""
+    now = time.time()
+    c = _names_cache.get("names")
+    if c and now - c[1] < _NAMES_TTL:
+        return c[0]
+    try:
+        if kv is not None:
+            raw = kv.get_value("tao:subnet_names")
+            if raw:
+                got = {int(k): v for k, v in json.loads(raw).items()}
+                _names_cache["names"] = (got, now)
+                return got
+    except Exception:
+        pass
+    j = _get(P_NAMES, {"limit": PAGE})
+    rows = (j or {}).get("data") or []
+    got = {int(r["netuid"]): str(r.get("subnet_name") or "").strip()[:24]
+           for r in rows if isinstance(r, dict) and r.get("netuid") is not None and r.get("subnet_name")}
+    if got:
+        _names_cache["names"] = (got, now)
+        try:
+            if kv is not None:
+                kv.set_value("tao:subnet_names", json.dumps(got), ttl_seconds=_NAMES_TTL)
+        except Exception:
+            pass
+    return got or (c[0] if c else {})
+
+
 def _pools() -> Optional[Dict[int, Dict]]:
     """dTAO pool data per netuid — alpha price (in TAO), mcap, TAO reserve."""
-    j = _get("/api/dtao/pool/latest/v1", {"limit": 200})
+    j = _get(P_POOLS, {"limit": PAGE})
     if not j:
         return None
     rows = j.get("data") or []
     if not isinstance(rows, list) or not rows:
         return None
+    # Price changes and 24h buy / sell volumes moved to the aggregate endpoint.
+    agg = {}
+    ja = _get(P_POOLS_AGG, {"limit": PAGE})
+    for a in ((ja or {}).get("data") or []):
+        if isinstance(a, dict) and a.get("netuid") is not None:
+            agg[int(a["netuid"])] = a
+    rows = [{**agg.get(int(r["netuid"]), {}), **r} if isinstance(r, dict) and r.get("netuid") is not None else r
+            for r in rows]
     out = {}
     for r in rows:
         if not isinstance(r, dict) or r.get("netuid") in (None, 0):
@@ -333,8 +389,8 @@ def _pools() -> Optional[Dict[int, Dict]]:
         # price is a TAO-per-alpha ratio (~0.001-1); rao-scaled values need /1e9
         if price and price > 1e6:
             price /= RAO
-        tao_in = _num(r, "total_tao", "tao_in", "tao_reserve", "liquidity", div=RAO)
-        mcap   = _num(r, "market_cap", "alpha_market_cap", "mcap", div=RAO)
+        tao_in = _tao(_num(r, "tao_in_pool", "total_tao", "tao_in", "tao_reserve", "liquidity"))
+        mcap   = _tao(_num(r, "market_cap", "alpha_market_cap", "mcap"))
         out[int(r["netuid"])] = {
             "name":  (r.get("name") or r.get("symbol") or r.get("subnet_name")),
             "alpha_price_tao": price,
@@ -366,7 +422,7 @@ def _flow_from_history() -> Optional[Dict]:
     staked_alpha across stats-history snapshots — reliable units, unlike the
     raw tao_flow endpoint whose per-subnet field proved unit-ambiguous.
     """
-    j = _get("/api/stats/history/v1", {"limit": 400})
+    j = _get(P_STATS_HIST, {"limit": PAGE, "order_by": "timestamp", "order_dir": "desc"})
     if not j:
         return None
     rows = j.get("data") or []
@@ -376,7 +432,7 @@ def _flow_from_history() -> Optional[Dict]:
     for r in rows:
         if not isinstance(r, dict):
             continue
-        sa = _num(r, "staked_alpha", div=RAO)
+        sa = _tao(_num(r, "staked_alpha"))
         ts = r.get("timestamp") or r.get("block_timestamp")
         if sa is None or ts is None:
             continue
