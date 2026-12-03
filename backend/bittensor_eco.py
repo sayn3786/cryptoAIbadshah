@@ -306,7 +306,7 @@ def _subnets() -> Optional[List[Dict]]:
     rows = j.get("data") or []
     if not isinstance(rows, list) or not rows:
         return None
-    names = _subnet_names()
+    names = _subnet_names(fetch=False)
     out = []
     for r in rows:
         if not isinstance(r, dict):
@@ -334,7 +334,7 @@ _names_cache: Dict[str, tuple] = {}
 _NAMES_TTL = 24 * 3600
 
 
-def _subnet_names() -> Dict[int, str]:
+def _subnet_names(fetch: bool = False) -> Dict[int, str]:
     """{netuid: subnet name} from /v1/subnets/identities, fetched at most once a
     day (KV-backed when available) so the 5-calls/min budget stays for the
     data that changes. Never raises; {} when unavailable."""
@@ -351,6 +351,8 @@ def _subnet_names() -> Dict[int, str]:
                 return got
     except Exception:
         pass
+    if not fetch:                   # only a refresh that spared a call slot fetches them
+        return c[0] if c else {}
     j = _get(P_NAMES, {"limit": PAGE})
     rows = (j or {}).get("data") or []
     got = {int(r["netuid"]): str(r.get("subnet_name") or "").strip()[:24]
@@ -516,12 +518,21 @@ def get_tao_ecosystem() -> Optional[Dict]:
     # Parallel fetch — 4 sequential calls at up to 10s each could push the
     # whole analyze request past the serverless limit; parallel = one RTT.
     from concurrent.futures import ThreadPoolExecutor
+    # Free tier = 5 calls/min and a refresh makes 5 (stats, history, metrics,
+    # pools, pools aggregate). Subnet NAMES are a 6th call, so when they are not
+    # known yet, a refresh that has recent network stats + history reuses those
+    # two (they move slowly) and spends the freed slots on the names instead.
+    _ago = lambda k: time.time() - _last_good[k][1] if k in _last_good else 1e9   # noqa: E731
+    names_swap = (not _subnet_names(fetch=False)) and _ago("stats") < 3 * 3600 and _ago("flow") < 3 * 3600
     with ThreadPoolExecutor(max_workers=4) as pool_ex:
-        f_stats   = pool_ex.submit(_network_stats)
+        f_stats   = None if names_swap else pool_ex.submit(_network_stats)
         f_subnets = pool_ex.submit(_subnets)
         f_pools   = pool_ex.submit(_pools)
-        f_flow    = pool_ex.submit(_flow_from_history)
+        f_flow    = None if names_swap else pool_ex.submit(_flow_from_history)
+        f_names   = pool_ex.submit(_subnet_names, True) if names_swap else None
         def _safe(f):
+            if f is None:
+                return None
             try:
                 # 16s timeout + 1.5s pause + 16s retry ≈ 34s worst case; the
                 # function-level budget is 60s (vercel.json maxDuration).
@@ -532,6 +543,11 @@ def get_tao_ecosystem() -> Optional[Dict]:
         subnets = _safe(f_subnets)
         pools   = _safe(f_pools)
         flow    = _safe(f_flow)
+        names   = _safe(f_names) or {}
+    if names and subnets:              # names fetched alongside: apply them now
+        for r in subnets:
+            if names.get(r["netuid"]):
+                r["name"] = names[r["netuid"]]
 
     # Backfill rate-limited sections from the last successful fetch, and
     # remember fresh sections for next time.
