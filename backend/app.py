@@ -4076,6 +4076,76 @@ def api_hl_liq():
                             "positions. Information, not yet tested."})
 
 
+# ── GEX: BTC / ETH options dealers' gamma (gex.py; Dec 5 2026) ─────────────
+GEX_TTL = 400 * 86_400
+
+
+@app.post("/api/gex/log")
+def api_gex_log_add():
+    """gex_record posts a snapshot ({"snapshot": {coin: analysis}}): kept as the
+    latest (the dashboard card) and appended to the day's log (gex_test).
+    Server token only (fails closed)."""
+    if not _internal_auth_ok():
+        return jsonify({"ok": False, "error": "Unauthorized"}), 401
+    snap = (request.get_json(silent=True) or {}).get("snapshot")
+    if not isinstance(snap, dict):
+        return jsonify({"ok": False, "error": "bad payload"}), 400
+    import kv as _kv
+    env = _deploy_env()
+    day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    try:
+        for coin, v in snap.items():
+            if coin in ("BTC", "ETH") and isinstance(v, dict) and v.get("ok"):
+                _kv.set_value(f"gex:latest:{env}:{coin}", json.dumps(v), ttl_seconds=3 * 86_400)
+        key = f"gex:log:{env}:{day}"
+        log = json.loads(_kv.get_value(key) or "[]")
+        log = log if isinstance(log, list) else []
+        # the log keeps the levels, not the per-strike table
+        log.append({c: {k: x for k, x in v.items() if k != "strikes"} for c, v in snap.items()
+                    if isinstance(v, dict) and v.get("ok")})
+        if not _kv.set_value(key, json.dumps(log), ttl_seconds=GEX_TTL):
+            return jsonify({"ok": False, "error": "KV"}), 503
+    except Exception:
+        return jsonify({"ok": False, "error": "KV"}), 503
+    return jsonify({"ok": True, "day": day, "snapshots": len(log)})
+
+
+@app.get("/api/gex")
+def api_gex():
+    """The latest GEX snapshot for ?coin=BTC|ETH (the dashboard card)."""
+    coin = (request.args.get("coin") or "BTC").upper()
+    if coin not in ("BTC", "ETH"):
+        return jsonify({"ok": False, "reason": "GEX exists for BTC and ETH only"}), 404
+    import kv as _kv
+    try:
+        v = json.loads(_kv.get_value(f"gex:latest:{_deploy_env()}:{coin}") or "null")
+    except Exception:
+        v = None
+    if not v:
+        return jsonify({"ok": False, "reason": "no snapshot yet"}), 404
+    return jsonify({"coin": coin, **v})
+
+
+@app.get("/api/gex/log")
+def api_gex_log():
+    """The daily GEX log (?days=N, 1-400, default 200) for gex_test. Server token only."""
+    if not _internal_auth_ok():
+        return jsonify({"ok": False, "error": "Unauthorized"}), 401
+    days = _int_arg("days", 200, 1, 400)
+    import kv as _kv
+    end = datetime.now(timezone.utc).date()
+    out = []
+    for k in range(days):
+        day = (end - timedelta(days=k)).strftime("%Y-%m-%d")
+        try:
+            v = json.loads(_kv.get_value(f"gex:log:{_deploy_env()}:{day}") or "null")
+        except Exception:
+            v = None
+        if v:
+            out.append({"date": day, "snapshots": v})
+    return jsonify({"ok": True, "days": sorted(out, key=lambda d: d["date"])})
+
+
 # ── Iceberg recording (iceberg.py; rules fixed Dec 5 2026) ──────────────────
 ICEBERG_TTL = 400 * 86_400
 

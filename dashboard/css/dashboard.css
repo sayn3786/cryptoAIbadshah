@@ -2531,3 +2531,23 @@ html { overflow-x: hidden; }
   align-items: start; }
 .hl-pos-grid .liq-total { text-align: left; margin-top: 0; font-size: .8rem; }
 .hl-pos-grid #liqHl { max-width: 620px; }
+
+/* GEX card (BTC / ETH options dealers' gamma) */
+.gex-card .gex-regime { margin: 6px 0 10px; padding: 8px 10px; border-radius: 8px; font-size: .82rem; }
+.gex-card .gex-regime.pos { background: rgba(16,185,129,.08); border: 1px solid rgba(16,185,129,.35); }
+.gex-card .gex-regime.neg { background: rgba(239,68,68,.08); border: 1px solid rgba(239,68,68,.35); }
+.gex-card .gex-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 6px 14px;
+  font-family: var(--mono); font-size: .8rem; }
+.gex-card .gex-grid > div { display: flex; justify-content: space-between; gap: 8px; }
+.gex-card .gex-l { color: var(--muted); font-family: var(--font, inherit); }
+.gex-card .gex-ladder { margin-top: 10px; font-family: var(--mono); font-size: .72rem; }
+.gex-card .gex-legend { display: flex; justify-content: center; gap: 16px; color: var(--muted); margin-bottom: 4px; }
+.gex-card .gex-legend .put::before { content: "■ "; color: #22c55e; }
+.gex-card .gex-legend .call::before { content: "■ "; color: #ef4444; }
+.gex-card .gex-row { display: flex; align-items: center; gap: 0; height: 15px; }
+.gex-card .gex-row.gex-spot .gex-k { color: var(--gold, #eab308); font-weight: 700; }
+.gex-card .gex-k { width: 74px; flex: 0 0 74px; text-align: right; padding-right: 8px; color: var(--muted2, #94a3b8); }
+.gex-card .gex-bar { display: block; height: 9px; min-width: 1px; }
+.gex-card .gex-bar.put { background: rgba(34,197,94,.7); border-radius: 2px 0 0 2px; }
+.gex-card .gex-bar.call { background: rgba(239,68,68,.7); border-radius: 0 2px 2px 0; }
+.gex-card .gex-note { margin-top: 8px; font-size: .7rem; color: var(--muted); }
