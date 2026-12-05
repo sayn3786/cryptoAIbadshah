@@ -9,7 +9,7 @@
 BEGIN;
 
 DROP TABLE IF EXISTS hl_books;
-DROP INDEX IF EXISTS app_users_data_owner;
+DROP INDEX IF EXISTS app_users_data_owner_unique;
 ALTER TABLE app_users DROP COLUMN IF EXISTS data_owner;
 ALTER TABLE app_users DROP CONSTRAINT IF EXISTS app_users_role_check;
 ALTER TABLE app_users

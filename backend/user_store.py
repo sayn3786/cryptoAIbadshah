@@ -104,14 +104,33 @@ def _norm_username(username: str) -> str:
     return u
 
 
-def create_user(username: str, password: str, *, role: str = "user") -> Dict[str, Any]:
-    """Create a user with a hashed password. Raises UserValidationError on a bad
-    input or a duplicate username, AuthUnavailable if the table is missing."""
+def _clean_data_owner(v: Optional[str]) -> Optional[str]:
+    d = (v or "").strip().lower() or None
+    if d is not None and not DATA_OWNER.match(d):
+        raise UserValidationError("data owner must be 1-32 of a-z, 0-9, - or _ (starting with a letter or digit)")
+    return d
+
+
+def _data_owner_taken(s, d: str, except_id: Optional[str] = None) -> bool:
+    return bool(s.execute(text(
+        "SELECT 1 FROM app_users WHERE data_owner=:d AND (CAST(:x AS text) IS NULL OR id::text<>:x)"),
+        {"d": d, "x": except_id}).first())
+
+
+def create_user(username: str, password: str, *, role: str = "user",
+                data_owner: Optional[str] = None) -> Dict[str, Any]:
+    """Create a user with a hashed password and (optionally) their DATA OWNER ID
+    - unique, and REQUIRED for a superadmin. Raises UserValidationError on a bad
+    input or a duplicate username / data owner, AuthUnavailable if the table is
+    missing."""
     u = _norm_username(username)
     if not password or len(password) < 8:
         raise UserValidationError("password must be at least 8 characters")
     if role not in VALID_ROLES:
         raise UserValidationError(f"role must be one of {VALID_ROLES}")
+    d = _clean_data_owner(data_owner)
+    if role == "superadmin" and not d:
+        raise UserValidationError("a superadmin needs a data owner ID")
     pw_hash = generate_password_hash(password)
 
     def _work(s):
@@ -121,6 +140,17 @@ def create_user(username: str, password: str, *, role: str = "user") -> Dict[str
                            {"u": u}).first()
         if exists:
             raise UserValidationError("username already exists")
+        if d is not None:
+            if not _has_data_owner(s):
+                raise AuthUnavailable("app_users.data_owner is missing (run migration 028)")
+            if _data_owner_taken(s, d):
+                raise UserValidationError("that data owner ID is already used by another user")
+            row = s.execute(text("""
+                INSERT INTO app_users (username, password_hash, role, data_owner)
+                VALUES (:u, :h, :r, :d)
+                RETURNING id, username, role, disabled, created_at, last_login_at, data_owner
+            """), {"u": u, "h": pw_hash, "r": role, "d": d}).mappings().first()
+            return _public(dict(row))
         row = s.execute(text("""
             INSERT INTO app_users (username, password_hash, role)
             VALUES (:u, :h, :r)
@@ -420,6 +450,11 @@ def set_role(user_id: str, role: str) -> Dict[str, Any]:
             stranded = _stranded_role(admins, user_admins, row)
             if stranded:
                 raise LastAdminError(f"cannot change the role of the last enabled {stranded}")
+        if role == "superadmin" and role != row["role"]:
+            has = (_has_data_owner(s) and s.execute(text(
+                "SELECT data_owner FROM app_users WHERE id=:id"), {"id": str(user_id)}).scalar())
+            if not has:
+                raise UserValidationError("set this user's data owner ID first - a superadmin needs one")
         s.execute(text("UPDATE app_users SET role=:r WHERE id=:id"),
                   {"r": role, "id": str(user_id)})
         return _public(dict(_get_row(s, user_id)))
@@ -429,19 +464,23 @@ def set_role(user_id: str, role: str) -> Dict[str, Any]:
 
 
 def set_data_owner(user_id: str, data_owner: Optional[str]) -> Dict[str, Any]:
-    """Map a user to a DATA OWNER (whose 1D mainnet book a superadmin sees), or
-    unmap with None / "". Lowercase letters, digits, - and _, up to 32."""
-    v = (data_owner or "").strip().lower() or None
-    if v is not None and not DATA_OWNER.match(v):
-        raise UserValidationError("data owner must be 1-32 of a-z, 0-9, - or _ (starting with a letter or digit)")
+    """Set a user's DATA OWNER ID (whose 1D mainnet book a superadmin sees), or
+    clear it with None / "". Unique across users; a superadmin cannot be left
+    without one. Lowercase letters, digits, - and _, up to 32."""
+    v = _clean_data_owner(data_owner)
 
     def _work(s):
         if not _table_exists(s):
             raise AuthUnavailable("app_users table is missing (run migration 009)")
         if not _has_data_owner(s):
             raise AuthUnavailable("app_users.data_owner is missing (run migration 028)")
-        if not _get_row(s, user_id):
+        row = _get_row(s, user_id)
+        if not row:
             raise UserValidationError("no such user")
+        if v is None and row["role"] == "superadmin":
+            raise UserValidationError("a superadmin needs a data owner ID")
+        if v is not None and _data_owner_taken(s, v, str(user_id)):
+            raise UserValidationError("that data owner ID is already used by another user")
         s.execute(text("UPDATE app_users SET data_owner=:d WHERE id=:id"), {"d": v, "id": str(user_id)})
         row = s.execute(text(
             "SELECT id, username, role, disabled, created_at, last_login_at, data_owner "

@@ -10,10 +10,10 @@
 -- ---
 -- * superadmin is a PROFILE (role): only it may open the 1D MAINNET
 --   (real-money) page.
--- * Each user is mapped to a DATA OWNER (app_users.data_owner, set by the
---   account manager). A superadmin sees and controls only the book of their
---   own data owner; users mapped to the same data owner share that book, and
---   nobody ever sees another data owner's book. Unmapped = no book.
+-- * Each user has a DATA OWNER ID (app_users.data_owner, set by the account
+--   manager when adding the user). It is UNIQUE - one user per data owner -
+--   and REQUIRED for a superadmin. A superadmin sees and controls only the
+--   book of their own data owner; nobody ever sees another's.
 -- * hl_books holds one book per data owner: the Hyperliquid wallet address,
 --   an API (agent) key that can trade but cannot withdraw, and the book's own
 --   settings. The key is stored ENCRYPTED (AES-256-GCM, key from the
@@ -34,7 +34,9 @@ ALTER TABLE app_users
 
 ALTER TABLE app_users ADD COLUMN IF NOT EXISTS data_owner text
     CHECK (data_owner IS NULL OR data_owner ~ '^[a-z0-9][a-z0-9_-]{0,31}$');
-CREATE INDEX IF NOT EXISTS app_users_data_owner ON app_users (data_owner) WHERE data_owner IS NOT NULL;
+-- unique: one user per data owner
+CREATE UNIQUE INDEX IF NOT EXISTS app_users_data_owner_unique ON app_users (data_owner)
+    WHERE data_owner IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS hl_books (
     data_owner       text PRIMARY KEY CHECK (data_owner ~ '^[a-z0-9][a-z0-9_-]{0,31}$'),

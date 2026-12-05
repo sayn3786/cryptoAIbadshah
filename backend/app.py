@@ -7218,7 +7218,7 @@ def api_hl_1d():
     paused = _book_paused(b)
     conf = b["conf"]
     rows = sorted(book.values(), key=lambda r: r.get("placed_ms") or 0)[-120:]
-    out = {"gate": b["gate"], "config": conf, "network": net, "source": b["source"],
+    out = {"gate": b["gate"], "config": conf, "network": net, "source": b["source"], "data_owner": b.get("owner"),
            "account": _ha._mask(b["address"]) if b["address"] else None,
            "summary": _h1.summary(book), "record": _h1.record(book), "stats": _h1.stats(book),
            "paused": paused, "loss_24h_usd": _h1.loss_24h(book, now_ms),
@@ -7226,7 +7226,7 @@ def api_hl_1d():
            "last_pass": _hl_1d_last(spec=b), "trades": rows}
     if b["source"] == "dashboard":
         row = b.get("row") or {}
-        out["connection"] = {"account_address": row.get("account_address"),
+        out["connection"] = {"data_owner": b["owner"], "account_address": row.get("account_address"),
                              "agent_address": row.get("agent_address"), "has_key": bool(row.get("has_key")),
                              "settings": row.get("settings"), "can_store_keys": _hb.can_store_keys()}
     return jsonify(out)
@@ -10335,13 +10335,16 @@ def api_auth_users_create():
     username = _req_str(body.get("username"))
     password = _req_str(body.get("password"))
     role = _req_str(body.get("role"))
-    if username is None or password is None or (body.get("role") is not None and role is None):
+    data_owner = _req_str(body.get("data_owner"))
+    if (username is None or password is None or (body.get("role") is not None and role is None)
+            or (body.get("data_owner") is not None and data_owner is None)):
         return jsonify({"ok": False, "error_code": "BAD_PARAMS",
-                        "error": "username, password (and role, if given) must be strings"}), 400
+                        "error": "username, password (and role / data_owner, if given) must be strings"}), 400
     username = username.strip()
     role = (role or "user").strip().lower()
     try:
-        user = _us.create_user(username, password, role=role)
+        user = _us.create_user(username, password, role=role,
+                               **({"data_owner": data_owner} if data_owner else {}))
     except _us.UserValidationError as exc:
         return jsonify({"ok": False, "error_code": "INVALID_USER",
                         "error": str(exc)}), 400

@@ -238,3 +238,33 @@ def test_roles_and_migration():
     assert "agent_key_enc" in sql and "hl_books_account_unique" in sql
     js = open(os.path.join(root, "dashboard", "js", "mainnet.js")).read()
     assert "/api/hl/1d/account" in js and 'u.role === "superadmin" ? "mainnet" : "testnet"' in js
+
+
+def test_create_user_needs_a_valid_data_owner_for_superadmin():
+    import user_store as us
+    with pytest.raises(us.UserValidationError, match="needs a data owner"):
+        us.create_user("newsuper", "longenough1", role="superadmin")
+    with pytest.raises(us.UserValidationError, match="data owner must be"):
+        us.create_user("newsuper", "longenough1", role="superadmin", data_owner="Bad Owner!")
+
+
+def test_add_user_api_passes_the_data_owner(app_env, monkeypatch):
+    app, c, who, rows, _ = app_env
+    import user_store
+    got = {}
+    monkeypatch.setattr(user_store, "create_user", lambda u, p, role="user", data_owner=None:
+                        got.update(u=u, role=role, d=data_owner) or {"id": "1", "username": u, "role": role,
+                                                                      "data_owner": data_owner})
+    who["u"] = {"id": "x", "username": "mgr", "role": "user_admin"}
+    r = c.post("/api/auth/users", json={"username": "ravi", "password": "longenough1",
+                                         "role": "superadmin", "data_owner": "ravi"})
+    assert r.status_code == 200 and got == {"u": "ravi", "role": "superadmin", "d": "ravi"}
+    assert c.post("/api/auth/users", json={"username": "x", "password": "longenough1",
+                                            "data_owner": 7}).status_code == 400
+
+
+def test_users_panel_has_the_data_owner_field():
+    root = os.path.join(os.path.dirname(__file__), "..", "dashboard")
+    html = open(os.path.join(root, "index.html")).read()
+    assert 'id="cm-nd"' in html and "body.data_owner = dOwner" in html
+    assert "A superadmin needs a data owner ID." in html and "/data-owner" in html

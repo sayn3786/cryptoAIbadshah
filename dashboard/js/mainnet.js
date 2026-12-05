@@ -254,7 +254,8 @@
     kpi("Max drawdown", usd(st.max_drawdown_usd), num(st.max_drawdown_usd) > 0 ? "neg" : "", "worst dip from a high");
 
     // settings + controls
-    $("acct").textContent = b.account ? "account " + b.account : "no account set";
+    $("acct").textContent = (b.data_owner ? "data owner " + b.data_owner + " · " : "") +
+      (b.account ? "account " + b.account : "no account set");
     var s = $("settings"); clear(s);
     function kv(a, v) { s.appendChild(el("div", "k", a)); s.appendChild(el("div", "v", v)); }
     kv("Network", net.toUpperCase());
@@ -359,9 +360,9 @@
     var card = $("connCard"), c = b.connection;
     if (!c) { card.style.display = "none"; return; }
     card.style.display = "";
-    $("connState").textContent = c.has_key
+    $("connState").textContent = "data owner " + (c.data_owner || "—") + " · " + (c.has_key
       ? "connected · agent " + String(c.agent_address || "").slice(0, 6) + "…" + String(c.agent_address || "").slice(-4)
-      : "not connected";
+      : "not connected");
     if (!c.can_store_keys) {
       $("connErr").textContent = "The server cannot store keys yet: the owner must set HL_BOOK_KEY_SECRET in Vercel.";
     }
