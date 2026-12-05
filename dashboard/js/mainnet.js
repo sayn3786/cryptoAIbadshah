@@ -171,7 +171,7 @@
     var on = !!g.ok, mode = g.mode;
     var label, dot;
     if (!on) { label = "OFF"; dot = "bad"; }
-    else if (b.blocked === "PAUSED") { label = "PAUSED"; dot = "warn"; }
+    else if (b.blocked === "PAUSED") { label = "READY · TRADING OFF"; dot = "warn"; }
     else if (b.blocked === "DAILY_LOSS_STOP") { label = "DAILY LOSS STOP"; dot = "bad"; }
     else if (mode === "test") { label = "ON · TEST (one trade)"; dot = "warn"; }
     else { label = net === "mainnet" ? "LIVE · REAL MONEY" : "ON · testnet"; dot = "ok"; }
@@ -195,9 +195,9 @@
       }
     } else if (b.blocked) {
       ban.className = "banner stop";
-      ban.appendChild(el("b", "", b.blocked === "PAUSED" ? "New trades are paused. " : "Daily loss stop hit. "));
+      ban.appendChild(el("b", "", b.blocked === "PAUSED" ? "Trading is OFF. " : "Daily loss stop hit. "));
       ban.appendChild(document.createTextNode(b.blocked === "PAUSED"
-        ? "Open trades are still managed. Press Resume to allow new ones."
+        ? "The book is set up and ready but opens no new trade. Press “Turn trading ON” to start; open trades are still managed."
         : "Trades closed in the last 24h lost " + usd(b.loss_24h_usd) + " (limit " + usd(conf.daily_loss_usd) +
           "). No new trades until that rolls off; open trades are still managed."));
     } else {
@@ -245,8 +245,9 @@
     if (net === "mainnet") kv("Daily loss stop", usd(conf.daily_loss_usd));
     kv("Best / worst trade", usd(st.best_usd, true) + " / " + usd(st.worst_usd, true));
     var pb = $("pauseBtn");
-    pb.textContent = b.paused ? "▶ Resume new trades" : "⏸ Pause new trades";
+    pb.textContent = b.paused ? "▶ Turn trading ON" : "⏹ Turn trading OFF";
     pb.className = "btn " + (b.paused ? "go" : "danger");
+    pb.disabled = !on && !!b.paused;          // nothing to turn on until the Vercel switches are set
 
     // equity curve
     drawCurve(st.curve || []);
@@ -375,12 +376,14 @@
   $("pauseBtn").addEventListener("click", function () {
     if (S.busy || !S.book) return;
     var pause = !S.book.paused;
-    var msg = pause ? "Pause NEW trades on the " + S.net + " book? Open trades stay managed."
-                    : "Resume new trades on the " + S.net + " book?";
+    var msg = pause ? "Turn trading OFF on the " + S.net + " book? No new trades; open trades keep their stop and targets."
+                    : "Turn trading ON on the " + S.net + " book?" + (S.net === "mainnet"
+                      ? "\n\nREAL MONEY: each morning's 1D picks will be placed at " + usd((S.book.config || {}).risk_usd) +
+                        " risk per trade." : "");
     if (!confirm(msg)) return;
     S.busy = true;
     post("/api/hl/1d/pause", { net: S.net, paused: pause }).then(function (x) {
-      toast(x.ok ? (pause ? "Paused" : "Resumed") : "Failed: " + (x.j.error || "error"));
+      toast(x.ok ? (pause ? "Trading OFF" : "Trading ON") : "Failed: " + (x.j.error || "error"));
       load();
     }).finally(function () { S.busy = false; });
   });
