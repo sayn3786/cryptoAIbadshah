@@ -1092,6 +1092,7 @@
   <button type="button" id="cm-hl-status">HL status</button>
   <button type="button" id="cm-ml-status" style="display:none">ML research</button>
   <button type="button" id="cm-scalp" onclick="location.href='/dashboard/scalp.html'">Scalp terminal</button>
+  <button type="button" id="cm-mainnet" onclick="location.href='/dashboard/mainnet.html'">💰 1D live book</button>
   <button type="button" class="run" id="cm-hl-run">Run auto-exec</button>
   <button type="button" id="cm-logout">Log out</button>
 </div>
@@ -1225,6 +1226,7 @@
     document.getElementById("cm-ml-status").style.display = isAdmin ? "" : "none";
     document.getElementById("cm-hl-run").style.display = isAdmin ? "" : "none";
     document.getElementById("cm-scalp").style.display = isAdmin ? "" : "none";
+    document.getElementById("cm-mainnet").style.display = isAdmin ? "" : "none";
     document.getElementById("cm-users").style.display = isUserAdmin ? "" : "none";
     // Dock the toolbar into the header's right cluster (top of the page) so it
     // sits inline with the other controls and never covers the notifications.

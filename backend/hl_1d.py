@@ -13,8 +13,21 @@ a second testnet account, so each book has its own record:
                                    10 until Nov 28 2026, owner: 3x the size)
   HL_1D_LEVERAGE                   leverage, capped by HL's max (default 5)
   HL_1D_MAX_EXPOSURE_USD           the book's total notional (default 5000)
-Testnet only, always: the network is fixed here, whatever HYPERLIQUID_ENV
-says. LIVE_TRADING_ENABLED and HL_KILL_SWITCH gate it like the rest.
+The network is fixed here per book, whatever HYPERLIQUID_ENV says.
+LIVE_TRADING_ENABLED and HL_KILL_SWITCH gate it like the rest.
+
+A second, MAINNET book (owner, Dec 5 2026) runs the same picks the same way on
+its own real-money account, beside the testnet book (which is unchanged). It
+is OFF until BOTH switches are on, and has its own record and settings:
+  HL_ALLOW_MAINNET=1                     the app-wide mainnet lock
+  HL_1D_MAINNET_EXECUTE=1 | test         its switch ("test" = one trade)
+  HYPERLIQUID_1D_MAINNET_ACCOUNT_ADDRESS / HYPERLIQUID_1D_MAINNET_AGENT_KEY
+  HL_1D_MAINNET_RISK_USD / _LEVERAGE / _MAX_EXPOSURE_USD   (default as testnet)
+  HL_1D_MAINNET_DAILY_LOSS_USD           no NEW trades once the last 24h of
+                                         closed trades lost this much
+                                         (default 3x the risk per trade)
+The owner can also pause new mainnet trades and close a position from the
+mainnet dashboard (dashboard/mainnet.html).
 
 Each 1D pick is traded as the tracker trades it:
   * a resting limit at the engine entry, with the stop and the LAST target
@@ -40,6 +53,8 @@ import size_cap
 
 ENV = "testnet"
 TAG = "1d"
+MAINNET = "mainnet"
+NETS = (ENV, MAINNET)
 HOUR_MS = 3_600_000
 FILL_MS = 24 * HOUR_MS
 HOLD_MS = 7 * 24 * HOUR_MS
@@ -61,43 +76,89 @@ def _num_env(name: str, default: float) -> float:
         return default
 
 
-def address() -> str:
-    return os.getenv("HYPERLIQUID_1D_ACCOUNT_ADDRESS", "").strip()
+def _net(net: Optional[str]) -> str:
+    return MAINNET if str(net or "").strip().lower() == MAINNET else ENV
 
 
-def key() -> str:
-    return os.getenv("HYPERLIQUID_1D_AGENT_KEY", "").strip()
+def _var(name: str, net: Optional[str]) -> str:
+    """The env-var name for this book: HL_1D_X -> HL_1D_MAINNET_X,
+    HYPERLIQUID_1D_X -> HYPERLIQUID_1D_MAINNET_X on mainnet."""
+    if _net(net) != MAINNET:
+        return name
+    for pre in ("HYPERLIQUID_1D_", "HL_1D_"):
+        if name.startswith(pre):
+            return pre + "MAINNET_" + name[len(pre):]
+    return name
 
 
-def mode() -> str:
+def tag(net: Optional[str] = None) -> str:
+    return TAG if _net(net) == ENV else "1d-main"
+
+
+def address(net: Optional[str] = None) -> str:
+    return os.getenv(_var("HYPERLIQUID_1D_ACCOUNT_ADDRESS", net), "").strip()
+
+
+def key(net: Optional[str] = None) -> str:
+    return os.getenv(_var("HYPERLIQUID_1D_AGENT_KEY", net), "").strip()
+
+
+def mode(net: Optional[str] = None) -> str:
     """"on", "test" (one trade, then only follow it) or "off"."""
-    v = os.getenv("HL_1D_EXECUTE", "").strip().lower()
-    return "test" if v == "test" else "on" if _flag("HL_1D_EXECUTE") else "off"
+    name = _var("HL_1D_EXECUTE", net)
+    v = os.getenv(name, "").strip().lower()
+    return "test" if v == "test" else "on" if _flag(name) else "off"
 
 
-def gate() -> Dict[str, Any]:
-    """Whether the 1D book may act, and why not. No secret is revealed."""
+def gate(net: Optional[str] = None) -> Dict[str, Any]:
+    """Whether the book may act, and why not. No secret is revealed."""
+    n = _net(net)
     why = []
-    if mode() == "off":
-        why.append("HL_1D_EXECUTE is off")
-    if not address():
-        why.append("HYPERLIQUID_1D_ACCOUNT_ADDRESS is not set")
-    if not key():
-        why.append("HYPERLIQUID_1D_AGENT_KEY is not set")
+    if mode(n) == "off":
+        why.append(f"{_var('HL_1D_EXECUTE', n)} is off")
+    if n == MAINNET and not _flag("HL_ALLOW_MAINNET"):
+        why.append("HL_ALLOW_MAINNET is off")
+    if not address(n):
+        why.append(f"{_var('HYPERLIQUID_1D_ACCOUNT_ADDRESS', n)} is not set")
+    if not key(n):
+        why.append(f"{_var('HYPERLIQUID_1D_AGENT_KEY', n)} is not set")
     if _flag("HL_KILL_SWITCH"):
         why.append("HL_KILL_SWITCH is on")
     if not _flag("LIVE_TRADING_ENABLED"):
         why.append("LIVE_TRADING_ENABLED is off")
-    a = address()
+    a = address(n)
     if a and a.lower() == os.getenv("HYPERLIQUID_ACCOUNT_ADDRESS", "").strip().lower():
         why.append("the 1D account must not be the scalp's account")
-    return {"ok": not why, "reasons": why, "env": ENV, "mode": mode()}
+    return {"ok": not why, "reasons": why, "env": n, "mode": mode(n)}
 
 
-def cfg() -> Dict[str, float]:
-    return {"risk_usd": _num_env("HL_1D_RISK_USD", DEFAULT_RISK_USD),
-            "leverage": max(1, int(_num_env("HL_1D_LEVERAGE", DEFAULT_LEVERAGE))),
-            "max_exposure_usd": _num_env("HL_1D_MAX_EXPOSURE_USD", DEFAULT_MAX_EXPOSURE_USD)}
+def cfg(net: Optional[str] = None) -> Dict[str, float]:
+    n = _net(net)
+    c = {"risk_usd": _num_env(_var("HL_1D_RISK_USD", n), DEFAULT_RISK_USD),
+         "leverage": max(1, int(_num_env(_var("HL_1D_LEVERAGE", n), DEFAULT_LEVERAGE))),
+         "max_exposure_usd": _num_env(_var("HL_1D_MAX_EXPOSURE_USD", n), DEFAULT_MAX_EXPOSURE_USD)}
+    if n == MAINNET:
+        c["daily_loss_usd"] = _num_env("HL_1D_MAINNET_DAILY_LOSS_USD", 3 * c["risk_usd"])
+    return c
+
+
+def loss_24h(book: Dict[str, Dict[str, Any]], now_ms: int) -> float:
+    """$ lost by trades CLOSED in the last 24 hours (net of their wins; >= 0)."""
+    pnl = sum(float(r["pnl_usd"]) for r in book.values() if r.get("pnl_usd") is not None
+              and now_ms - int(r.get("closed_ms") or 0) <= 24 * HOUR_MS)
+    return round(max(0.0, -pnl), 2)
+
+
+def new_trades_block(book: Dict[str, Dict[str, Any]], now_ms: int, *, net: Optional[str] = None,
+                     paused: bool = False, conf: Optional[Dict[str, float]] = None) -> Optional[str]:
+    """Why no NEW trade may open this pass (open ones are still followed), or None."""
+    if paused:
+        return "PAUSED"
+    c = conf or cfg(net)
+    lim = c.get("daily_loss_usd")
+    if lim and loss_24h(book, now_ms) >= lim - 1e-9:
+        return "DAILY_LOSS_STOP"
+    return None
 
 
 def _f(x) -> Optional[float]:
@@ -292,8 +353,9 @@ def _px(v) -> str:
     return f"{v:,.6g}" if v else "-"
 
 
-def note(kind: str, r: Dict[str, Any]) -> str:
-    head = f"📘 1D on HL testnet · {r['symbol']} {r['direction']}"
+def note(kind: str, r: Dict[str, Any], net: Optional[str] = None) -> str:
+    head = (f"📘 1D on HL testnet · {r['symbol']} {r['direction']}" if _net(net) == ENV
+            else f"💰 1D on HL MAINNET (real money) · {r['symbol']} {r['direction']}")
     if kind == "placed":
         cap = f" · size {r['size_cap']:g}× (size cap)" if r.get("size_cap", 1) < 1 else ""
         return (f"{head}\nlimit {_px(r['entry'])} · stop {_px(r['sl'])} · targets "
@@ -358,6 +420,38 @@ def record_line(rec: Optional[Dict[str, Any]]) -> str:
             + f" · {rec['open']} open · {rec['not_filled']} picks never filled (not counted)")
 
 
+def stats(book: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
+    """The dashboard's numbers from the TRADED, closed trades: profit factor,
+    average win / loss, best / worst, the equity curve (cumulative P&L by close
+    time) and a per-coin table."""
+    done = sorted((r for r in book.values() if r.get("filled_ms") and r.get("pnl_usd") is not None),
+                  key=lambda r: int(r.get("closed_ms") or r.get("filled_ms") or 0))
+    pnl = [float(r["pnl_usd"]) for r in done]
+    wins, losses = [x for x in pnl if x > 0], [x for x in pnl if x <= 0]
+    gw, gl = sum(wins), -sum(losses)
+    curve, run = [], 0.0
+    for r, x in zip(done, pnl):
+        run += x
+        curve.append({"t": int(r.get("closed_ms") or r.get("filled_ms") or 0), "pnl": round(run, 2)})
+    peak, dd = 0.0, 0.0
+    for c in curve:
+        peak = max(peak, c["pnl"])
+        dd = max(dd, peak - c["pnl"])
+    coins: Dict[str, Dict[str, Any]] = {}
+    for r, x in zip(done, pnl):
+        c = coins.setdefault(r["coin"], {"coin": r["coin"], "trades": 0, "wins": 0, "pnl_usd": 0.0})
+        c["trades"] += 1
+        c["wins"] += x > 0
+        c["pnl_usd"] = round(c["pnl_usd"] + x, 2)
+    return {"closed": len(done),
+            "profit_factor": round(gw / gl, 2) if gl > 0 else None,
+            "avg_win_usd": round(gw / len(wins), 2) if wins else None,
+            "avg_loss_usd": round(-gl / len(losses), 2) if losses else None,
+            "best_usd": round(max(pnl), 2) if pnl else None, "worst_usd": round(min(pnl), 2) if pnl else None,
+            "max_drawdown_usd": round(dd, 2), "curve": curve,
+            "by_coin": sorted(coins.values(), key=lambda c: c["pnl_usd"])}
+
+
 def summary(book: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
     rows = list(book.values())
     return {"pending": sum(r.get("state") == "pending" for r in rows),
@@ -375,9 +469,11 @@ def trim(book: Dict[str, Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
     return {**dict(done), **act}
 
 
-def real_io(*, status_fn: Callable[[str], Optional[str]]):
+def real_io(*, status_fn: Callable[[str], Optional[str]], net: Optional[str] = None):
     """The SDK / info-API wiring for `step`. Must run inside
-    hl_account.using(address(), key(), TAG)."""
+    hl_account.using(address(net), key(net), tag(net))."""
+    ENV = _net(net)                                      # noqa: N806 - this book's network
+    pre = "1d" if ENV == "testnet" else "1dm"
     import hl_account as ha
     import hl_exchange as he
     import hl_execution as hx
@@ -446,5 +542,5 @@ def real_io(*, status_fn: Callable[[str], Optional[str]]):
 
         @staticmethod
         def cloid(sid, intent):
-            return hx.client_order_id(f"1d:{sid}", intent, "")
+            return hx.client_order_id(f"{pre}:{sid}", intent, "")
     return IO()

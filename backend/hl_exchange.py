@@ -101,6 +101,10 @@ def action_ok(resp: Any):
 # ── impure: sign + send via the SDK (agent key). Imported lazily. ────────────
 
 def _exchange(env: Optional[str] = None):
+    # The last line of defence: nothing signs for MAINNET unless the app-wide
+    # lock is open, whatever the caller checked (Dec 5 2026, the 1D mainnet book).
+    if hl_account.base_url(env) == hl_account._MAINNET and not _flag("HL_ALLOW_MAINNET"):
+        raise RuntimeError("MAINNET_NOT_ALLOWED: HL_ALLOW_MAINNET is off")
     from eth_account import Account                       # lazy: only when sending
     from hyperliquid.exchange import Exchange
     over = hl_account.override_key()

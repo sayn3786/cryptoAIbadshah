@@ -1,0 +1,407 @@
+/* 1D Live Book — the 1D picks' Hyperliquid book (mainnet or testnet), admin only.
+ *
+ * Reads GET /api/hl/1d?net= (the book: record, stats, trades, switches) and
+ * GET /api/hl/1d/live?net= (the account on Hyperliquid now). Its own sign-in
+ * (POST /api/auth/login) and two owner actions: pause / resume new trades and
+ * close a position. Every value from the API is inserted as TEXT, never HTML.
+ */
+(function () {
+  "use strict";
+
+  var REFRESH_MS = 30000;
+  var S = { net: "mainnet", book: null, live: null, timer: null, busy: false };
+  try { var saved = localStorage.getItem("mn_net"); if (saved === "testnet" || saved === "mainnet") S.net = saved; }
+  catch (_) {}
+
+  // ── DOM helpers (text only) ──────────────────────────────────────────────
+  function $(id) { return document.getElementById(id); }
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined && text !== null) e.textContent = String(text);
+    return e;
+  }
+  function clear(n) { while (n.firstChild) n.removeChild(n.firstChild); }
+  function num(v) { if (v === null || v === undefined || v === "") return null; var n = Number(v); return isFinite(n) ? n : null; }
+  function usd(v, signed) {
+    var n = num(v);
+    if (n === null) return "—";
+    var s = Math.abs(n).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    return (signed ? (n > 0 ? "+" : n < 0 ? "−" : "") : (n < 0 ? "−" : "")) + "$" + s;
+  }
+  function px(v) { var n = num(v); return n === null ? "—" : n.toLocaleString(undefined, { maximumSignificantDigits: 6 }); }
+  function pct(v, signed) { var n = num(v); return n === null ? "—" : (signed && n > 0 ? "+" : "") + n.toFixed(2) + "%"; }
+  function sc(v) { var n = num(v); return n === null ? "" : n > 0 ? "pos" : n < 0 ? "neg" : ""; }
+  function when(t) {
+    if (!t) return "—";
+    var d = new Date(typeof t === "number" ? t : Date.parse(t));
+    if (isNaN(d)) return "—";
+    return d.toLocaleDateString(undefined, { month: "short", day: "numeric" }) + " " +
+      String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
+  }
+  function dur(ms) {
+    if (!(ms > 0)) return "—";
+    var h = Math.round(ms / 3600000);
+    return h < 48 ? h + "h" : (h / 24).toFixed(1) + "d";
+  }
+  function side(d) {
+    var s = String(d || "").toUpperCase();
+    var long = s === "LONG" || s === "L";
+    return el("span", long ? "side-long" : "side-short", long ? "LONG" : "SHORT");
+  }
+  function toast(msg) {
+    var t = $("toast"); t.textContent = msg; t.style.display = "block";
+    clearTimeout(toast._t); toast._t = setTimeout(function () { t.style.display = "none"; }, 4500);
+  }
+
+  // table(cols, rows): cols = [{h, r?, txt?}], rows = arrays of cells (string | Node | {v, cls})
+  function table(host, cols, rows, emptyMsg) {
+    clear(host);
+    if (!rows.length) { host.appendChild(el("div", "empty", emptyMsg)); return; }
+    var t = el("table"), thead = el("thead"), hr = el("tr");
+    cols.forEach(function (c) { var th = el("th", c.r ? "r" : "", c.h); hr.appendChild(th); });
+    thead.appendChild(hr); t.appendChild(thead);
+    var tb = el("tbody");
+    rows.forEach(function (row) {
+      var tr = el("tr");
+      row.forEach(function (cell, i) {
+        var c = cols[i] || {};
+        var td = el("td", (c.r ? "r " : "") + (c.txt ? "txt" : ""));
+        if (cell && cell.nodeType) td.appendChild(cell);
+        else if (cell && typeof cell === "object") { td.textContent = cell.v; if (cell.cls) td.className += " " + cell.cls; }
+        else td.textContent = cell === null || cell === undefined ? "—" : String(cell);
+        tr.appendChild(td);
+      });
+      tb.appendChild(tr);
+    });
+    t.appendChild(tb); host.appendChild(t);
+  }
+
+  // ── auth ─────────────────────────────────────────────────────────────────
+  function show(which) {
+    $("login").style.display = which === "login" ? "block" : "none";
+    $("gate").style.display = which === "gate" ? "block" : "none";
+    $("app").style.display = which === "app" ? "block" : "none";
+    if (which !== "app" && S.timer) { clearInterval(S.timer); S.timer = null; }
+  }
+  function signedOut() {
+    fetch("/api/auth/me", { credentials: "same-origin" }).then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (j) {
+        var u = j && (j.user || j);
+        show(u && u.username ? "gate" : "login");
+      }).catch(function () { show("login"); });
+  }
+  $("loginForm").addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    $("loginErr").textContent = "";
+    fetch("/api/auth/login", { method: "POST", credentials: "same-origin",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({ username: $("u").value, password: $("p").value }) })
+      .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
+      .then(function (x) {
+        if (!x.ok) { $("loginErr").textContent = (x.j && x.j.error) || "Sign-in failed"; return; }
+        $("p").value = "";
+        start();
+      }).catch(function () { $("loginErr").textContent = "Network error"; });
+  });
+  function logout() {
+    fetch("/api/auth/logout", { method: "POST", credentials: "same-origin" })
+      .finally(function () { show("login"); });
+  }
+  $("logout").addEventListener("click", logout);
+  $("gateLogout").addEventListener("click", logout);
+
+  // ── load ─────────────────────────────────────────────────────────────────
+  function get(url) {
+    return fetch(url, { credentials: "same-origin", headers: { Accept: "application/json" } }).then(function (r) {
+      if (r.status === 401 || r.status === 403) { var e = new Error("auth"); e.auth = true; throw e; }
+      return r.json().catch(function () { return null; }).then(function (j) { return { ok: r.ok, status: r.status, j: j }; });
+    });
+  }
+  function load() {
+    var net = S.net;
+    Promise.all([get("/api/hl/1d?net=" + net), get("/api/hl/1d/live?net=" + net + "&days=90")])
+      .then(function (res) {
+        if (net !== S.net) return;                     // the tab changed meanwhile
+        show("app");
+        if (!res[0].ok) throw new Error("book HTTP " + res[0].status);
+        S.book = res[0].j;
+        S.live = res[1].ok ? res[1].j : { error: "Hyperliquid read failed (HTTP " + res[1].status + ")" };
+        $("warn").style.display = "none";
+        $("updated").textContent = "updated " + when(Date.now());
+        render();
+      })
+      .catch(function (e) {
+        if (e && e.auth) { signedOut(); return; }
+        var w = $("warn"); w.style.display = "block";
+        w.textContent = "Could not load the book (" + (e && e.message || "network error") + "). Retrying in 30 s.";
+      });
+  }
+  function start() {
+    load();
+    if (S.timer) clearInterval(S.timer);
+    S.timer = setInterval(load, REFRESH_MS);
+  }
+
+  // ── render ───────────────────────────────────────────────────────────────
+  var SKIP = {
+    BAD_LEVELS: "levels not usable", NOT_ON_HYPERLIQUID: "not listed on Hyperliquid",
+    COIN_BUSY: "already trading this coin", PRICE_MOVED_ON: "price already past the stop or TP1",
+    MAX_EXPOSURE: "would go over the max exposure", INSUFFICIENT_MARGIN: "not enough margin",
+    BELOW_MIN_NOTIONAL: "size under Hyperliquid's $10 minimum"
+  };
+  function skipTxt(code) {
+    code = String(code || "");
+    if (SKIP[code]) return SKIP[code];
+    if (code.indexOf("TRACKER_") === 0) return "the tracker already ended it (" + code.slice(8).toLowerCase() + ")";
+    return code;
+  }
+
+  function render() {
+    var b = S.book || {}, live = S.live || {}, net = S.net;
+    var g = b.gate || {}, rec = b.record || {}, st = b.stats || {}, conf = b.config || {}, sum = b.summary || {};
+    var trades = Array.isArray(b.trades) ? b.trades : [];
+
+    $("top").className = "top" + (net === "mainnet" ? " mainnet" : "");
+    document.querySelectorAll(".tabs button").forEach(function (btn) {
+      btn.setAttribute("aria-pressed", btn.getAttribute("data-net") === net ? "true" : "false");
+    });
+
+    // status pill + banner
+    var on = !!g.ok, mode = g.mode;
+    var label, dot;
+    if (!on) { label = "OFF"; dot = "bad"; }
+    else if (b.blocked === "PAUSED") { label = "PAUSED"; dot = "warn"; }
+    else if (b.blocked === "DAILY_LOSS_STOP") { label = "DAILY LOSS STOP"; dot = "bad"; }
+    else if (mode === "test") { label = "ON · TEST (one trade)"; dot = "warn"; }
+    else { label = net === "mainnet" ? "LIVE · REAL MONEY" : "ON · testnet"; dot = "ok"; }
+    var pill = $("status"); clear(pill);
+    pill.appendChild(el("span", "dot " + dot)); pill.appendChild(el("span", "", label));
+
+    var ban = $("banner"); clear(ban);
+    if (!on) {
+      ban.className = "banner off";
+      ban.appendChild(el("b", "", "The " + net + " book is OFF — it places nothing. "));
+      ban.appendChild(document.createTextNode(net === "mainnet"
+        ? "To start real-money trading, set these in Vercel (Settings → Environment Variables), then redeploy:"
+        : "Why:"));
+      var ul = el("ul");
+      (g.reasons || []).forEach(function (r) { ul.appendChild(el("li", "mono small", r)); });
+      ban.appendChild(ul);
+      if (net === "mainnet") {
+        ban.appendChild(el("div", "muted small",
+          "HL_1D_MAINNET_EXECUTE=test places ONE trade first, then only follows it — the safest first step. " +
+          "The agent key can trade but cannot withdraw; never paste it anywhere but Vercel."));
+      }
+    } else if (b.blocked) {
+      ban.className = "banner stop";
+      ban.appendChild(el("b", "", b.blocked === "PAUSED" ? "New trades are paused. " : "Daily loss stop hit. "));
+      ban.appendChild(document.createTextNode(b.blocked === "PAUSED"
+        ? "Open trades are still managed. Press Resume to allow new ones."
+        : "Trades closed in the last 24h lost " + usd(b.loss_24h_usd) + " (limit " + usd(conf.daily_loss_usd) +
+          "). No new trades until that rolls off; open trades are still managed."));
+    } else {
+      ban.className = "banner " + (net === "mainnet" ? "live" : "off");
+      ban.appendChild(el("b", "", net === "mainnet" ? "Live on mainnet — real money. " : "Running on testnet. "));
+      ban.appendChild(document.createTextNode("Each morning's 1D picks are placed as limit orders with the stop and last " +
+        "target attached; TP1/TP2 take a third each, the stop moves to entry after TP1, and anything open 7 days closes."));
+    }
+
+    // KPIs
+    var acctVal = live.account_value_usd, upnl = live.unrealized_pnl_usd;
+    var k = $("kpis"); clear(k);
+    function kpi(label, val, cls, note) {
+      var c = el("div", "card kpi");
+      c.appendChild(el("div", "label", label));
+      c.appendChild(el("div", "val " + (cls || ""), val));
+      if (note) c.appendChild(el("div", "note", note));
+      k.appendChild(c);
+    }
+    kpi("Account value", live.configured === false ? "not set" : usd(acctVal), "",
+      live.withdrawable_usd != null ? "free " + usd(live.withdrawable_usd) : (live.error || ""));
+    kpi("Open P&L", usd(upnl, true), sc(upnl), (live.positions || []).length + " open positions");
+    kpi("Closed P&L", usd(rec.pnl_usd, true), sc(rec.pnl_usd), (rec.closed || 0) + " closed trades, fees in");
+    kpi("Win rate", rec.win_pct == null ? "—" : rec.win_pct + "%", "", (rec.wins || 0) + " wins of " + (rec.closed || 0));
+    kpi("Profit factor", st.profit_factor == null ? "—" : String(st.profit_factor),
+      st.profit_factor == null ? "" : st.profit_factor >= 1 ? "pos" : "neg", "won $ ÷ lost $ · above 1 = profitable");
+    kpi("Avg win / loss", (st.avg_win_usd == null ? "—" : usd(st.avg_win_usd)) + " / " +
+      (st.avg_loss_usd == null ? "—" : usd(st.avg_loss_usd)), "", "avg R " + (rec.avg_r == null ? "—" : rec.avg_r));
+    kpi("Exposure", usd(sum.exposure_usd), "", "cap " + usd(conf.max_exposure_usd));
+    if (net === "mainnet") {
+      kpi("Lost last 24h", usd(b.loss_24h_usd), num(b.loss_24h_usd) > 0 ? "neg" : "",
+        "stop at " + usd(conf.daily_loss_usd));
+    }
+    kpi("Max drawdown", usd(st.max_drawdown_usd), num(st.max_drawdown_usd) > 0 ? "neg" : "", "worst dip from a high");
+
+    // settings + controls
+    $("acct").textContent = b.account ? "account " + b.account : "no account set";
+    var s = $("settings"); clear(s);
+    function kv(a, v) { s.appendChild(el("div", "k", a)); s.appendChild(el("div", "v", v)); }
+    kv("Network", net.toUpperCase());
+    kv("Switch", mode === "off" ? "off" : mode);
+    kv("Risk per trade", usd(conf.risk_usd) + " lost at the stop");
+    kv("Leverage", (conf.leverage || "—") + "×");
+    kv("Max exposure", usd(conf.max_exposure_usd));
+    if (net === "mainnet") kv("Daily loss stop", usd(conf.daily_loss_usd));
+    kv("Best / worst trade", usd(st.best_usd, true) + " / " + usd(st.worst_usd, true));
+    var pb = $("pauseBtn");
+    pb.textContent = b.paused ? "▶ Resume new trades" : "⏸ Pause new trades";
+    pb.className = "btn " + (b.paused ? "go" : "danger");
+
+    // equity curve
+    drawCurve(st.curve || []);
+
+    // open positions (live) — joined to the book for the planned stop/targets
+    var byCoin = {};
+    trades.forEach(function (r) { if (r.state === "open") byCoin[String(r.coin).toUpperCase()] = r; });
+    var openRows = (live.positions || []).map(function (p) {
+      var r = byCoin[String(p.coin).toUpperCase()] || {};
+      var btn = el("button", "btn sm danger", "Close");
+      btn.type = "button";
+      btn.addEventListener("click", function () { closePos(p.coin); });
+      var tps = (p.tp_all_px && p.tp_all_px.length ? p.tp_all_px : r.tps || []).map(px).join(" / ");
+      var heldMs = r.filled_ms ? Date.now() - r.filled_ms : null;
+      return [p.coin, side(p.side), px(p.entry_px), px(p.mark_px), { v: pct(p.move_pct, true), cls: sc(p.move_pct) },
+        usd(p.position_value_usd), (p.leverage || "—") + "×", { v: usd(p.unrealized_pnl_usd, true), cls: sc(p.unrealized_pnl_usd) },
+        p.sl_px != null ? px(p.sl_px) : { v: "NO STOP", cls: "neg" }, tps || "—", px(p.liquidation_px),
+        r.filled_ms ? when(r.filled_ms) : "—", dur(heldMs), btn];
+    });
+    table($("openTbl"), [{ h: "Coin" }, { h: "Side" }, { h: "Entry", r: 1 }, { h: "Mark", r: 1 }, { h: "Move", r: 1 },
+      { h: "Size", r: 1 }, { h: "Lev", r: 1 }, { h: "Open P&L", r: 1 }, { h: "Stop", r: 1 }, { h: "Targets" },
+      { h: "Liq.", r: 1 }, { h: "Opened" }, { h: "Held", r: 1 }, { h: "" }], openRows,
+      live.configured === false ? "No account set for this book." : live.error ? live.error : "No open positions.");
+
+    // waiting to fill
+    var pend = trades.filter(function (r) { return r.state === "pending"; }).map(function (r) {
+      var left = r.placed_ms ? r.placed_ms + 24 * 3600000 - Date.now() : null;
+      return [r.coin, side(r.direction), px(r.entry), px(r.sl), (r.tps || []).map(px).join(" / "),
+        usd(r.notional_usd), usd(r.risk_usd), when(r.placed_ms), left > 0 ? dur(left) : "now"];
+    });
+    table($("pendTbl"), [{ h: "Coin" }, { h: "Side" }, { h: "Limit", r: 1 }, { h: "Stop", r: 1 }, { h: "Targets" },
+      { h: "Size", r: 1 }, { h: "Risk", r: 1 }, { h: "Placed" }, { h: "Expires in", r: 1 }], pend, "Nothing waiting to fill.");
+
+    // closed trades (newest first)
+    var closed = trades.filter(function (r) { return r.filled_ms && (r.state === "closed" || r.pnl_usd != null); })
+      .sort(function (a, c) { return (c.closed_ms || 0) - (a.closed_ms || 0); }).map(function (r) {
+        return [when(r.filled_ms), when(r.closed_ms), r.coin, side(r.direction), px(r.fill_px || r.entry), px(r.exit_px),
+          r.pnl_usd == null ? { v: "pending", cls: "muted" } : { v: usd(r.pnl_usd, true), cls: sc(r.pnl_usd) },
+          r.r_mult == null ? "—" : { v: (r.r_mult > 0 ? "+" : "") + r.r_mult + "R", cls: sc(r.r_mult) },
+          dur((r.closed_ms || 0) - (r.filled_ms || 0)), r.reason || "—"];
+      });
+    table($("closedTbl"), [{ h: "Filled" }, { h: "Closed" }, { h: "Coin" }, { h: "Side" }, { h: "Entry", r: 1 },
+      { h: "Exit", r: 1 }, { h: "P&L", r: 1 }, { h: "R", r: 1 }, { h: "Held", r: 1 }, { h: "Why it closed", txt: 1 }],
+      closed, "No closed trades yet.");
+
+    // by coin
+    var coins = (st.by_coin || []).slice().sort(function (a, c) { return c.pnl_usd - a.pnl_usd; }).map(function (c) {
+      return [c.coin, c.trades, Math.round(100 * c.wins / c.trades) + "%", { v: usd(c.pnl_usd, true), cls: sc(c.pnl_usd) }];
+    });
+    table($("coinTbl"), [{ h: "Coin" }, { h: "Trades", r: 1 }, { h: "Win", r: 1 }, { h: "P&L", r: 1 }], coins,
+      "No closed trades yet.");
+
+    // last pass
+    var lp = b.last_pass || {}, host = $("lastPass"); clear(host);
+    $("lastAt").textContent = lp.at ? "ran " + when(lp.at) : "";
+    if (!lp.at) host.appendChild(el("div", "empty", on ? "No run recorded yet." : "The book is off, so it has not run."));
+    else if (lp.error) host.appendChild(el("div", "neg", "Last run failed: " + lp.error));
+    else {
+      host.appendChild(el("div", "muted small", "Today's 1D picks:"));
+      var chips = el("div", "chips");
+      (lp.picks_today || []).forEach(function (p) { chips.appendChild(el("span", "chip", p)); });
+      if (!(lp.picks_today || []).length) chips.appendChild(el("span", "muted small", "none"));
+      host.appendChild(chips);
+      host.appendChild(el("div", "small", "Placed this run: " + (lp.placed || 0) + (lp.blocked ? " · new trades blocked: " +
+        (lp.blocked === "PAUSED" ? "paused" : "daily loss stop") : "")));
+      var sk = lp.skipped || {}, keys = Object.keys(sk);
+      if (keys.length) {
+        var rows = keys.map(function (sym) { return [sym, { v: skipTxt(sk[sym]), cls: "" }]; });
+        var w = el("div", "tbl-wrap"); host.appendChild(w);
+        table(w, [{ h: "Skipped" }, { h: "Why", txt: 1 }], rows, "");
+      }
+      (lp.errors || []).forEach(function (e) {
+        host.appendChild(el("div", "neg small", "⚠ " + (e.coin || "") + " " + (e.step || "") + ": " + (e.error || "")));
+      });
+    }
+
+    // never filled
+    var unf = trades.filter(function (r) { return r.state === "cancelled" && !r.filled_ms; })
+      .sort(function (a, c) { return (c.placed_ms || 0) - (a.placed_ms || 0); }).map(function (r) {
+        return [when(r.placed_ms), r.coin, side(r.direction), px(r.entry), r.reason || "—"];
+      });
+    table($("unfilledTbl"), [{ h: "Placed" }, { h: "Coin" }, { h: "Side" }, { h: "Limit", r: 1 }, { h: "Why", txt: 1 }],
+      unf, "None.");
+  }
+
+  function drawCurve(curve) {
+    var svg = $("curve"); clear(svg);
+    var NS = "http://www.w3.org/2000/svg";
+    var W = svg.clientWidth || 500, H = 190, P = 28;
+    svg.setAttribute("viewBox", "0 0 " + W + " " + H);
+    if (!curve.length) {
+      var t = document.createElementNS(NS, "text");
+      t.setAttribute("x", W / 2); t.setAttribute("y", H / 2); t.setAttribute("text-anchor", "middle");
+      t.setAttribute("fill", "#94a3b8"); t.setAttribute("font-size", "13"); t.textContent = "No closed trades yet";
+      svg.appendChild(t); $("curveNote").textContent = ""; return;
+    }
+    var pts = [{ pnl: 0 }].concat(curve);
+    var ys = pts.map(function (p) { return p.pnl; });
+    var lo = Math.min.apply(null, ys.concat([0])), hi = Math.max.apply(null, ys.concat([0]));
+    if (hi === lo) { hi += 1; lo -= 1; }
+    function X(i) { return P + (W - 2 * P) * (i / (pts.length - 1 || 1)); }
+    function Y(v) { return H - P - (H - 2 * P) * ((v - lo) / (hi - lo)); }
+    var zero = document.createElementNS(NS, "line");
+    zero.setAttribute("x1", P); zero.setAttribute("x2", W - P); zero.setAttribute("y1", Y(0)); zero.setAttribute("y2", Y(0));
+    zero.setAttribute("stroke", "#334155"); zero.setAttribute("stroke-dasharray", "4 4"); svg.appendChild(zero);
+    var last = ys[ys.length - 1];
+    var path = document.createElementNS(NS, "polyline");
+    path.setAttribute("points", pts.map(function (p, i) { return X(i).toFixed(1) + "," + Y(p.pnl).toFixed(1); }).join(" "));
+    path.setAttribute("fill", "none"); path.setAttribute("stroke", last >= 0 ? "#10b981" : "#ef4444");
+    path.setAttribute("stroke-width", "2.2"); path.setAttribute("stroke-linejoin", "round"); svg.appendChild(path);
+    [[hi, "top"], [lo, "bottom"]].forEach(function (a) {
+      var t = document.createElementNS(NS, "text");
+      t.setAttribute("x", 2); t.setAttribute("y", Y(a[0]) + (a[1] === "top" ? 10 : -2));
+      t.setAttribute("fill", "#64748b"); t.setAttribute("font-size", "10"); t.textContent = usd(a[0]);
+      svg.appendChild(t);
+    });
+    $("curveNote").textContent = "now " + usd(last, true) + " after " + curve.length + " trades";
+  }
+
+  // ── actions ──────────────────────────────────────────────────────────────
+  function post(url, body) {
+    return fetch(url, { method: "POST", credentials: "same-origin",
+      headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify(body) })
+      .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, j: j }; }); });
+  }
+  $("pauseBtn").addEventListener("click", function () {
+    if (S.busy || !S.book) return;
+    var pause = !S.book.paused;
+    var msg = pause ? "Pause NEW trades on the " + S.net + " book? Open trades stay managed."
+                    : "Resume new trades on the " + S.net + " book?";
+    if (!confirm(msg)) return;
+    S.busy = true;
+    post("/api/hl/1d/pause", { net: S.net, paused: pause }).then(function (x) {
+      toast(x.ok ? (pause ? "Paused" : "Resumed") : "Failed: " + (x.j.error || "error"));
+      load();
+    }).finally(function () { S.busy = false; });
+  });
+  function closePos(coin) {
+    if (S.busy) return;
+    var real = S.net === "mainnet" ? " — REAL MONEY" : "";
+    if (!confirm("Close the whole " + coin + " position at market on " + S.net + real + "?\nIts stop and targets are cancelled.")) return;
+    S.busy = true;
+    post("/api/hl/1d/close", { net: S.net, coin: coin }).then(function (x) {
+      toast(x.ok ? coin + " closed" : "Close failed: " + (x.j.error || "error"));
+      load();
+    }).finally(function () { S.busy = false; });
+  }
+  document.querySelectorAll(".tabs button").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      S.net = btn.getAttribute("data-net");
+      try { localStorage.setItem("mn_net", S.net); } catch (_) {}
+      S.book = S.live = null;
+      load();
+    });
+  });
+
+  start();
+})();
