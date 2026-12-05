@@ -83,7 +83,7 @@ def current_user() -> Optional[Dict[str, Any]]:
         state, fresh = user_store.revalidate(u["id"])
         if state == "ok" and int(fresh.get("session_version") or 0) == int(u.get("sv") or 0):
             result = {"id": fresh["id"], "username": fresh["username"],
-                      "role": fresh["role"]}
+                      "role": fresh["role"], "data_owner": fresh.get("data_owner")}
         # A stale session_version (password changed since login), "revoked", and
         # "unknown" all → no valid session (fail closed).
     try:

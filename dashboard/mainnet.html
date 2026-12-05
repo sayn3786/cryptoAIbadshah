@@ -96,6 +96,10 @@
     .login .btn { width: 100%; padding: 10px; }
     .err { color: #fecaca; font-size: .85rem; min-height: 1.2em; }
     #warn { display: none; margin-top: 14px; }
+    .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px 14px; }
+    .form-grid label { display: flex; flex-direction: column; gap: 4px; font-size: .78rem; color: var(--muted2); }
+    .form-grid input, .form-grid select { padding: 9px 10px; background: var(--bg2); color: var(--text);
+      border: 1px solid var(--border); border-radius: 8px; font: 500 .88rem var(--mono); min-width: 0; }
     #toast { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); background: var(--card2);
              border: 1px solid var(--border); padding: 9px 14px; border-radius: 10px; display: none; max-width: 90vw; }
   </style>
@@ -105,7 +109,7 @@
 
   <div id="login" class="card login">
     <h2>1D live book · sign in</h2>
-    <p class="muted small">Admin sign-in only. This page shows the 1D book's real Hyperliquid account.</p>
+    <p class="muted small">Superadmin sign-in. This page shows YOUR 1D book on your real Hyperliquid account.</p>
     <form id="loginForm" autocomplete="on">
       <label class="small muted" for="u">Login ID</label>
       <input id="u" name="username" autocomplete="username" required />
@@ -117,8 +121,9 @@
   </div>
 
   <div id="gate" class="card login">
-    <h2>Admin only</h2>
-    <p class="muted">You are signed in, but not as an admin. Only the admin login can open the live book.</p>
+    <h2>Superadmin only</h2>
+    <p class="muted">You are signed in, but this login cannot open the live book. Only a superadmin login sees
+      a mainnet book - and only its own.</p>
     <button class="btn" id="gateLogout" type="button">Sign out</button>
   </div>
 
@@ -140,6 +145,31 @@
     <div id="warn" class="banner stop"></div>
 
     <div class="grid g-kpi" id="kpis"></div>
+
+    <div class="card" id="connCard" style="margin-top:14px; display:none">
+      <h2>Your Hyperliquid account <span class="sub" id="connState"></span></h2>
+      <p class="muted small" style="margin:0 0 10px">Use an <b>API wallet</b> key (Hyperliquid → More → API): it can
+        trade but cannot withdraw. Never your wallet's own private key. The key is stored encrypted and is never
+        shown again - to change it, paste a new one.</p>
+      <form id="connForm" autocomplete="off">
+        <div class="form-grid">
+          <label>Account address (your wallet, 0x…)<input id="cAddr" spellcheck="false" placeholder="0x…" /></label>
+          <label>Agent (API wallet) private key<input id="cKey" type="password" spellcheck="false"
+            autocomplete="new-password" placeholder="0x… (leave empty to keep the saved one)" /></label>
+          <label>Risk per trade ($ lost at the stop)<input id="cRisk" inputmode="decimal" /></label>
+          <label>Leverage (×)<input id="cLev" inputmode="numeric" /></label>
+          <label>Max exposure ($)<input id="cExp" inputmode="decimal" /></label>
+          <label>Daily loss stop ($)<input id="cLoss" inputmode="decimal" /></label>
+          <label>Mode<select id="cMode"><option value="test">test - one trade, then only follow it</option>
+            <option value="on">on - every valid pick</option></select></label>
+        </div>
+        <div class="err" id="connErr"></div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap">
+          <button class="btn go" type="submit">Save</button>
+          <button class="btn danger" type="button" id="connRemove">Remove my key</button>
+        </div>
+      </form>
+    </div>
 
     <div class="grid g-2">
       <div class="card">
@@ -194,6 +224,6 @@
   </div>
 </div>
 <div id="toast"></div>
-<script src="/dashboard/js/mainnet.js?v=3"></script>
+<script src="/dashboard/js/mainnet.js?v=6"></script>
 </body>
 </html>

@@ -1129,12 +1129,14 @@
       <button type="button" id="cm-users-close" class="x">✕</button>
     </div>
     <table id="cm-users-table"><thead><tr>
-      <th>User</th><th>Role</th><th>Status</th><th>Actions</th>
+      <th>User</th><th>Role</th><th>Data owner</th><th>Status</th><th>Actions</th>
     </tr></thead><tbody id="cm-users-rows"></tbody></table>
     <form id="cm-adduser" class="add">
       <input id="cm-nu" placeholder="new username" autocomplete="off" />
       <input id="cm-np" type="password" placeholder="password (8+)" autocomplete="new-password" />
-      <select id="cm-nr"><option value="user">user</option><option value="user_admin">user_admin</option><option value="admin">admin</option></select>
+      <input id="cm-nd" placeholder="data owner ID (required for superadmin)" autocomplete="off"
+             pattern="[a-z0-9][a-z0-9_\-]{0,31}" title="lowercase letters, digits, - or _; unique per user" />
+      <select id="cm-nr"><option value="user">user</option><option value="user_admin">user_admin</option><option value="admin">admin</option><option value="superadmin">superadmin</option></select>
       <button type="submit">Add user</button>
     </form>
     <div class="msg" id="cm-users-msg"></div>
@@ -1234,7 +1236,7 @@
     document.getElementById("cm-ml-status").style.display = isAdmin ? "" : "none";
     document.getElementById("cm-hl-run").style.display = isAdmin ? "" : "none";
     document.getElementById("cm-scalp").style.display = isAdmin ? "" : "none";
-    document.getElementById("cm-mainnet").style.display = isAdmin ? "" : "none";
+    document.getElementById("cm-mainnet").style.display = (isAdmin || role === "superadmin") ? "" : "none";
     document.getElementById("cm-users").style.display = isUserAdmin ? "" : "none";
     // Dock the toolbar into the header's right cluster (top of the page) so it
     // sits inline with the other controls and never covers the notifications.
@@ -1329,18 +1331,29 @@
       rows.forEach(function (u) {
         var tr = document.createElement("tr");
         tr.innerHTML =
-          "<td>" + esc(u.username) + "</td><td>" + esc(u.role) + "</td><td>" +
+          "<td>" + esc(u.username) + "</td><td>" + esc(u.role) + "</td><td></td><td>" +
           (u.disabled ? "disabled" : "active") + "</td><td></td>";
-        var cell = tr.children[3];
+        // Data owner: whose 1D mainnet book a superadmin sees (same owner = same book).
+        var dcell = tr.children[2];
+        var din = document.createElement("input");
+        din.value = u.data_owner || ""; din.placeholder = "none"; din.size = 10;
+        din.setAttribute("aria-label", "Data owner for " + u.username);
+        var dbtn = document.createElement("button");
+        dbtn.type = "button"; dbtn.textContent = "Set";
+        dbtn.addEventListener("click", function () {
+          uPost("/api/auth/users/" + u.id + "/data-owner", { data_owner: din.value.trim() }, "Data owner updated.");
+        });
+        dcell.appendChild(din); dcell.appendChild(dbtn);
+        var cell = tr.children[4];
         function mk(label, danger, fn) {
           var b = document.createElement("button");
           b.textContent = label; if (danger) b.className = "danger";
           b.addEventListener("click", fn); cell.appendChild(b);
         }
         mk("Reset pw", false, function () { openPwReset(u); });
-        // Role selector (three roles): user / user_admin / admin.
+        // Role selector: user / user_admin / admin / superadmin (the mainnet profile).
         var sel = document.createElement("select");
-        ["user", "user_admin", "admin"].forEach(function (r) {
+        ["user", "user_admin", "admin", "superadmin"].forEach(function (r) {
           var o = document.createElement("option");
           o.value = r; o.textContent = r; if (r === u.role) o.selected = true;
           sel.appendChild(o);
@@ -1425,13 +1438,19 @@
   uModal.addEventListener("click", function (e) { if (e.target === uModal) uModal.classList.remove("show"); });
   document.getElementById("cm-adduser").addEventListener("submit", function (e) {
     e.preventDefault();
-    uPost("/api/auth/users", {
-      username: document.getElementById("cm-nu").value,
-      password: document.getElementById("cm-np").value,
-      role: document.getElementById("cm-nr").value
-    }, "User created.", function () {                    // clear the form ONLY on success
+    var role = document.getElementById("cm-nr").value;
+    var dOwner = document.getElementById("cm-nd").value.trim().toLowerCase();
+    if (role === "superadmin" && !dOwner) {               // the server enforces this too
+      uSetMsg("A superadmin needs a data owner ID.", true);
+      return;
+    }
+    var body = { username: document.getElementById("cm-nu").value,
+                 password: document.getElementById("cm-np").value, role: role };
+    if (dOwner) body.data_owner = dOwner;
+    uPost("/api/auth/users", body, "User created.", function () {   // clear the form ONLY on success
       document.getElementById("cm-nu").value = "";
       document.getElementById("cm-np").value = "";
+      document.getElementById("cm-nd").value = "";
     });
   });
 })();

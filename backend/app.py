@@ -6926,16 +6926,18 @@ def api_hl_manage():
     import hl_account as _hl
     one_d = _hl_1d_pass()           # the 1D book's own testnet account (hl_1d)
     one_dm = _hl_1d_pass(net="mainnet")   # the 1D MAINNET book: off unless both switches are on
+    users_dm = _hl_user_books_pass()      # each superadmin's own mainnet book (hl_books)
     whale = _whale_follow_tick()    # 🐋 followed whales, every 2 minutes (mainnet reads only)
     if not _hl.configured():
         return jsonify({"ok": False, "error_code": "HL_NOT_CONFIGURED", "hl_1d": one_d, "hl_1d_mainnet": one_dm,
-                        "whale_follow": whale}), 503
+                        "hl_1d_users": users_dm, "whale_follow": whale}), 503
     try:
         import hl_manage
         with _hl_execute_lock:
             out = hl_manage.run()
         _alert_manager_pass(out)
-        return jsonify({**out, "hl_1d": one_d, "hl_1d_mainnet": one_dm, "whale_follow": whale})
+        return jsonify({**out, "hl_1d": one_d, "hl_1d_mainnet": one_dm, "hl_1d_users": users_dm,
+                        "whale_follow": whale})
     except Exception:
         app.logger.exception("hyperliquid position manager failed")
         return jsonify({"ok": False, "error_code": "HL_MANAGE_FAILED",
@@ -6961,18 +6963,133 @@ def _hl_1d_book(net=None) -> dict:
 
 
 def _hl_1d_paused(net=None) -> bool:
-    """The owner's on/off for NEW trades (the dashboard button). MAINNET starts
-    OFF: until the owner presses "Turn trading ON" (and whenever the KV cannot
-    be read) it opens nothing. Testnet starts on."""
-    main = str(net or "testnet") == "mainnet"
+    """The Vercel book's ON/OFF (the dashboard button). MAINNET starts OFF."""
+    import hl_1d as _h1
+    n = _h1._net(net)
+    return _book_paused({"net": n, "kv": _hl_1d_key(n)})
+
+
+def _kv_book(kv_key) -> dict:
     try:
         import kv as _kv
-        v = _kv.get_value(_hl_1d_key(net) + ":paused")
+        v = json.loads(_kv.get_value(kv_key) or "{}")
+        return v if isinstance(v, dict) else {}
+    except Exception:
+        return {}
+
+
+def _book_paused(b) -> bool:
+    """A book's ON/OFF (the dashboard button): mainnet books start OFF and stay
+    off when the KV cannot be read."""
+    main = b["net"] == "mainnet"
+    try:
+        import kv as _kv
+        v = _kv.get_value(b["kv"] + ":paused")
     except Exception:
         return main
     if v in ("0", "1"):
         return v == "1"
     return main
+
+
+def _env_book(net=None) -> dict:
+    """The book configured in Vercel env vars (testnet, or the owner's mainnet)."""
+    import hl_1d as _h1
+    import hl_books as _hb
+    n = _h1._net(net)
+    return {"id": f"env:{n}", "net": n, "source": "vercel", "address": _h1.address(n), "key": _h1.key(n),
+            "tag": _h1.tag(n), "conf": _h1.cfg(n), "gate": _h1.gate(n), "kv": _hl_1d_key(n),
+            "claim": f"hl1d:pnl:{_deploy_env()}" if n == "testnet" else f"hl1d:pnl:mainnet:{_deploy_env()}",
+            "alerts": True, "owner": _hb.owner_id() if n == "mainnet" else None}
+
+
+def _user_book(owner, row, key) -> dict:
+    """A data owner's mainnet book (hl_books): its account, its key (decrypted,
+    server-side only), its settings."""
+    import hl_1d as _h1
+    import hl_books as _hb
+    st = (row or {}).get("settings") or _hb.effective({})
+    addr = (row or {}).get("account_address") or ""
+    if (row or {}).get("has_key") and not key:
+        key_why = "your agent key cannot be read: HL_BOOK_KEY_SECRET is missing or changed in Vercel"
+    else:
+        key_why = "add your agent key below"
+    conf = {k: st[k] for k in ("risk_usd", "leverage", "max_exposure_usd", "daily_loss_usd")}
+    g = _h1.gate_for("mainnet", st.get("mode") or "test", addr, key,
+                     names={"execute": "the book is off", "address": "connect your Hyperliquid account below",
+                            "key": key_why})
+    o = str(owner)
+    return {"id": f"o:{o}", "net": "mainnet", "source": "dashboard", "address": addr, "key": key,
+            "tag": f"1d-o-{o}", "conf": conf, "gate": g, "kv": f"hl1d:book:o:{o}:{_deploy_env()}",
+            "claim": f"hl1d:pnl:o:{o}:{_deploy_env()}", "alerts": False, "owner": o, "row": row}
+
+
+def _book_for_request(net):
+    """(book, None) or (None, error response) for the caller.
+    testnet: the operator (admin session or a server token), as before.
+    mainnet: a server token reads the owner's Vercel book (the private reports);
+    a SUPERADMIN session gets the book of ITS DATA OWNER (app_users.data_owner) -
+    the Vercel one if HL_1D_MAINNET_OWNER names that data owner, else its
+    hl_books one. Unmapped superadmins get no book; nobody else gets any, and
+    no request can name another data owner's book."""
+    import auth as _auth
+    import hl_1d as _h1
+    import hl_books as _hb
+    n = _h1._net(net)
+    if n == "testnet":
+        guard = _require_hl_admin()
+        return (None, guard) if guard else (_env_book(n), None)
+    if _server_token_ok():
+        return _env_book(n), None
+    u = _auth.current_user()
+    if not u:
+        return None, (jsonify({"error": "Authentication required", "error_code": "AUTH_REQUIRED"}), 401)
+    if u.get("role") != "superadmin":
+        return None, (jsonify({"error": "Superadmin only", "error_code": "FORBIDDEN"}), 403)
+    owner = str(u.get("data_owner") or "").strip().lower()
+    if not owner:
+        return None, (jsonify({"error": "This login is not mapped to a data owner yet - ask the account "
+                                        "manager to set one in Users", "error_code": "NO_DATA_OWNER"}), 409)
+    if _hb.owner_id() and owner == _hb.owner_id():
+        return _env_book(n), None
+    try:
+        row = _hb.get(owner)
+        key = _hb.key_for(owner) if row.get("has_key") else None
+    except _hb.BooksUnavailable:
+        return None, (jsonify({"error": "Mainnet books are not set up yet (run database migration 028)",
+                               "error_code": "MIGRATION_REQUIRED"}), 503)
+    except Exception:
+        app.logger.exception("hl book read failed")
+        return None, (jsonify({"error": "Could not read your book", "error_code": "BOOK_READ_FAILED"}), 503)
+    return _user_book(owner, row, key), None
+
+
+def _hl_user_books_pass(now_ms=None) -> list:
+    """The every-minute pass for every superadmin's own book. Nothing runs while
+    HL_ALLOW_MAINNET is off. Never raises; never returns a key."""
+    import hl_1d as _h1
+    if not _h1._flag("HL_ALLOW_MAINNET"):
+        return []
+    import hl_books as _hb
+    try:
+        books = _hb.active_books()
+    except Exception as exc:
+        return [{"error": type(exc).__name__}]
+    out = []
+    owner_addr = _h1.address("mainnet").lower()
+    for bk in books:
+        if bk["data_owner"] == _hb.owner_id():
+            continue                                     # that data owner trades through the Vercel book
+        if owner_addr and bk["account_address"].lower() == owner_addr:
+            out.append({"book": f"o:{bk['data_owner']}", "ran": False, "reasons": ["same account as the owner's"]})
+            continue
+        row = {"account_address": bk["account_address"], "has_key": True, "settings": bk["settings"]}
+        spec = _user_book(bk["data_owner"], row, bk["agent_key"])
+        r = _hl_1d_pass(now_ms, spec=spec)
+        out.append({"book": f"o:{bk['data_owner']}", **{k: v for k, v in r.items() if k in
+                                                          ("ran", "placed", "filled", "closed", "blocked",
+                                                           "reasons", "error")}})
+    return out
 
 
 def _hl_1d_status_fn():
@@ -6991,14 +7108,16 @@ def _hl_1d_status_fn():
     return status
 
 
-def _hl_1d_pass(now_ms=None, net=None) -> dict:
+def _hl_1d_pass(now_ms=None, net=None, spec=None) -> dict:
     """One pass of a 1D book: place today's 1D close picks, follow the
     tracker, then the position manager (stop to entry after TP1, orphan
-    clean-up) on that book's account. net: "testnet" (default) or "mainnet"
-    (off unless HL_ALLOW_MAINNET and HL_1D_MAINNET_EXECUTE). Never raises."""
+    clean-up) on that book's account. `spec` is the book (_env_book /
+    _user_book); without it, the Vercel book of `net` ("testnet" default, or
+    "mainnet": off unless HL_ALLOW_MAINNET and HL_1D_MAINNET_EXECUTE). Never raises."""
     import hl_1d as _h1
-    net = _h1._net(net)
-    g = _h1.gate(net)
+    b = spec or _env_book(net)
+    net = b["net"]
+    g = b["gate"]
     if not g["ok"]:
         return {"ran": False, "reasons": g["reasons"]}
     try:
@@ -7007,19 +7126,19 @@ def _hl_1d_pass(now_ms=None, net=None) -> dict:
         now_ms = int(now_ms if now_ms is not None else time.time() * 1000)
         now = datetime.fromtimestamp(now_ms / 1000, timezone.utc)
         picks = list((_close_load(close_publish.close_key(now), close_publish.DAILY) or {}).get("recs") or [])
-        book = _hl_1d_book(net)
-        conf = _h1.cfg(net)
-        with _hl_execute_lock, _ha.using(_h1.address(net), _h1.key(net), _h1.tag(net)):
+        book = _kv_book(b["kv"])
+        conf = b["conf"]
+        with _hl_execute_lock, _ha.using(b["address"], b["key"], b["tag"]):
             # "test": one trade ever (none while the book holds any), then only follow it
             cap = (0 if book else 1) if g["mode"] == "test" else None
-            block = _h1.new_trades_block(book, now_ms, net=net, paused=_hl_1d_paused(net), conf=conf)
+            block = _h1.new_trades_block(book, now_ms, net=net, paused=_book_paused(b), conf=conf)
             if block:
                 cap = 0                                  # paused / daily loss stop: follow, open nothing
             res = _h1.step(book, picks, io=_h1.real_io(status_fn=_hl_1d_status_fn(), net=net), now_ms=now_ms,
                            conf=conf, max_new=cap)
             try:
                 import kv as _kv
-                _kv.set_value(_hl_1d_key(net), json.dumps(_h1.trim(book)), ttl_seconds=HL1D_TTL)
+                _kv.set_value(b["kv"], json.dumps(_h1.trim(book)), ttl_seconds=HL1D_TTL)
             except Exception:
                 res["errors"].append({"step": "save", "error": "KV"})
             # P&L of the trades that closed (only FILLED picks count): Hyperliquid's
@@ -7032,27 +7151,28 @@ def _hl_1d_pass(now_ms=None, net=None) -> dict:
                     fills = _ha.fills_paged(_ha.account_address(), start, env=net)
                     if _h1.attach_pnl(book, _ha.closed_trades(fills, now_ms, days=10)):
                         import kv as _kv
-                        _kv.set_value(_hl_1d_key(net), json.dumps(_h1.trim(book)), ttl_seconds=HL1D_TTL)
+                        _kv.set_value(b["kv"], json.dumps(_h1.trim(book)), ttl_seconds=HL1D_TTL)
                 except Exception:
                     res["errors"].append({"step": "pnl", "error": "fills"})
             mng = hl_manage.run(env=net, evidence=False)
         rec = _h1.record(book)
+        # alerts go to the OWNER's private Telegram - only for the Vercel books
+        # (another user's trades are theirs; they read them on their page)
+        say = _scalp_private if b["alerts"] else (lambda *a, **k: None)
         for kind in ("placed", "filled"):
             for r in res[kind]:
-                _scalp_private(_h1.note(kind, {**r, "_record": rec}, net))
+                say(_h1.note(kind, {**r, "_record": rec}, net))
         for r in res["closed"]:
             if r.get("pnl_usd") is None:              # cancelled, or the P&L comes a pass later
-                _scalp_private(_h1.note("closed", {**r, "_record": rec}, net))
+                say(_h1.note("closed", {**r, "_record": rec}, net))
         # each traded close's P&L is said ONCE - now, or in a later pass when it arrives
         for r in book.values():
             if r.get("pnl_usd") is None or not r.get("signal_id"):
                 continue
             try:
                 import kv as _kv
-                claim = (f"hl1d:pnl:{_deploy_env()}:{r['signal_id']}" if net == "testnet"
-                         else f"hl1d:pnl:mainnet:{_deploy_env()}:{r['signal_id']}")
-                if _kv.claim(claim, ttl_seconds=30 * 86_400):
-                    _scalp_private(_h1.note("closed", {**r, "_record": rec}, net))
+                if _kv.claim(f"{b['claim']}:{r['signal_id']}", ttl_seconds=30 * 86_400):
+                    say(_h1.note("closed", {**r, "_record": rec}, net))
             except Exception:
                 pass
         last = {"at": datetime.fromtimestamp(now_ms / 1000, timezone.utc).isoformat(timespec="seconds"),
@@ -7061,10 +7181,10 @@ def _hl_1d_pass(now_ms=None, net=None) -> dict:
                 "blocked": block, "manager": {"actions": mng.get("actions"), "reason": mng.get("reason")}}
         try:
             import kv as _kv
-            _kv.set_value(_hl_1d_key(net) + ":last", json.dumps(last), ttl_seconds=2 * 86_400)
+            _kv.set_value(b["kv"] + ":last", json.dumps(last), ttl_seconds=2 * 86_400)
         except Exception:
             pass
-        return {"ran": True, "net": net, "mode": g["mode"], "blocked": block,
+        return {"ran": True, "net": net, "book": b["id"], "mode": g["mode"], "blocked": block,
                 "placed": len(res["placed"]), "filled": len(res["filled"]),
                 "closed": len(res["closed"]), "skipped": res["skipped"], "errors": res["errors"],
                 "manager": {"actions": mng.get("actions"), "reason": mng.get("reason")},
@@ -7073,7 +7193,7 @@ def _hl_1d_pass(now_ms=None, net=None) -> dict:
         app.logger.exception("hl 1d pass failed")
         try:
             import kv as _kv
-            _kv.set_value(_hl_1d_key(net) + ":last", json.dumps(
+            _kv.set_value(b["kv"] + ":last", json.dumps(
                 {"at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                  "error": type(exc).__name__}), ttl_seconds=2 * 86_400)
         except Exception:
@@ -7083,51 +7203,96 @@ def _hl_1d_pass(now_ms=None, net=None) -> dict:
 
 @app.get("/api/hl/1d")
 def api_hl_1d():
-    """A 1D book (?net=testnet default | mainnet): switches, sizing, its
-    trades, record and stats. Admin only."""
-    guard = _require_hl_admin()
-    if guard:
-        return guard
+    """A 1D book: switches, sizing, its trades, record and stats. ?net=testnet
+    (default; the operator) | mainnet (a superadmin's OWN book - see
+    _book_for_request)."""
+    b, err = _book_for_request(request.args.get("net"))
+    if err:
+        return err
     import hl_1d as _h1
     import hl_account as _ha
-    net = _h1._net(request.args.get("net"))
-    book = _hl_1d_book(net)
+    import hl_books as _hb
+    net = b["net"]
+    book = _kv_book(b["kv"])
     now_ms = int(time.time() * 1000)
-    paused = _hl_1d_paused(net)
-    conf = _h1.cfg(net)
+    paused = _book_paused(b)
+    conf = b["conf"]
     rows = sorted(book.values(), key=lambda r: r.get("placed_ms") or 0)[-120:]
-    return jsonify({"gate": _h1.gate(net), "config": conf, "network": net,
-                    "account": _ha._mask(_h1.address(net)) if _h1.address(net) else None,
-                    "summary": _h1.summary(book), "record": _h1.record(book), "stats": _h1.stats(book),
-                    "paused": paused, "loss_24h_usd": _h1.loss_24h(book, now_ms),
-                    "blocked": _h1.new_trades_block(book, now_ms, net=net, paused=paused, conf=conf),
-                    "last_pass": _hl_1d_last(net), "trades": rows})
+    out = {"gate": b["gate"], "config": conf, "network": net, "source": b["source"], "data_owner": b.get("owner"),
+           "account": _ha._mask(b["address"]) if b["address"] else None,
+           "summary": _h1.summary(book), "record": _h1.record(book), "stats": _h1.stats(book),
+           "paused": paused, "loss_24h_usd": _h1.loss_24h(book, now_ms),
+           "blocked": _h1.new_trades_block(book, now_ms, net=net, paused=paused, conf=conf),
+           "last_pass": _hl_1d_last(spec=b), "trades": rows}
+    if b["source"] == "dashboard":
+        row = b.get("row") or {}
+        out["connection"] = {"data_owner": b["owner"], "account_address": row.get("account_address"),
+                             "agent_address": row.get("agent_address"), "has_key": bool(row.get("has_key")),
+                             "settings": row.get("settings"), "can_store_keys": _hb.can_store_keys()}
+    return jsonify(out)
 
 
-def _hl_1d_last(net=None):
+def _hl_1d_last(net=None, spec=None):
     try:
         import kv as _kv
-        return json.loads(_kv.get_value(_hl_1d_key(net) + ":last") or "null")
+        k = spec["kv"] if spec else _hl_1d_key(net)
+        return json.loads(_kv.get_value(k + ":last") or "null")
     except Exception:
         return None
+
+
+@app.post("/api/hl/1d/account")
+def api_hl_1d_account():
+    """A superadmin connects / updates their DATA OWNER's mainnet book: account
+    address, agent key (stored encrypted, never returned), settings.
+    {"remove_key": true} removes the key. The Vercel book is changed in Vercel."""
+    import auth as _auth
+    import hl_1d as _h1
+    import hl_books as _hb
+    u = _auth.current_user()
+    if not u or u.get("role") != "superadmin":
+        return jsonify({"ok": False, "error": "Superadmin only"}), 403
+    owner = str(u.get("data_owner") or "").strip().lower()
+    if not owner:
+        return jsonify({"ok": False, "error": "This login is not mapped to a data owner yet"}), 409
+    if _hb.owner_id() and owner == _hb.owner_id():
+        return jsonify({"ok": False, "error": "Your book is set in Vercel (HL_1D_MAINNET_* variables)"}), 409
+    body = request.get_json(silent=True) or {}
+    try:
+        if body.get("remove_key"):
+            row = _hb.remove_key(owner)
+        else:
+            st = body.get("settings") if isinstance(body.get("settings"), dict) else {}
+            acct, key = body.get("account_address"), body.get("agent_key")
+            if acct is not None and not isinstance(acct, str) or key is not None and not isinstance(key, str):
+                return jsonify({"ok": False, "error": "bad input"}), 400
+            row = _hb.save(owner, account_address=acct, agent_key=key, settings=st,
+                           taken=[_h1.address("mainnet")])
+    except _hb.BookError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    except _hb.BooksUnavailable:
+        return jsonify({"ok": False, "error": "Run database migration 028 first"}), 503
+    except Exception:
+        app.logger.exception("hl book save failed")
+        return jsonify({"ok": False, "error": "Could not save"}), 503
+    return jsonify({"ok": True, "connection": {**row, "can_store_keys": _hb.can_store_keys()}})
 
 
 @app.get("/api/hl/1d/live")
 def api_hl_1d_live():
     """The book's account on Hyperliquid right now (?net=): balance, open
     positions with mark / stop / targets / liquidation, and closed round trips
-    (?days=, default 90). Read-only. Admin only."""
-    guard = _require_hl_admin()
-    if guard:
-        return guard
-    import hl_1d as _h1
+    (?days=, default 90). Read-only. Same access as /api/hl/1d."""
+    b, err = _book_for_request(request.args.get("net"))
+    if err:
+        return err
     import hl_account as _ha
-    net = _h1._net(request.args.get("net"))
-    if not _h1.address(net):
+    net = b["net"]
+    if not b["address"]:
         return jsonify({"configured": False, "network": net})
     days = _int_arg("days", 90, 1, 365)
     try:
-        with _ha.using(_h1.address(net), _h1.key(net), _h1.tag(net)):
+        with _ha.using(b["address"], b["key"] or "", b["tag"]):
             d = _ha.positions_detail(env=net, days=days)
             try:                                         # USDC can sit in SPOT, not perps
                 spot = _ha.spot_usdc(env=net)
@@ -7145,23 +7310,23 @@ def api_hl_1d_check():
     the switches, the agent key (valid, and approved for the account), the
     balances the book sees, the market data, and a DRY RUN of today's picks
     (what it would place, at what size / margin, or why it would skip) as if
-    trading were ON. Admin only."""
-    guard = _require_hl_admin()
-    if guard:
-        return guard
+    trading were ON. Same access as /api/hl/1d."""
+    b, err = _book_for_request(request.args.get("net"))
+    if err:
+        return err
     import copy
     import hl_1d as _h1
     import hl_account as _ha
     import hl_meta as _hm
-    net = _h1._net(request.args.get("net"))
-    out = {"network": net, "gate": _h1.gate(net), "checks": []}
+    net = b["net"]
+    out = {"network": net, "gate": b["gate"], "checks": []}
 
     def check(name, ok, detail=""):
         out["checks"].append({"name": name, "ok": ok, "detail": detail})
 
     g = out["gate"]
-    check("Vercel switches and settings", g["ok"], "; ".join(g["reasons"]) or f"mode {g['mode']}")
-    addr, key = _h1.address(net), _h1.key(net)
+    check("Switches and settings", g["ok"], "; ".join(g["reasons"]) or f"mode {g['mode']}")
+    addr, key = b["address"], b["key"]
     agent = None
     if key:
         try:
@@ -7192,7 +7357,7 @@ def api_hl_1d_check():
                           f"approve it in Hyperliquid -> More -> API (on {net}), or the address is a different wallet")
             except Exception as exc:
                 check("Agent key is approved for this account", None, f"could not check ({type(exc).__name__})")
-    paused = _hl_1d_paused(net)
+    paused = _book_paused(b)
     out["paused"] = paused
     check("Dashboard state readable (KV)", True, "trading OFF - press Turn trading ON to start" if paused
           else "trading ON")
@@ -7200,7 +7365,7 @@ def api_hl_1d_check():
         return jsonify(out)
     now_ms = int(time.time() * 1000)
     try:
-        with _ha.using(addr, key, _h1.tag(net)):
+        with _ha.using(addr, key or "", b["tag"]):
             st = _ha.account_state(env=net)
             try:
                 spot = _ha.spot_usdc(env=net)
@@ -7217,13 +7382,13 @@ def api_hl_1d_check():
             # the dry run: today's picks through the real step, with every send faked
             picks = list((_close_load(close_publish.close_key(datetime.fromtimestamp(now_ms / 1000, timezone.utc)),
                                       close_publish.DAILY) or {}).get("recs") or [])
-            book = copy.deepcopy(_hl_1d_book(net))
+            book = copy.deepcopy(_kv_book(b["kv"]))
             io = _h1.real_io(status_fn=_hl_1d_status_fn(), net=net)
             sent = []
             io.place = lambda coin, is_buy, size, px, sl, tp, cl, lev: sent.append(coin) or {"state": "resting"}
             io.tp = io.cancel = io.close = lambda *a, **k: {"status": "ok"}
             io.cancel_exits = lambda coin: None
-            conf = _h1.cfg(net)
+            conf = b["conf"]
             cap = (0 if book else 1) if g["mode"] == "test" else None
             block = _h1.new_trades_block(book, now_ms, net=net, paused=False, conf=conf)
             res = _h1.step(book, picks, io=io, now_ms=now_ms, conf=conf, max_new=0 if block else cap)
@@ -7245,51 +7410,54 @@ def api_hl_1d_check():
 
 def _hl_1d_body():
     body = request.get_json(silent=True) or {}
-    import hl_1d as _h1
-    return body, _h1._net(body.get("net"))
+    b, err = _book_for_request(body.get("net"))
+    return body, b, err
 
 
 @app.post("/api/hl/1d/pause")
 def api_hl_1d_pause():
     """Pause / resume NEW trades on a 1D book ({"net", "paused": bool}).
-    Open trades are still followed (stops, targets, 7-day close). Admin only."""
-    guard = _require_hl_admin()
-    if guard:
-        return guard
-    body, net = _hl_1d_body()
+    Open trades are still followed (stops, targets, 7-day close). Same access
+    as /api/hl/1d: a superadmin switches only their own book."""
+    body, b, err = _hl_1d_body()
+    if err:
+        return err
+    net = b["net"]
     paused = bool(body.get("paused"))
     try:
         import kv as _kv
-        _kv.set_value(_hl_1d_key(net) + ":paused", "1" if paused else "0", ttl_seconds=365 * 86_400)
+        _kv.set_value(b["kv"] + ":paused", "1" if paused else "0", ttl_seconds=365 * 86_400)
     except Exception:
         return jsonify({"ok": False, "error": "could not save"}), 503
-    _scalp_private(f"{'⏹' if paused else '▶️'} 1D {net} book: trading turned {'OFF' if paused else 'ON'} "
-                   f"from the dashboard (new trades {'stopped' if paused else 'allowed'}; open trades stay managed)")
+    if b["alerts"]:
+        _scalp_private(f"{'⏹' if paused else '▶️'} 1D {net} book: trading turned {'OFF' if paused else 'ON'} "
+                       f"from the dashboard (new trades {'stopped' if paused else 'allowed'}; open trades stay managed)")
     return jsonify({"ok": True, "net": net, "paused": paused})
 
 
 @app.post("/api/hl/1d/close")
 def api_hl_1d_close():
     """Close one coin's position on a 1D book at market ({"net", "coin"}) and
-    cancel its stop / targets. Admin only; mainnet needs HL_ALLOW_MAINNET."""
-    guard = _require_hl_admin()
-    if guard:
-        return guard
+    cancel its stop / targets. Same access as /api/hl/1d (a superadmin closes
+    only in their own account); mainnet needs HL_ALLOW_MAINNET."""
     import hl_1d as _h1
     import hl_account as _ha
     import hl_exchange as _he
     import hl_execution as _hx
-    body, net = _hl_1d_body()
+    body, b, err = _hl_1d_body()
+    if err:
+        return err
+    net = b["net"]
     coin = str(body.get("coin") or "").strip().upper()
     if not coin or not coin.replace("-", "").isalnum() or len(coin) > 20:
         return jsonify({"ok": False, "error": "bad coin"}), 400
     if net == "mainnet" and not _h1._flag("HL_ALLOW_MAINNET"):
         return jsonify({"ok": False, "error": "HL_ALLOW_MAINNET is off"}), 403
-    if not (_h1.address(net) and _h1.key(net)):
+    if not (b["address"] and b["key"]):
         return jsonify({"ok": False, "error": "the account is not set"}), 409
     now_ms = int(time.time() * 1000)
     try:
-        with _hl_execute_lock, _ha.using(_h1.address(net), _h1.key(net), _h1.tag(net)):
+        with _hl_execute_lock, _ha.using(b["address"], b["key"], b["tag"]):
             pos = {str(p.get("coin") or "").upper() for p in
                    (_ha.account_state(env=net).get("open_positions") or [])}
             if coin not in pos:
@@ -7300,16 +7468,17 @@ def api_hl_1d_close():
             if not ok:
                 return jsonify({"ok": False, "error": str(detail)[:160]}), 502
             io.cancel_exits(coin)
-            book = _hl_1d_book(net)
+            book = _kv_book(b["kv"])
             for r in book.values():
                 if r.get("coin") == coin and r.get("state") in ("open", "pending"):
                     r.update(state="closed", closed_ms=now_ms, reason="closed from the dashboard")
             import kv as _kv
-            _kv.set_value(_hl_1d_key(net), json.dumps(_h1.trim(book)), ttl_seconds=HL1D_TTL)
+            _kv.set_value(b["kv"], json.dumps(_h1.trim(book)), ttl_seconds=HL1D_TTL)
     except Exception as exc:
         app.logger.exception("hl 1d close failed")
         return jsonify({"ok": False, "error": type(exc).__name__}), 502
-    _scalp_private(f"✋ 1D {net} book: {coin} closed at market from the dashboard")
+    if b["alerts"]:
+        _scalp_private(f"✋ 1D {net} book: {coin} closed at market from the dashboard")
     return jsonify({"ok": True, "net": net, "coin": coin})
 
 
@@ -10069,6 +10238,10 @@ def _enforce_dashboard_auth():
     # Hyperliquid are the OPERATOR's (admin) — a user or user_admin session is
     # refused server-side, not merely hidden in the UI. Internal-token callers
     # already returned above, so this only restricts browser sessions.
+    # A superadmin reaches ONLY the 1D book endpoints (their own mainnet book;
+    # each handler checks whose book it is).
+    if u.get("role") == "superadmin" and (p == "/api/hl/1d" or p.startswith("/api/hl/1d/")):
+        return None
     if _is_trades_path(p) and u.get("role") != "admin":
         return jsonify({"error": "Not permitted for this role",
                         "error_code": "FORBIDDEN_ROLE"}), 403
@@ -10162,13 +10335,16 @@ def api_auth_users_create():
     username = _req_str(body.get("username"))
     password = _req_str(body.get("password"))
     role = _req_str(body.get("role"))
-    if username is None or password is None or (body.get("role") is not None and role is None):
+    data_owner = _req_str(body.get("data_owner"))
+    if (username is None or password is None or (body.get("role") is not None and role is None)
+            or (body.get("data_owner") is not None and data_owner is None)):
         return jsonify({"ok": False, "error_code": "BAD_PARAMS",
-                        "error": "username, password (and role, if given) must be strings"}), 400
+                        "error": "username, password (and role / data_owner, if given) must be strings"}), 400
     username = username.strip()
     role = (role or "user").strip().lower()
     try:
-        user = _us.create_user(username, password, role=role)
+        user = _us.create_user(username, password, role=role,
+                               **({"data_owner": data_owner} if data_owner else {}))
     except _us.UserValidationError as exc:
         return jsonify({"ok": False, "error_code": "INVALID_USER",
                         "error": str(exc)}), 400
@@ -10270,6 +10446,23 @@ def api_auth_user_reset_password(uid):
         return jsonify({"ok": False, "error_code": "BAD_PARAMS",
                         "error": "password must be a string"}), 400
     return _user_mgmt(lambda: _us.set_password(uid, pw))
+
+
+@app.post("/api/auth/users/<uid>/data-owner")
+def api_auth_user_set_data_owner(uid):
+    """Map a user to a DATA OWNER ({"data_owner": "santosh"}, or "" to unmap):
+    whose 1D mainnet book a superadmin sees. Account manager (user_admin) only."""
+    guard = _require_user_admin_session()
+    if guard:
+        return guard
+    bad = _bad_uuid(uid)
+    if bad:
+        return bad
+    import user_store as _us
+    v = _json_body().get("data_owner")
+    if v is not None and not isinstance(v, str):
+        return jsonify({"ok": False, "error_code": "BAD_PARAMS", "error": "data_owner must be a string"}), 400
+    return _user_mgmt(lambda: _us.set_data_owner(uid, v))
 
 
 @app.post("/api/auth/users/<uid>/role")
