@@ -231,9 +231,23 @@ def test_live_includes_spot_usdc(client, env):
     import hl_account
     env.setenv("HYPERLIQUID_1D_MAINNET_ACCOUNT_ADDRESS", "0xmain")
     env.setattr(hl_account, "positions_detail", lambda env=None, days=None: {"configured": True, "account_value_usd": 0.0})
-    env.setattr(hl_account, "spot_usdc", lambda env=None: 250.5)
+    env.setattr(hl_account, "spot_usdc_detail", lambda env=None: {"total": 250.5, "hold": 0.0})
     j = c.get("/api/hl/1d/live?net=mainnet", headers=HDR).get_json()
-    assert j["spot_usdc"] == 250.5 and j["network"] == "mainnet"
+    assert j["spot_usdc"] == 250.5 and j["network"] == "mainnet" and j["balance"]["total_usd"] == 250.5
+
+
+def test_balance_is_never_counted_twice():
+    import hl_account as ha
+    # unified (the owner's account, Dec 5): one USDC balance 287.78, $26.97 tied up by the KAS order
+    v = ha.balance_view(26.97, 0.27, 287.78, 26.97)
+    assert v == {"unified": True, "total_usd": 287.78, "in_use_usd": 26.97, "free_usd": 260.81}
+    # separate balances: perps and spot are different money
+    v = ha.balance_view(100.0, 60.0, 50.0, 0.0)
+    assert v == {"unified": False, "total_usd": 150.0, "in_use_usd": 40.0, "free_usd": 110.0}
+    # nothing in perps: the spot balance is all of it
+    assert ha.balance_view(0.0, 0.0, 11.74, 0.0)["total_usd"] == 11.74
+    assert ha._spot_usdc_detail({"balances": [{"coin": "USDC", "total": "287.78", "hold": "26.97"}]}) == \
+        {"total": 287.78, "hold": 26.97}
 
 
 def _preflight_env(env, app, agents):
@@ -252,6 +266,8 @@ def _preflight_env(env, app, agents):
     env.setattr(hl_account, "account_state", lambda address=None, env=None, session=None:
                 {"account_value_usd": 0.0, "open_positions": []})
     env.setattr(hl_account, "spot_usdc", lambda address=None, env=None, session=None: 11.74)
+    env.setattr(hl_account, "spot_usdc_detail", lambda address=None, env=None, session=None:
+                {"total": 11.74, "hold": 0.0})
     env.setattr(hl_account, "all_mids", lambda env=None, session=None: {"SOL": "101", "ETH": "2010"})
     env.setattr(hl_meta, "asset_table", lambda env=None: {"SOL": {"sz_decimals": 2, "max_leverage": 20},
                                                           "ETH": {"sz_decimals": 4, "max_leverage": 25}})
@@ -271,7 +287,7 @@ def test_preflight_dry_run_sends_nothing_and_flags_margin(client, env):
     j = c.get("/api/hl/1d/check?net=mainnet", headers=HDR).get_json()
     by = {x["name"]: x for x in j["checks"]}
     assert by["Switches and settings"]["ok"] and by["Agent key is approved for this account"]["ok"]
-    assert by["Account has USDC"]["ok"] and "unified account" in by["Account has USDC"]["detail"]
+    assert by["Account has USDC"]["ok"] and "total $11.74" in by["Account has USDC"]["detail"]
     assert j["balance"]["free_usd"] == 11.74 and j["paused"] is True
     dr = j["dry_run"]
     assert dr["test_mode_cap"] == 1 and dr["picks"] == ["SOL LONG", "ETH LONG"]

@@ -543,6 +543,40 @@ def spot_usdc(address: Optional[str] = None, *, env: Optional[str] = None,
     return _spot_usdc(data)
 
 
+def _spot_usdc_detail(data: Any) -> Dict[str, Optional[float]]:
+    for b in (data or {}).get("balances") or []:
+        if (b.get("coin") or "").upper() == "USDC":
+            return {"total": _num(b.get("total")), "hold": _num(b.get("hold")) or 0.0}
+    return {"total": None, "hold": 0.0}
+
+
+def spot_usdc_detail(address: Optional[str] = None, *, env: Optional[str] = None,
+                     session: Optional[Any] = None) -> Dict[str, Optional[float]]:
+    """{total, hold} of the spot USDC balance (hold = what open orders /
+    positions have tied up on a unified account)."""
+    addr = account_address(address)
+    if not addr:
+        return {"total": None, "hold": 0.0}
+    return _spot_usdc_detail(_post_info({"type": "spotClearinghouseState", "user": addr},
+                                        env=env, session=session))
+
+
+def balance_view(perps_value: Optional[float], perps_free: Optional[float],
+                 spot_total: Optional[float], spot_hold: Optional[float]) -> Dict[str, Any]:
+    """One honest picture of the money. On a UNIFIED account (Hyperliquid shows
+    ONE USDC balance) the spot USDC is the whole balance and the perps account
+    value is only the part tied up by orders / positions - so it shows up as
+    spot HOLD; adding perps to spot would count it twice. Separate balances:
+    perps and spot are different money and add up. Pure."""
+    pv, pf = perps_value or 0.0, perps_free or 0.0
+    st, sh = spot_total or 0.0, spot_hold or 0.0
+    if sh > 0.005 or (pv <= 0.005 and st > 0):
+        return {"unified": sh > 0.005, "total_usd": round(st, 2), "in_use_usd": round(sh, 2),
+                "free_usd": round(max(0.0, st - sh), 2)}
+    return {"unified": False, "total_usd": round(pv + st, 2), "in_use_usd": round(max(0.0, pv - pf), 2),
+            "free_usd": round(pf + st, 2)}
+
+
 def public_status(*, env: Optional[str] = None,
                   session: Optional[Any] = None) -> Dict[str, Any]:
     """A SAFE, public-facing connection summary for the dashboard / a browser.

@@ -234,11 +234,14 @@
       if (note) c.appendChild(el("div", "note", note));
       k.appendChild(c);
     }
-    var spot = num(live.spot_usdc);
-    kpi("Account value", live.configured === false ? "not set" : usd((num(acctVal) || 0) + (spot || 0)), "",
+    // One honest balance: on a unified account the spot USDC IS the balance and
+    // the "perps value" is only what orders / positions tie up (never added twice).
+    var bal = live.balance || {};
+    kpi("Account balance", live.configured === false ? "not set" : usd(bal.total_usd != null ? bal.total_usd
+        : (num(acctVal) || 0) + (num(live.spot_usdc) || 0)), "",
       live.configured === false ? "" : live.error ? live.error :
-        "perps " + usd(acctVal) + " · spot USDC " + (spot === null ? "—" : usd(spot)) +
-        (live.withdrawable_usd != null ? " · free " + usd(live.withdrawable_usd) : ""));
+        "in orders / positions " + usd(bal.in_use_usd) + " · free " + usd(bal.free_usd) +
+        (bal.unified ? " · unified account" : ""));
     kpi("Open P&L", usd(upnl, true), sc(upnl), (live.positions || []).length + " open positions");
     kpi("Closed P&L", usd(rec.pnl_usd, true), sc(rec.pnl_usd), (rec.closed || 0) + " closed trades, fees in");
     kpi("Win rate", rec.win_pct == null ? "—" : rec.win_pct + "%", "", (rec.wins || 0) + " wins of " + (rec.closed || 0));

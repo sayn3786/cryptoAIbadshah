@@ -505,12 +505,16 @@ def real_io(*, status_fn: Callable[[str], Optional[str]], net: Optional[str] = N
             return hm.asset_table(env=ENV)
 
         def free_usd(self):
+            """Money not tied up yet - on a unified account the spot USDC
+            minus its hold; with separate balances perps free + spot."""
             a = self._state.get("account_value_usd")
             try:
-                s = ha.spot_usdc(env=ENV)
+                sd = ha.spot_usdc_detail(env=ENV)
             except Exception:                            # noqa: BLE001
-                s = None
-            return None if (a is None and s is None) else max(a or 0.0, s or 0.0)
+                sd = {"total": None, "hold": 0.0}
+            if a is None and sd["total"] is None:
+                return None
+            return ha.balance_view(a, self._state.get("withdrawable_usd"), sd["total"], sd["hold"])["free_usd"]
 
         def mid(self, coin):
             if self._mids is None:

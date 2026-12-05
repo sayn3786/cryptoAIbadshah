@@ -70,10 +70,17 @@ def render_telegram(d: Dict) -> str:
         elif lv.get("error"):
             L.append(f"Account on Hyperliquid: could not read ({lv['error']})")
         else:
-            L.append(f"Account on Hyperliquid: value ${float(lv.get('account_value_usd') or 0):,.2f} · withdrawable "
-                     f"${float(lv.get('withdrawable_usd') or 0):,.2f} · open P&L "
-                     f"${float(lv.get('unrealized_pnl_usd') or 0):+,.2f} · {len(lv.get('positions') or [])} positions"
-                     + (f" · spot USDC ${float(lv['spot_usdc']):,.2f}" if lv.get("spot_usdc") is not None else ""))
+            b = lv.get("balance") or {}
+            if b:
+                L.append(f"Account on Hyperliquid: total ${float(b.get('total_usd') or 0):,.2f} · in orders / positions "
+                         f"${float(b.get('in_use_usd') or 0):,.2f} · free ${float(b.get('free_usd') or 0):,.2f}"
+                         f"{' (unified)' if b.get('unified') else ''} · open P&L "
+                         f"${float(lv.get('unrealized_pnl_usd') or 0):+,.2f} · {len(lv.get('positions') or [])} positions")
+            else:
+                L.append(f"Account on Hyperliquid: value ${float(lv.get('account_value_usd') or 0):,.2f} · withdrawable "
+                         f"${float(lv.get('withdrawable_usd') or 0):,.2f} · open P&L "
+                         f"${float(lv.get('unrealized_pnl_usd') or 0):+,.2f} · {len(lv.get('positions') or [])} positions"
+                         + (f" · spot USDC ${float(lv['spot_usdc']):,.2f}" if lv.get("spot_usdc") is not None else ""))
     if closed:
         wins = [float(r["pnl_usd"]) for r in closed if float(r["pnl_usd"]) > 0]
         loss = [float(r["pnl_usd"]) for r in closed if float(r["pnl_usd"]) <= 0]
