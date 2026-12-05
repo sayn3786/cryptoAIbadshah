@@ -391,6 +391,30 @@ def _range_boxes(candles):
         return []
 
 
+def ma_cross(candles, s50, s200) -> dict:
+    """SMA 50 vs SMA 200 over the whole history: every golden cross (50 closes
+    above 200) and death cross (below), the current state, how many bars ago
+    the last cross was, and the gap now in %. Pure; display only."""
+    crosses, prev = [], None
+    for i in range(len(candles)):
+        a, b = s50[i] if i < len(s50) else None, s200[i] if i < len(s200) else None
+        if a is None or b is None:
+            continue
+        side = 1 if a > b else -1 if a < b else 0
+        if side and prev and side != prev:
+            crosses.append({"timestamp": candles[i]["timestamp"], "type": "golden" if side > 0 else "death",
+                            "price": candles[i]["close"], "bar": i})
+        if side:
+            prev = side
+    last = crosses[-1] if crosses else None
+    a, b = (s50[-1] if s50 else None), (s200[-1] if s200 else None)
+    state = None if a is None or b is None else "above" if a > b else "below" if a < b else "equal"
+    return {"state": state, "gap_pct": round((a / b - 1) * 100, 2) if a and b else None,
+            "last": ({k: last[k] for k in ("timestamp", "type", "price")} | {"bars_ago": len(candles) - 1 - last["bar"]})
+            if last else None,
+            "crosses": [{k: c[k] for k in ("timestamp", "type", "price")} for c in crosses[-12:]]}
+
+
 def build_candle_analysis(candles: List[Dict], timeframe: str, symbol: str, *,
                           market_cap=None,
                           spot_cvd: Optional[Dict] = None,
@@ -453,13 +477,16 @@ def build_candle_analysis(candles: List[Dict], timeframe: str, symbol: str, *,
                    for i in range(len(candles))
                    if _ema200_s[i] is not None and candles[i]["timestamp"] >= _cut_ts],
     }
-    # SMA 100 / 200: the simple averages many traders watch as dynamic support /
-    # resistance (on 15m especially). Display and context only: no score reads them.
-    for _p in (100, 200):
-        _s = sma_series(closes, _p)
+    # SMA 50 / 100 / 200: the simple averages many traders watch as dynamic
+    # support / resistance. Display and context only: no score reads them.
+    _sma = {}
+    for _p in (50, 100, 200):
+        _s = _sma[_p] = sma_series(closes, _p)
         ema_lines[f"sma{_p}"] = [{"timestamp": candles[i]["timestamp"], "value": round(_s[i], 8)}
                                  for i in range(len(candles))
                                  if _s[i] is not None and candles[i]["timestamp"] >= _cut_ts]
+    # Golden / death cross (SMA 50 over / under SMA 200) - display only.
+    ema_lines["ma_cross"] = ma_cross(candles, _sma[50], _sma[200])
 
     supertrend = calculate_supertrend(candles)
     ichimoku = calculate_ichimoku(candles)

@@ -11,7 +11,7 @@
 
    The old single stamp read the query string and called itself "the build",
    which is the shell's answer to a question about the code.                  */
-const CODE_BUILD = '299';                 // bump with index.html's ?v= — tested
+const CODE_BUILD = '300';                 // bump with index.html's ?v= — tested
 const SHELL_BUILD = (() => {
   try {
     const src = (document.currentScript && document.currentScript.src) || '';
@@ -137,6 +137,12 @@ function initCharts() {
   // EMAs: the simple averages traders watch as 15m support / resistance.
   S.sma100Series = S.mainChart.addLineSeries({ ..._overlayOpts, color: '#fb923c', lineWidth: 1, lineStyle: 2 });
   S.sma200Series = S.mainChart.addLineSeries({ ..._overlayOpts, color: '#e879f9', lineWidth: 2, lineStyle: 2 });
+  // SMA 50 (green, dashed) - with the SMA 200 it makes the golden / death cross.
+  S.sma50Series = S.mainChart.addLineSeries({ ..._overlayOpts, color: '#34d399', lineWidth: 1, lineStyle: 2 });
+  // The crosses themselves, as markers on an invisible copy of the SMA 50, so
+  // they toggle on their own and never clash with the Elliott-wave markers on
+  // the candles.
+  S.maCrossSeries = S.mainChart.addLineSeries({ ..._overlayOpts, color: 'rgba(0,0,0,0)', lineWidth: 1 });
 
   // Trading-session range boxes (intraday) behind the candles.
   S.sessionShade = new SessionShade(S.mainChart, S.candleSeries);
@@ -426,7 +432,7 @@ function renderAll(a) {
   renderDivWatch(a.rsi_live_watch || a.rsi_forming_watch, a.timeframe, a);
   renderMACDCard(a.macd);
   renderNewsCard(a.news);
-  renderEMACard(a.ema_trend);
+  renderEMACard(a.ema_trend, a.ema_lines && a.ema_lines.ma_cross, a.timeframe);
   renderSupertrendCard(a.supertrend);
   renderIchimokuCard(a.ichimoku);
   renderBollingerCard(a.bollinger);
@@ -1515,6 +1521,19 @@ function renderMainChart(candles, fvgs, supertrend, ichimoku, btcMining, symbol,
   S.sma200Series.setData(_emaData(emaLines?.sma200));
   S.sma100Series.applyOptions({ visible: _layerVisible('sma100') });
   S.sma200Series.applyOptions({ visible: _layerVisible('sma200') });
+  const _sma50 = _emaData(emaLines?.sma50);
+  S.sma50Series.setData(_sma50);
+  S.sma50Series.applyOptions({ visible: _layerVisible('sma50') });
+  // Golden (50 over 200) / death (50 under 200) crosses inside the drawn window.
+  S.maCrossSeries.setData(_sma50);
+  const _x0 = _sma50.length ? _sma50[0].time : Infinity;
+  const _xm = ((emaLines?.ma_cross?.crosses) || [])
+    .map(c => ({ time: Math.floor(c.timestamp / 1000), golden: c.type === 'golden' }))
+    .filter(c => c.time >= _x0 && _sma50.some(d => d.time === c.time))
+    .map(c => ({ time: c.time, position: c.golden ? 'belowBar' : 'aboveBar', color: c.golden ? '#22c55e' : '#ef4444',
+                 shape: c.golden ? 'arrowUp' : 'arrowDown', text: c.golden ? 'Golden ✕' : 'Death ✕' }));
+  try { S.maCrossSeries.setMarkers(_xm); } catch (_) {}
+  S.maCrossSeries.applyOptions({ visible: _layerVisible('macross') });
 
   // ── Supply / demand zones — draw each band as top/mid/bottom price lines ──
   // (mirrors the FVG style; lightweight-charts v4 has no native filled boxes).
@@ -1742,7 +1761,7 @@ function macdHistogramSvg(series) {
          `<div class="macd-hist-cap"><span>${n - 1} bars ago</span><span>Now ${fmt(series[n - 1])}</span></div>`;
 }
 
-function renderEMACard(ema) {
+function renderEMACard(ema, maCross, tf) {
   if (!ema) return;
   const trendEl = document.getElementById('emaTrendVal');
   const rowsEl  = document.getElementById('emaRows');
@@ -1770,6 +1789,18 @@ function renderEMACard(ema) {
     const test = Math.abs(d) <= 0.3 ? ' · testing' : '';
     rowsHtml += `<div class="ema-row"><span class="ema-label">SMA${p}</span><span class="${cls}">`
       + `${d >= 0 ? '▲' : '▼'} ${fmt(v)} <small>(${d >= 0 ? '+' : ''}${d.toFixed(2)}%${test})</small></span></div>`;
+  }
+
+  // SMA 50 vs SMA 200: golden / death cross - which side now, and the last cross.
+  if (maCross && maCross.state) {
+    const up = maCross.state === 'above';
+    const last = maCross.last;
+    const unit = { '1D': 'd', '1W': 'w', '1M': 'mo', 'BW': 'w' }[tf] || ' bars';
+    const when = last ? ` · ${last.type === 'golden' ? 'golden' : 'death'} cross ${last.bars_ago}${unit} ago`
+      + ` (${new Date(+last.timestamp).toLocaleDateString([], { month: 'short', day: 'numeric', year: '2-digit' })})` : '';
+    rowsHtml += `<div class="ema-row"><span class="ema-label">50 / 200</span><span class="${up ? 'bull' : 'bear'}">`
+      + `${up ? '▲ 50 above 200' : '▼ 50 below 200'} <small>(${maCross.gap_pct >= 0 ? '+' : ''}${maCross.gap_pct}%${when})</small>`
+      + `</span></div>`;
   }
 
   // When price last crossed the 50 EMA — the flip that turns the headline.
