@@ -112,7 +112,7 @@ def test_route_uses_existing_operator_session_policy(configured, monkeypatch, ro
     monkeypatch.delenv("HL_ADMIN_TOKEN", raising=False)
     monkeypatch.setattr(auth, "current_user", lambda: {"role": role} if role else None)
     result = app.app.test_client().get(PATH, query_string={"account_hash": DIGEST})
-    if role == "admin":
+    if role in ("admin", "superadmin"):          # owner, Dec 5 2026: superadmin = admin + mainnet
         assert result.status_code == 200 and result.get_json()["ok"] is True
     else:
         assert result.status_code in (401, 403)

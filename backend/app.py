@@ -10278,11 +10278,9 @@ def _enforce_dashboard_auth():
     # Hyperliquid are the OPERATOR's (admin) — a user or user_admin session is
     # refused server-side, not merely hidden in the UI. Internal-token callers
     # already returned above, so this only restricts browser sessions.
-    # A superadmin reaches ONLY the 1D book endpoints (their own mainnet book;
-    # each handler checks whose book it is).
-    if u.get("role") == "superadmin" and (p == "/api/hl/1d" or p.startswith("/api/hl/1d/")):
-        return None
-    if _is_trades_path(p) and u.get("role") != "admin":
+    # superadmin = admin + their own mainnet book (each /api/hl/1d handler checks
+    # whose book it is); only the operator roles reach the trades surfaces.
+    if _is_trades_path(p) and u.get("role") not in ("admin", "superadmin"):
         return jsonify({"error": "Not permitted for this role",
                         "error_code": "FORBIDDEN_ROLE"}), 403
     return None

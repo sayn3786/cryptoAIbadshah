@@ -147,9 +147,12 @@
         if (!u) { show("login"); return; }
         S.role = u.role;
         if (u.role !== "superadmin" && u.role !== "admin") { show("gate"); return; }
-        S.net = u.role === "superadmin" ? "mainnet" : "testnet";
+        // superadmin: both tabs (their own mainnet book + the testnet book);
+        // admin: the testnet book only - the live one is superadmin's
+        var nets = u.role === "superadmin" ? ["mainnet", "testnet"] : ["testnet"];
+        if (nets.indexOf(S.net) < 0) S.net = nets[0];
         document.querySelectorAll(".tabs button").forEach(function (btn) {
-          btn.style.display = btn.getAttribute("data-net") === S.net ? "" : "none";
+          btn.style.display = nets.indexOf(btn.getAttribute("data-net")) >= 0 ? "" : "none";
         });
         load();
         if (S.timer) clearInterval(S.timer);
