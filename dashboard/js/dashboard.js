@@ -11,7 +11,7 @@
 
    The old single stamp read the query string and called itself "the build",
    which is the shell's answer to a question about the code.                  */
-const CODE_BUILD = '298';                 // bump with index.html's ?v= — tested
+const CODE_BUILD = '299';                 // bump with index.html's ?v= — tested
 const SHELL_BUILD = (() => {
   try {
     const src = (document.currentScript && document.currentScript.src) || '';
@@ -557,6 +557,35 @@ function renderPrice(a) {
   document.getElementById('priceHigh').textContent = `H: ${fmtPrice(last.high)}`;
   document.getElementById('priceLow').textContent  = `L: ${fmtPrice(last.low)}`;
   document.getElementById('priceVol').textContent  = `Vol: ${fmtK(last.volume)}`;
+  const liveTag = document.getElementById('priceLiveTag');
+  if (liveTag) liveTag.textContent = a.live_candle ? `Now (${a.timeframe} forming):` : 'Last candle:';
+
+  // The LAST CLOSED candle in full - the one every signal on this page is
+  // computed from (the forming candle is display only, never analysed).
+  const pc = document.getElementById('priceClosed');
+  if (pc) {
+    if (a.live_candle && closedLast) {
+      pc.style.display = '';
+      const cc = closedLast;
+      const cChg = cc.open ? (cc.close - cc.open) / cc.open * 100 : null;
+      const when = new Date(+cc.timestamp);
+      const intraday = !['1D', '1W', 'BW', '1M'].includes(a.timeframe);
+      // daily+ candles open at 00:00 UTC - name their UTC day, not the local one
+      const day = when.toLocaleDateString([], intraday ? { month: 'short', day: 'numeric' }
+                                                       : { month: 'short', day: 'numeric', timeZone: 'UTC' });
+      document.getElementById('priceClosedHead').textContent =
+        `Last closed ${a.timeframe} · ${day}${intraday ? ' ' + when.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''}` +
+        (cChg != null ? ` · ${cChg >= 0 ? '▲' : '▼'} ${pct(cChg)}` : '');
+      document.getElementById('pcO').textContent = `O: ${fmtPrice(cc.open)}`;
+      document.getElementById('pcH').textContent = `H: ${fmtPrice(cc.high)}`;
+      document.getElementById('pcL').textContent = `L: ${fmtPrice(cc.low)}`;
+      document.getElementById('pcC').textContent = `C: ${fmtPrice(cc.close)}`;
+      document.getElementById('priceClosedFoot').textContent =
+        `Vol ${fmtK(cc.volume)} · signals use this closed candle, not the live one`;
+    } else {
+      pc.style.display = 'none';
+    }
+  }
 
   // Data-quality chip — signals are computed on the last CLOSED candle. Warn
   // when the data isn't clean enough to trade on.
