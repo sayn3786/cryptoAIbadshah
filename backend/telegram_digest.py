@@ -193,6 +193,12 @@ EVIDENCE = {
         "📈 past: +15% avg over 14d, rose 58% of 64 times",
     ("1D", "indicator_flip", "ema50", "bearish"):
         "📉 past: weakness continued 56% of 1,256 times",
+    # golden_cross_test (Dec 5 2026, 620 crosses, 47 coins, ~2017-26): NO edge -
+    # after a golden cross the coin usually LAGGED the market the next week
+    # (34-37% beat it in both halves; 40 days -4.9% recent). Shown so the cross
+    # is not read as a buy signal. The death cross showed nothing: no note.
+    ("1D", "indicator_flip", "ma_cross", "bullish"):
+        "📊 tested 2017–26: no edge - coins usually lagged the market the next week (only ~35% beat it)",
 }
 WEEKLY_STAR_NOTE = "past: +12.5% avg over 14d"
 FORMING_BULL_CAUTION = ("caution: historically price kept falling after this "
