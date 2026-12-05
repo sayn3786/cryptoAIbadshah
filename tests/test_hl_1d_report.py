@@ -51,3 +51,5 @@ def test_live_account_line():
                                               "unrealized_pnl_usd": -1.2, "positions": [{}]}})
     assert "value $512.30 · withdrawable $500.00 · open P&L $-1.20 · 1 positions" in t
     assert "not set" in rep.render_telegram({**base, "live": {"configured": False}})
+    t = rep.render_telegram({**base, "live": {"configured": True, "account_value_usd": 0, "spot_usdc": 250.5}})
+    assert "spot USDC $250.50" in t

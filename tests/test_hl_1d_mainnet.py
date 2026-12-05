@@ -224,3 +224,13 @@ def test_nothing_signs_for_mainnet_without_the_lock(monkeypatch):
         he._exchange("mainnet")
     with pytest.raises(RuntimeError, match="MAINNET_NOT_ALLOWED"):
         he.send_market_close("SOL", "0x" + "0" * 32, "mainnet")
+
+
+def test_live_includes_spot_usdc(client, env):
+    app, c, _ = client
+    import hl_account
+    env.setenv("HYPERLIQUID_1D_MAINNET_ACCOUNT_ADDRESS", "0xmain")
+    env.setattr(hl_account, "positions_detail", lambda env=None, days=None: {"configured": True, "account_value_usd": 0.0})
+    env.setattr(hl_account, "spot_usdc", lambda env=None: 250.5)
+    j = c.get("/api/hl/1d/live?net=mainnet", headers=HDR).get_json()
+    assert j["spot_usdc"] == 250.5 and j["network"] == "mainnet"

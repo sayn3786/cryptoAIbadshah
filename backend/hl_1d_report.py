@@ -72,7 +72,8 @@ def render_telegram(d: Dict) -> str:
         else:
             L.append(f"Account on Hyperliquid: value ${float(lv.get('account_value_usd') or 0):,.2f} · withdrawable "
                      f"${float(lv.get('withdrawable_usd') or 0):,.2f} · open P&L "
-                     f"${float(lv.get('unrealized_pnl_usd') or 0):+,.2f} · {len(lv.get('positions') or [])} positions")
+                     f"${float(lv.get('unrealized_pnl_usd') or 0):+,.2f} · {len(lv.get('positions') or [])} positions"
+                     + (f" · spot USDC ${float(lv['spot_usdc']):,.2f}" if lv.get("spot_usdc") is not None else ""))
     if closed:
         wins = [float(r["pnl_usd"]) for r in closed if float(r["pnl_usd"]) > 0]
         loss = [float(r["pnl_usd"]) for r in closed if float(r["pnl_usd"]) <= 0]
