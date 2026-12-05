@@ -337,3 +337,11 @@ def test_users_panel_is_search_list_and_one_editor():
     i_clear = html.index('if (ownerChanged && !dOwner) steps.push')
     assert i_owner < i_role < i_clear
     assert 'id="cm-adduser"' not in html                       # the old row of inputs is gone
+
+
+def test_logout_is_reachable_from_the_users_panel():
+    root = os.path.join(os.path.dirname(__file__), "..", "dashboard")
+    html = open(os.path.join(root, "index.html")).read()
+    assert 'id="cm-u-logout"' in html
+    assert 'getElementById("cm-u-logout").addEventListener("click", logOut)' in html
+    assert ".catch(function () {})\n      .then(function () { location.reload(); })" in html
