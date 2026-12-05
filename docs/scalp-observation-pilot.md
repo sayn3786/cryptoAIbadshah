@@ -1,5 +1,54 @@
 # Scalp observation pilot — approval draft
 
+Current status, 2026-12-05: PR #481 merged as `ea7c114` and deployed; migration
+027 was applied with owner approval on 2026-11-30 and verified with an empty
+journal, all constraints/indexes and the enabled immutability trigger. Current
+production is `6682e43`. No cohort is constructed or supplied by production;
+collection remains inactive. Historical release gates below describe the
+pre-release review, not a pending migration approval.
+
+The prospective draft `scalp-observation-cohort-20261207.json` proposes one BTC
+setup at the 2026-12-07 13:00 UTC candle close, observed only until 13:15 UTC
+(21:00–21:15 Singapore). This is Monday inside the default scalp session, not
+a weekend trial. `slot_ms` is the causing candle CLOSE, not its opening time.
+The normal scheduler's 13:01 pass may consider that setup; later slots do not
+qualify. If BTC is ineligible or already held, the journal stays EMPTY. Do not
+lower filters, place a test trade, rerun execution or extend the cohort.
+
+The owner supplied the public scalp account address on 2026-12-05. Its lowercase
+SHA256 is bound in the manifest; the testnet clearinghouse info endpoint returned
+a valid account state at 13:59:02 UTC, with no BTC position then. This is a
+read-only venue response, not proof of ownership or a production configuration
+match. No raw address or signing key is stored in this draft. The configured
+scalp address/network remain unreadable Vercel secrets, so server-side matching
+and the operator are still unresolved. The manifest's scope fields now validate
+as a `PilotScope`, but that does not authorize invocation. The separately
+configured 1D books and their account contexts are outside this cohort. Recheck
+the runtime account and positions before any approved capture. The draft is a
+review artifact, has no production loader and schedules nothing.
+
+## Read-only runtime account comparison
+
+The next patch adds an HL-admin-only diagnostic:
+`GET /api/hl/scalp/observation-preflight?account_hash=<lowercase-address-SHA256>`.
+Use an existing authorized operator session or the existing server-side admin
+authentication. Do not weaken application login or copy admin tokens into URLs.
+The normal production deployment must contain the reviewed endpoint before
+using it; a local or preview result cannot verify production configuration.
+
+It returns booleans for production environment, testnet network, unoverridden
+scalp account context, valid configured address and exact hash match. It never
+returns the configured address or digest, reads a signing key, contacts the
+venue/database, claims Redis admission or invokes a pilot. Responses are
+`Cache-Control: no-store`. Invalid digests return 400; unavailable checks return
+a sanitized 503; completed comparisons return 200 with `ok` and their checks.
+
+Record a production response with all checks true before considering this
+cohort ready for collection approval. This check is configuration consistency,
+not account ownership, venue state, schema verification or durable-store
+availability. It does not activate collection and does not replace the pilot's
+per-call account/window guards. No live production result is recorded yet.
+
 Prepared 2026-11-28. Inactive. This is the scalp order journal pilot, separate
 from the account-info runner in `testnet-observation-pilot.md`.
 
@@ -20,11 +69,13 @@ and results. No live order, claim or persistence is performed by those tests.
 
 ## Release gate
 
-PR #481 code review completed without findings at `8a43719`; its test workflow
-passed. Its preview failed before usable build logs with Vercel's
-`BUILD_FAILED: Resource provisioning failed`. Preview validation is unresolved;
-do not treat passing unit tests as deployment validation. No merge or release
-is authorized by this runbook. Review the final commit and CI after any update.
+PR #481 passed review and CI, merged and deployed. Its preview provisioning
+failure was traced to Neon's branch quota, resolved by deleting one explicitly
+approved archived preview branch, and the retry reached READY. Production
+migration 027 was then separately approved, applied and catalog-verified.
+The new read-only preflight endpoint and prospective cohort draft require their
+own review and deployment validation. Do not treat passing local tests as a
+verified production account match. No collection approval is supplied here.
 
 ## Proposed first cohort
 
@@ -145,9 +196,10 @@ in this pilot.
 
 ## Approval boundary
 
-Still pending: preview validation, merge/release decision, exact cohort values,
-production schema approval and separate collection approval.
-The caller is now implemented but remains unconnected;
-real cohort configuration, deployed validation and end-to-end review are pending. No Telegram delivery,
-order placement, migration or
-collection activation is performed by this document or its tests.
+Release and migration 027 are complete. Still pending: verified account binding,
+operator, final deployed-state checks, reviewed construction/invocation of this
+exact cohort and separate explicit collection approval. The caller and optional
+forwarding exist, but no production caller constructs a configured pilot. No
+Telegram delivery, order placement or collection activation is performed by
+this document, draft manifest or tests. If the proposed window passes before
+approval, discard the draft and review a new future cohort; never backfill it.

@@ -12,6 +12,32 @@ import re
 from scalp_order_observation import BufferedCapture, persist
 
 
+def account_preflight(expected_hash):
+    """Compare only in-memory configuration. No venue/DB/KV/key access.
+
+    The admin caller supplies a public-address digest; the response deliberately
+    omits both the configured address and its digest. A match is configuration
+    consistency, not ownership or venue verification and never admits a pilot.
+    """
+    if not isinstance(expected_hash, str) or not re.fullmatch(r"[a-f0-9]{64}", expected_hash):
+        raise ValueError("INVALID_ACCOUNT_HASH")
+    import deploy_context
+    import hl_account
+    address = hl_account.account_address()
+    configured = (isinstance(address, str)
+                  and re.fullmatch(r"0x[0-9a-fA-F]{40}", address) is not None)
+    checks = {
+        "production_environment": deploy_context.environment() == "production",
+        "testnet_network": hl_account._env() == "testnet",
+        "scalp_account_context": hl_account.scope_tag() == "",
+        "account_configured": bool(configured),
+        "account_matches": bool(configured and
+            hashlib.sha256(address.lower().encode()).hexdigest() == expected_hash),
+    }
+    return {"ok": all(checks.values()), "read_only": True,
+            "activates_collection": False, "checks": checks}
+
+
 @dataclass(frozen=True)
 class PilotScope:
     environment: str

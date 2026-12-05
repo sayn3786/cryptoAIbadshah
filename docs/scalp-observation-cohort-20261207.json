@@ -1,0 +1,40 @@
+{
+  "status": "DRAFT_ACCOUNT_BOUND_NOT_APPROVED",
+  "collection_enabled": false,
+  "environment": "production",
+  "network": "testnet",
+  "account_hash": "ca503f42bacea74e542546b06fdf3c6e84876cf32ce17307e90bac71e31f1963",
+  "account_verification": {
+    "source": "owner-supplied public scalp account address",
+    "hash_rule": "SHA256 of lowercase address including 0x prefix",
+    "checked_at": "2026-12-05T13:59:02.293421+00:00",
+    "venue": "Hyperliquid testnet info / clearinghouseState",
+    "info_response_valid": true,
+    "btc_position_present_at_check": false,
+    "ownership_verified": false,
+    "production_runtime_account_match": "PENDING_SERVER_SIDE_VERIFICATION"
+  },
+  "symbol": "BTC",
+  "slot_ms": 1796648400000,
+  "slot_semantics": "15-minute candle close timestamp",
+  "starts_at": "2026-12-07T13:00:00+00:00",
+  "ends_at": "2026-12-07T13:15:00+00:00",
+  "singapore_window": "2026-12-07 21:00-21:15 Asia/Singapore",
+  "max_captured_workflows": 1,
+  "max_events": 8,
+  "required_migration": "027",
+  "reviewed_source_base": "6682e430110f47d3e6932e7525f7b14a9297b0fa",
+  "runtime_preflight_path": "/api/hl/scalp/observation-preflight",
+  "operator": null,
+  "scheduled": false,
+  "activation_approved": false,
+  "no_eligible_setup_outcome": "EMPTY_NO_RETRY_NO_EXTENSION",
+  "training_eligible": false,
+  "attribution_verified": false,
+  "remaining_gates": [
+    "Confirm the runtime scalp account and network match; exclude separate 1D books",
+    "Confirm the exact deployed commit, schema, durable-claim availability and operator",
+    "Review the actual invocation path; this file has no production loader",
+    "Obtain explicit approval for this exact cohort before enabling observation"
+  ]
+}

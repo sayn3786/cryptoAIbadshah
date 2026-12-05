@@ -1,0 +1,119 @@
+"""Read-only configuration checks must not become a capture or credential path."""
+import hashlib
+from pathlib import Path
+import sys
+from unittest.mock import Mock
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
+import scalp_observation_pilot as pilot
+
+ADDRESS = "0x" + "A" * 40
+DIGEST = hashlib.sha256(ADDRESS.lower().encode()).hexdigest()
+PATH = "/api/hl/scalp/observation-preflight"
+
+
+@pytest.fixture
+def configured(monkeypatch):
+    import deploy_context
+    import hl_account
+    import kv
+    import db
+    import requests
+    monkeypatch.setattr(deploy_context, "environment", lambda: "production")
+    monkeypatch.setattr(hl_account, "account_address", lambda: ADDRESS)
+    monkeypatch.setattr(hl_account, "_env", lambda: "testnet")
+    monkeypatch.setattr(hl_account, "scope_tag", lambda: "")
+    forbidden = Mock(side_effect=AssertionError("preflight attempted I/O or key access"))
+    monkeypatch.setattr(hl_account, "override_key", forbidden)
+    monkeypatch.setattr(hl_account, "account_state", forbidden)
+    monkeypatch.setattr(kv, "claim_durable", forbidden)
+    monkeypatch.setattr(db, "get_engine", forbidden)
+    monkeypatch.setattr(requests, "post", forbidden)
+    monkeypatch.setenv("HYPERLIQUID_AGENT_KEY", "private-key-must-not-appear")
+    return forbidden
+
+
+@pytest.mark.parametrize("change", [None, "address", "mainnet", "preview", "1d_context", "missing"])
+def test_account_preflight_scope_and_redaction(configured, monkeypatch, change):
+    import deploy_context
+    import hl_account
+    if change == "address": monkeypatch.setattr(hl_account, "account_address", lambda: "0x" + "b" * 40)
+    if change == "mainnet": monkeypatch.setattr(hl_account, "_env", lambda: "mainnet")
+    if change == "preview": monkeypatch.setattr(deploy_context, "environment", lambda: "preview")
+    if change == "1d_context": monkeypatch.setattr(hl_account, "scope_tag", lambda: ":1d-testnet")
+    if change == "missing": monkeypatch.setattr(hl_account, "account_address", lambda: "")
+    result = pilot.account_preflight(DIGEST)
+    assert result["ok"] is (change is None)
+    assert result["read_only"] is True and result["activates_collection"] is False
+    assert ADDRESS not in str(result) and DIGEST not in str(result)
+    assert "private-key-must-not-appear" not in str(result)
+    configured.assert_not_called()
+
+
+@pytest.mark.parametrize("value", [None, "", "a" * 63, "A" * 64, True, "0x" + "1" * 40])
+def test_invalid_digest_is_rejected_before_configuration_read(monkeypatch, value):
+    import hl_account
+    read = Mock(side_effect=AssertionError("should not inspect configuration"))
+    monkeypatch.setattr(hl_account, "account_address", read)
+    with pytest.raises(ValueError, match="INVALID_ACCOUNT_HASH"):
+        pilot.account_preflight(value)
+    read.assert_not_called()
+
+
+@pytest.fixture
+def client(configured, monkeypatch):
+    import app
+    import auth
+    monkeypatch.setenv("AUTH_REQUIRED", "0")
+    monkeypatch.setenv("HL_ADMIN_TOKEN", "synthetic-admin-token")
+    monkeypatch.delenv("CRON_SECRET", raising=False)
+    monkeypatch.setattr(auth, "is_admin", lambda: False)
+    return app.app.test_client()
+
+
+def test_route_rejects_anonymous_and_wrong_token_before_preflight(client, monkeypatch):
+    inspect = Mock(side_effect=AssertionError("unauthorized configuration read"))
+    monkeypatch.setattr(pilot, "account_preflight", inspect)
+    for headers in ({}, {"x-hl-token": "wrong"}):
+        result = client.get(PATH, query_string={"account_hash": DIGEST}, headers=headers)
+        assert result.status_code == 401
+    inspect.assert_not_called()
+
+
+def test_route_returns_uncached_configuration_result(client, configured):
+    result = client.get(PATH, query_string={"account_hash": DIGEST},
+                        headers={"x-hl-token": "synthetic-admin-token"})
+    assert result.status_code == 200 and result.get_json()["ok"] is True
+    assert result.headers["Cache-Control"] == "no-store"
+    assert DIGEST not in result.get_data(as_text=True)
+    configured.assert_not_called()
+
+
+def test_route_invalid_hash_and_sanitized_failure(client, monkeypatch):
+    result = client.get(PATH, headers={"x-hl-token": "synthetic-admin-token"})
+    assert result.status_code == 400
+    inspect = Mock(side_effect=RuntimeError("private provider detail"))
+    monkeypatch.setattr(pilot, "account_preflight", inspect)
+    result = client.get(PATH, query_string={"account_hash": DIGEST},
+                        headers={"x-hl-token": "synthetic-admin-token"})
+    assert result.status_code == 503
+    assert result.get_json() == {"ok": False, "error_code": "PREFLIGHT_UNAVAILABLE"}
+    assert result.headers["Cache-Control"] == "no-store"
+
+
+@pytest.mark.parametrize("role", [None, "user", "user_admin", "superadmin", "admin"])
+def test_route_uses_existing_operator_session_policy(configured, monkeypatch, role):
+    import app
+    import auth
+    monkeypatch.setenv("AUTH_REQUIRED", "1")
+    monkeypatch.delenv("CRON_SECRET", raising=False)
+    monkeypatch.delenv("HL_ADMIN_TOKEN", raising=False)
+    monkeypatch.setattr(auth, "current_user", lambda: {"role": role} if role else None)
+    result = app.app.test_client().get(PATH, query_string={"account_hash": DIGEST})
+    if role == "admin":
+        assert result.status_code == 200 and result.get_json()["ok"] is True
+    else:
+        assert result.status_code in (401, 403)
+    configured.assert_not_called()
