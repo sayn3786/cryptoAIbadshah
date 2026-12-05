@@ -43,3 +43,13 @@ def test_mainnet_status_lines():
     assert "1D book (mainnet)" in t and "gate on" in t
     assert "Switch: test · account 0xab…cd · trading OFF (dashboard) · new trades blocked: PAUSED" in t
     assert "risk $10.0 · 5x" in t and "daily loss stop $30.0" in t
+
+
+def test_live_account_line():
+    base = {"record": {}, "summary": {}, "trades": []}
+    t = rep.render_telegram({**base, "live": {"configured": True, "account_value_usd": 512.3, "withdrawable_usd": 500,
+                                              "unrealized_pnl_usd": -1.2, "positions": [{}]}})
+    assert "value $512.30 · withdrawable $500.00 · open P&L $-1.20 · 1 positions" in t
+    assert "not set" in rep.render_telegram({**base, "live": {"configured": False}})
+    t = rep.render_telegram({**base, "live": {"configured": True, "account_value_usd": 0, "spot_usdc": 250.5}})
+    assert "spot USDC $250.50" in t

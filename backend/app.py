@@ -7129,7 +7129,11 @@ def api_hl_1d_live():
     try:
         with _ha.using(_h1.address(net), _h1.key(net), _h1.tag(net)):
             d = _ha.positions_detail(env=net, days=days)
-        return jsonify({**d, "network": net})
+            try:                                         # USDC can sit in SPOT, not perps
+                spot = _ha.spot_usdc(env=net)
+            except Exception:
+                spot = None
+        return jsonify({**d, "spot_usdc": spot, "network": net})
     except Exception:
         app.logger.exception("hl 1d live read failed")
         return jsonify({"ok": False, "error": "Hyperliquid read failed", "network": net}), 502
