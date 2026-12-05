@@ -11,7 +11,7 @@
 
    The old single stamp read the query string and called itself "the build",
    which is the shell's answer to a question about the code.                  */
-const CODE_BUILD = '297';                 // bump with index.html's ?v= — tested
+const CODE_BUILD = '298';                 // bump with index.html's ?v= — tested
 const SHELL_BUILD = (() => {
   try {
     const src = (document.currentScript && document.currentScript.src) || '';
@@ -56,6 +56,8 @@ const S = {
 // stretching its y-axis to include it. Past this the target is an axis label
 // only, so the candles stay readable instead of collapsing into a thin band.
 const TARGET_ANCHOR_MAX_PCT = 0.25;
+// A live flag chart runs to today's candle while the flag ended at most this many bars ago.
+const FLAG_LIVE_MAX_BARS = 30;
 
 const API = location.port === '' || location.port === '80' || location.port === '443'
   ? '/api'
@@ -5866,7 +5868,13 @@ function renderFlagCharts(flagList, candles, idxList, signal) {
     const lastRowT = rows[rows.length - 1].time;
     const projBars = Math.max(3, Math.round((f.consolidation_bars || 6) * 0.6));
     const startT = (poleStart || rows[0].time) - 1 * interval;
-    const endT   = Math.min(lastRowT, (flagEnd || lastRowT) + projBars * interval);
+    // A LIVE flag (not failed) runs to today's candle, so the chart shows what
+    // price did after the breakout instead of freezing a few bars past the
+    // flag. Capped: a flag more than FLAG_LIVE_MAX_BARS old keeps the tight view.
+    const tightEnd = Math.min(lastRowT, (flagEnd || lastRowT) + projBars * interval);
+    const liveFlag = f.status !== 'failed' && flagEnd
+      && (lastRowT - flagEnd) <= FLAG_LIVE_MAX_BARS * interval;
+    const endT   = liveFlag ? lastRowT : tightEnd;
     const win = rows.filter(c => c.time >= startT && c.time <= endT);
     if (win.length < 3) { el.innerHTML = flagSvg(f); return; }
     // Entry/Stop belong to the CURRENT candle — only overlay them if this window
@@ -6038,7 +6046,7 @@ function renderFlagCharts(flagList, candles, idxList, signal) {
             : (f.flag_low  != null ? +f.flag_low  : (loLine ? loLine(n) : 0)));
       // Project into empty space to the RIGHT of the last candle so the descent
       // has room to actually reach the target level instead of clipping the edge.
-      const tgtT = flagC[n].time + Math.max(projBars, 3) * interval;
+      const tgtT = Math.max(flagC[n].time, win[win.length - 1].time) + Math.max(projBars, 3) * interval;
       chart.addLineSeries({ ...ov, color: col, lineWidth: 2, lineStyle: 2 })
         .setData([{ time: flagC[n].time, value: edge },
                   { time: tgtT, value: +f.target }]);
