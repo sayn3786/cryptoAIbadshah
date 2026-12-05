@@ -165,3 +165,48 @@ class PilotCaller:
                     self.report(dict(status))
                 except Exception:
                     pass
+
+
+def configured_pilot():
+    """Optional scheduler injection. Absent/invalid approval preserves trading.
+
+    Configuration is server-side only; never read from an HTTP request. No
+    Redis claim or database connection is made while constructing the caller.
+    """
+    import json
+    import os
+    raw = os.getenv("SCALP_OBSERVATION_COHORT_JSON", "")
+    if not raw or len(raw) > 8192:
+        return None
+    try:
+        config = json.loads(raw)
+        if not isinstance(config, dict) or any(config.get(k) is not True for k in
+                ("collection_enabled", "activation_approved", "scheduled")):
+            return None
+        if any(not isinstance(config.get(k), str) or not config[k].strip()
+               for k in ("operator", "approval_reference")):
+            return None
+        if (config.get("environment") != "production" or config.get("network") != "testnet"
+                or type(config.get("max_captured_workflows")) is not int
+                or config.get("max_captured_workflows") != 1
+                or type(config.get("max_events")) is not int
+                or config.get("max_events") != 8
+                or config.get("required_migration") != "027"
+                or config.get("training_eligible") is not False):
+            return None
+        scope = PilotScope(
+            environment=config["environment"], account_hash=config["account_hash"],
+            symbol=config["symbol"], slot_ms=config["slot_ms"],
+            starts_at=datetime.fromisoformat(config["starts_at"]),
+            ends_at=datetime.fromisoformat(config["ends_at"]))
+        now = datetime.now(timezone.utc)
+        if (not scope.starts_at <= now < scope.ends_at
+                or int(scope.starts_at.timestamp() * 1000) != scope.slot_ms
+                or scope.slot_ms % 900000 != 0
+                or (scope.ends_at - scope.starts_at).total_seconds() > 900
+                or not account_preflight(scope.account_hash)["ok"]):
+            return None
+        import db
+        return PilotCaller(scope=scope, engine=db.get_engine())
+    except Exception:
+        return None  # Observation setup must never block the existing runner.
