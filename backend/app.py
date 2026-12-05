@@ -937,6 +937,8 @@ _FLIP_LABELS = {
     "supertrend": ("SuperTrend flipped bullish", "SuperTrend flipped bearish"),
     "ema50":      ("Price crossed above EMA 50", "Price crossed below EMA 50"),
     "ichimoku":   ("Ichimoku bullish TK cross", "Ichimoku bearish TK cross"),
+    "ma_cross":   ("Golden cross ✕ (SMA 50 crossed above SMA 200)",
+                   "Death cross ✕ (SMA 50 crossed below SMA 200)"),
 }
 
 
@@ -988,6 +990,15 @@ def _indicator_flips_for(closed: list, tf: str, fresh_bars: Optional[int] = None
         ich = calculate_ichimoku(closed)
         _add("ichimoku", ich.get("tk_flipped_bars_ago"), ich.get("tk_flipped_ts"),
              ich.get("tk_previous_direction"))
+    except Exception:
+        pass
+    try:                                                 # golden / death cross (needs 200+ closes)
+        mc = candle_analysis.ma_cross(closed, candle_analysis.sma_series(closes, 50),
+                                      candle_analysis.sma_series(closes, 200))
+        last = mc.get("last")
+        if last:
+            _add("ma_cross", last["bars_ago"], flip_close_ts(closed, last["bars_ago"]),
+                 direction="bullish" if last["type"] == "golden" else "bearish")
     except Exception:
         pass
     return found
