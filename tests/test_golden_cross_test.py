@@ -41,3 +41,18 @@ def test_morning_update_lists_the_cross():
     flips = app._indicator_flips_for(closed[:cut], "1D", fresh_bars=4)
     mine = [f for f in flips if f["type"] == "ma_cross"]
     assert mine and mine[0]["label"].startswith(("Golden cross", "Death cross")) and mine[0]["bars_ago"] == 0
+
+
+def test_next_weekly_close_is_the_sunday_candle():
+    from datetime import datetime, timezone
+    base = int(datetime(2026, 11, 30, tzinfo=timezone.utc).timestamp() * 1000)    # a Monday
+    days = [base + k * g.DAY_MS for k in range(15)]
+    assert g.end_index(days, 0, "wk") == 6            # Mon -> its Sunday candle (closes Mon 00:00)
+    assert g.end_index(days, 6, "wk") == 13           # a cross ON the Sunday -> the next week's
+    assert g.end_index(days, 0, "1d") == 1 and g.end_index(days, 14, "1d") is None
+
+
+def test_short_run_renders():
+    r = g.run(g.simulate(1, coins=8, days=1200), g.SHORT, g.SHORT)
+    t = g.render_short(r)
+    assert "next day" in t and "next weekly close" in t and "Verdict:" in t

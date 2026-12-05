@@ -1,0 +1,56 @@
+name: Iceberg recording + test (private Telegram)
+
+# Icebergs on Hyperliquid (backend/iceberg.py - rules fixed Dec 5 2026, before
+# any data). RECORD: a 4-hour session twice a day (BTC / ETH / SOL public trades
+# + order book); detections and outcomes go to the app's log, never this log.
+# TEST: the 1st of each month (and on demand) judges what has been recorded;
+# with too little data it only says so. This repo is public, so its Actions
+# logs are too: the jobs print counts only.
+
+on:
+  schedule:
+    - cron: "7 1 * * *"           # record 01:07-05:07 UTC (Asia)
+    - cron: "7 13 * * *"          # record 13:07-17:07 UTC (US open)
+    - cron: "17 7 1 * *"          # the test, the 1st of each month
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "record (a 4-hour session) or test"
+        required: true
+        default: record
+        type: choice
+        options: [record, test]
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 270
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Record or test
+        working-directory: backend
+        env:
+          TELEGRAM_BOT_TOKEN:      ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_REPORT_CHAT_ID: ${{ secrets.TELEGRAM_REPORT_CHAT_ID }}
+          TELEGRAM_EXTRA_CHAT_IDS: ${{ secrets.TELEGRAM_EXTRA_CHAT_IDS }}
+          DISABLE_REC_SCHEDULER:   "1"
+          APP_URL:                 ${{ secrets.APP_URL }}
+          CRON_SECRET:             ${{ secrets.CRON_SECRET }}
+          MODE:                    ${{ inputs.mode }}
+          SCHEDULE:                ${{ github.event.schedule }}
+        run: |
+          if [ "$MODE" = "test" ] || [ "$SCHEDULE" = "17 7 1 * *" ]; then
+            python -m iceberg_test --telegram
+          else
+            python -m iceberg_record --minutes 240
+          fi
