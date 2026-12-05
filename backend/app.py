@@ -9419,7 +9419,9 @@ def api_cron_scalp():
     Internal: CRON_SECRET or the scheduler token."""
     if not (_cron_authorized() or _scheduler_token_ok()):
         return jsonify({"ok": False, "error": "Unauthorized"}), 401
-    out = _scalp_run()
+    from scalp_observation_pilot import configured_pilot
+    pilot = configured_pilot()
+    out = _scalp_run(**({"observation_pilot": pilot} if pilot is not None else {}))
     out["amd"] = _amd_run()          # the AMD forward test: alerts + paper only
     out["htf_forward"] = _htf_fwd_run()   # the 4-hourly forward paper book: settle only
     return jsonify(out)

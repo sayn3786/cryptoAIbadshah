@@ -50,7 +50,7 @@
   "remaining_gates": [
     "Recheck runtime configuration and venue state immediately before any approved capture",
     "Confirm the exact deployed commit, schema, durable-claim availability and operator",
-    "Review the actual invocation path; this file has no production loader",
+    "Review and deploy the inactive server-side loader; operator and approval reference remain unset",
     "Obtain explicit approval for this exact cohort before enabling observation"
   ],
   "readiness_review": {
@@ -59,9 +59,10 @@
     "database_health_ok": true,
     "migration_027_listed": true,
     "kv_configured": true,
-    "direct_redis_connectivity": "NOT_VERIFIED",
+    "direct_redis_connectivity": "VERIFIED_PING_ONLY",
     "claim_write_permissions": "NOT_VERIFIED",
-    "invocation_integration": "NOT_IMPLEMENTED",
-    "operator_assigned": false
+    "invocation_integration": "LOCAL_PATCH_PENDING_REVIEW_AND_DEPLOYMENT",
+    "operator_assigned": false,
+    "redis_probe_deployed_commit": "eca6ed24d6067434a95cf4c99747617baff41fef"
   }
 }

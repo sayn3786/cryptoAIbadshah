@@ -267,3 +267,28 @@ SET/NX permissions, database schema or collection readiness. No live result is
 recorded until the reviewed patch is deployed and invoked by an authorized
 operator. All 185 focused tests passed, including direct-command, no-fallback,
 no-write, unauthorized-request and exception-redaction checks.
+
+## Inactive scheduler integration patch (not deployed)
+
+The normal authenticated scalp cron now optionally obtains `configured_pilot()`.
+With `SCALP_OBSERVATION_COHORT_JSON` absent, it calls `_scalp_run()` with exactly
+its original arguments. This change sets no environment variable and performs no
+scheduler invocation. Request parameters cannot configure a cohort.
+
+The server-side JSON must explicitly contain boolean true `collection_enabled`,
+`activation_approved` and `scheduled`, a nonempty `operator` and
+`approval_reference`, production/testnet scope, integer limits of one workflow
+and eight events, required migration 027, and `training_eligible: false`.
+The existing draft deliberately does not satisfy these activation requirements.
+Only a currently open window of at most 15 minutes beginning exactly at the
+15-minute candle-close slot is accepted, with the account preflight passing.
+Malformed configuration or construction failure returns no pilot and preserves
+the existing runner. Construction does not claim or connect; the existing caller
+still checks scope before and after durable admission and flushes after protection.
+
+This loader trusts operator-managed server configuration; an approval string is
+an audit reference, not proof of user approval. Do not provision the variable
+until the exact cohort and operator have separate explicit owner approval.
+Redis PING was verified successfully on production after PR #528 deployed as
+`eca6ed24d6067434a95cf4c99747617baff41fef`; claim write permissions remain
+unverified. Review, deployment, schema readiness and final approval remain gates.
