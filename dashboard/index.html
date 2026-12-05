@@ -1128,6 +1128,15 @@
       <strong>User management</strong>
       <button type="button" id="cm-users-close" class="x">✕</button>
     </div>
+    <div class="cm-setup" id="cm-setup">
+      <div><b>Mainnet books</b> <span id="cm-setup-state">…</span></div>
+      <button type="button" id="cm-setup-run" style="display:none">Set up mainnet books</button>
+      <div id="cm-setup-owner" style="display:none">
+        Owner of the book whose keys are in Vercel (data owner):
+        <input id="cm-setup-owner-in" placeholder="e.g. santosh" size="12" autocomplete="off" />
+        <button type="button" id="cm-setup-owner-set">Set</button>
+      </div>
+    </div>
     <table id="cm-users-table"><thead><tr>
       <th>User</th><th>Role</th><th>Data owner</th><th>Status</th><th>Actions</th>
     </tr></thead><tbody id="cm-users-rows"></tbody></table>
@@ -1173,6 +1182,11 @@
   #cm-users-table select{background:#1b2230;color:#dbe2ee;border:1px solid #2a3240;
     border-radius:6px;padding:3px 5px;font-size:.7rem;margin:0 2px 2px 0}
   #cm-users-modal .add{display:flex;gap:8px;margin-top:14px;flex-wrap:wrap}
+  #cm-users-modal .cm-setup{display:flex;flex-direction:column;gap:8px;margin:0 0 14px;padding:10px 12px;
+    border:1px solid #1e2d44;border-radius:8px;background:rgba(148,163,184,.05);font-size:.85rem}
+  #cm-users-modal .cm-setup input{padding:6px 8px;border-radius:6px;border:1px solid #1e2d44;background:#0f1624;color:#e2e8f0}
+  #cm-users-modal .cm-setup button{align-self:flex-start;background:#3b82f6;border:0;color:#fff;border-radius:8px;
+    padding:6px 12px;cursor:pointer}
   #cm-users-modal .add input,#cm-users-modal .add select{padding:8px 10px;border-radius:8px;
     border:1px solid #2a3240;background:#0e1219;color:#e6e9ef;font-size:.82rem}
   #cm-users-modal .add input{flex:1;min-width:120px}
@@ -1314,7 +1328,41 @@
   function esc(s) { return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) {
     return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
 
+  // Mainnet books setup: one click runs migration 028; then pick which data
+  // owner owns the book whose keys are in Vercel. No console, no env vars.
+  function loadSetup() {
+    var st = document.getElementById("cm-setup-state");
+    api("/api/auth/setup").then(function (r) { return r.json(); }).then(function (j) {
+      var run = document.getElementById("cm-setup-run"), own = document.getElementById("cm-setup-owner");
+      if (!j || !j.ok) { st.textContent = "— " + ((j && j.error) || "unavailable"); return; }
+      run.style.display = j.ready ? "none" : "";
+      own.style.display = j.ready ? "" : "none";
+      st.textContent = j.ready
+        ? "— ready ✅" + (j.owner ? " · Vercel book owner: " + j.owner + (j.owner_source === "vercel" ? " (set in Vercel)" : "")
+                                  : " · choose the Vercel book's owner below")
+          + (j.can_store_keys ? "" : " · ⚠ APP_SECRET_KEY missing: keys cannot be stored")
+        : "— not set up yet: press the button once (adds the superadmin profile, data owners and books)";
+      var inp = document.getElementById("cm-setup-owner-in");
+      if (j.owner && !inp.value) inp.value = j.owner;
+      inp.disabled = document.getElementById("cm-setup-owner-set").disabled = j.owner_source === "vercel";
+    }).catch(function () { st.textContent = "— unavailable"; });
+  }
+  document.getElementById("cm-setup-run").addEventListener("click", function () {
+    if (!confirm("Set up mainnet books now? This adds the superadmin profile, data owner IDs and the " +
+                 "mainnet books table to the database. Nothing existing is changed.")) return;
+    uSetMsg("Setting up…");
+    api("/api/auth/setup/mainnet-books", { method: "POST" }).then(function (r) { return r.json(); })
+      .then(function (j) { uSetMsg(j.ok ? "Mainnet books set up." : (j.error || "Setup failed"), !j.ok); loadSetup(); })
+      .catch(function () { uSetMsg("Setup failed", true); });
+  });
+  document.getElementById("cm-setup-owner-set").addEventListener("click", function () {
+    var v = document.getElementById("cm-setup-owner-in").value.trim().toLowerCase();
+    uPost("/api/auth/setup/mainnet-owner", { data_owner: v }, v ? "Vercel book owner set." : "Owner cleared.",
+          loadSetup);
+  });
+
   function loadUsers() {
+    loadSetup();
     uSetMsg("Loading…");
     api("/api/auth/users")
       .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })

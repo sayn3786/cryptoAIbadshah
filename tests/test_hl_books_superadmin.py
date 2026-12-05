@@ -16,6 +16,7 @@ import hl_books as hb  # noqa: E402
 
 def test_encryption_needs_the_secret_and_round_trips(monkeypatch):
     monkeypatch.delenv("HL_BOOK_KEY_SECRET", raising=False)
+    monkeypatch.delenv("APP_SECRET_KEY", raising=False)
     assert not hb.can_store_keys()
     with pytest.raises(hb.BookError):
         hb.encrypt("0x" + "1" * 64)
@@ -268,3 +269,57 @@ def test_users_panel_has_the_data_owner_field():
     html = open(os.path.join(root, "index.html")).read()
     assert 'id="cm-nd"' in html and "body.data_owner = dOwner" in html
     assert "A superadmin needs a data owner ID." in html and "/data-owner" in html
+
+
+def test_the_app_secret_is_enough_to_store_keys(monkeypatch):
+    monkeypatch.delenv("HL_BOOK_KEY_SECRET", raising=False)
+    monkeypatch.setenv("APP_SECRET_KEY", "the-apps-session-secret-123")
+    tok = hb.encrypt("0x" + "2" * 64)
+    assert hb.decrypt(tok) == "0x" + "2" * 64
+    monkeypatch.setenv("HL_BOOK_KEY_SECRET", "an-explicit-book-secret")     # an explicit one wins
+    assert hb.decrypt(tok) is None
+
+
+def test_owner_comes_from_vercel_or_the_ui(monkeypatch):
+    monkeypatch.setattr(hb, "_setting", lambda k: "santosh" if k == "mainnet_owner" else None)
+    hb._OWNER_CACHE.update(v=None, t=0.0)
+    monkeypatch.delenv("HL_1D_MAINNET_OWNER", raising=False)
+    assert hb.owner_id() == "santosh" and hb.owner_source() == "app"
+    monkeypatch.setenv("HL_1D_MAINNET_OWNER", "Ravi")
+    assert hb.owner_id() == "ravi" and hb.owner_source() == "vercel"
+    hb._OWNER_CACHE.update(v=None, t=0.0)
+    with pytest.raises(hb.BookError):
+        hb.set_owner("Bad Owner")
+
+
+def test_setup_is_for_the_account_manager_only(app_env, monkeypatch):
+    app, c, who, rows, _ = app_env
+    ran = []
+    monkeypatch.setattr(hb, "apply_setup", lambda: ran.append(1) or {"ready": True, "owner": None})
+    monkeypatch.setattr(hb, "setup_status", lambda: {"ready": False, "owner": None})
+    monkeypatch.setattr(hb, "set_owner", lambda v: ran.append(v) or v)
+    for u in (SUPER_A, ADMIN, None):
+        who["u"] = u
+        assert c.post("/api/auth/setup/mainnet-books").status_code == 403
+        assert c.get("/api/auth/setup").status_code == 403
+        assert c.post("/api/auth/setup/mainnet-owner", json={"data_owner": "x"}).status_code == 403
+    assert ran == []
+    who["u"] = {"id": "x", "username": "mgr", "role": "user_admin"}
+    assert c.get("/api/auth/setup").get_json()["ready"] is False
+    assert c.post("/api/auth/setup/mainnet-books").get_json()["ok"] and ran == [1]
+    assert c.post("/api/auth/setup/mainnet-owner", json={"data_owner": "santosh"}).get_json()["ok"]
+    assert ran == [1, "santosh"]
+
+
+def test_setup_migration_is_rerunnable_and_shipped():
+    root = os.path.join(os.path.dirname(__file__), "..")
+    sql = open(hb.MIGRATION).read()
+    import re
+    creates = re.findall(r"CREATE (?:UNIQUE )?(?:TABLE|INDEX) (\w+ )*", sql)
+    assert creates and all("IF NOT EXISTS" in line for line in sql.splitlines() if line.startswith("CREATE"))
+    assert "ADD COLUMN IF NOT EXISTS" in sql and "DROP CONSTRAINT IF EXISTS" in sql
+    assert "ON CONFLICT (version) DO NOTHING" in sql and "app_settings" in sql
+    vj = json.load(open(os.path.join(root, "vercel.json")))
+    assert vj["functions"]["api/index.py"]["includeFiles"] == "database/migrations/**"
+    html = open(os.path.join(root, "dashboard", "index.html")).read()
+    assert "/api/auth/setup/mainnet-books" in html and "/api/auth/setup/mainnet-owner" in html

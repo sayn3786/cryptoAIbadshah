@@ -364,7 +364,7 @@
       ? "connected · agent " + String(c.agent_address || "").slice(0, 6) + "…" + String(c.agent_address || "").slice(-4)
       : "not connected");
     if (!c.can_store_keys) {
-      $("connErr").textContent = "The server cannot store keys yet: the owner must set HL_BOOK_KEY_SECRET in Vercel.";
+      $("connErr").textContent = "The server cannot store keys: the app's APP_SECRET_KEY is not set.";
     }
     if (S.formFilled) return;                  // never overwrite what is being typed
     var st = c.settings || {};

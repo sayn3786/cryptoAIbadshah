@@ -7011,7 +7011,7 @@ def _user_book(owner, row, key) -> dict:
     st = (row or {}).get("settings") or _hb.effective({})
     addr = (row or {}).get("account_address") or ""
     if (row or {}).get("has_key") and not key:
-        key_why = "your agent key cannot be read: HL_BOOK_KEY_SECRET is missing or changed in Vercel"
+        key_why = ("your saved agent key cannot be read (the app's secret changed) - paste it again below")
     else:
         key_why = "add your agent key below"
     conf = {k: st[k] for k in ("risk_usd", "leverage", "max_exposure_usd", "daily_loss_usd")}
@@ -10446,6 +10446,60 @@ def api_auth_user_reset_password(uid):
         return jsonify({"ok": False, "error_code": "BAD_PARAMS",
                         "error": "password must be a string"}), 400
     return _user_mgmt(lambda: _us.set_password(uid, pw))
+
+
+@app.get("/api/auth/setup")
+def api_auth_setup_status():
+    """Mainnet books setup state for the account manager's Users panel."""
+    guard = _require_user_admin_session()
+    if guard:
+        return guard
+    import hl_books as _hb
+    try:
+        return jsonify({"ok": True, **_hb.setup_status()})
+    except Exception:
+        app.logger.exception("setup status failed")
+        return jsonify({"ok": False, "error": "database unavailable"}), 503
+
+
+@app.post("/api/auth/setup/mainnet-books")
+def api_auth_setup_books():
+    """The account manager's one-click setup: runs migration 028 (superadmin
+    profile, data owners, mainnet books, app settings). Idempotent."""
+    guard = _require_user_admin_session()
+    if guard:
+        return guard
+    import hl_books as _hb
+    try:
+        st = _hb.apply_setup()
+    except Exception as exc:
+        from db import sanitize_db_error
+        app.logger.exception("mainnet books setup failed")
+        return jsonify({"ok": False, "error": f"setup failed: {sanitize_db_error(exc)}"[:300]}), 500
+    return jsonify({"ok": True, **st})
+
+
+@app.post("/api/auth/setup/mainnet-owner")
+def api_auth_setup_owner():
+    """Which data owner owns the book whose keys are in Vercel
+    ({"data_owner": "santosh"}, "" to clear). Account manager only."""
+    guard = _require_user_admin_session()
+    if guard:
+        return guard
+    import hl_books as _hb
+    v = _json_body().get("data_owner")
+    if v is not None and not isinstance(v, str):
+        return jsonify({"ok": False, "error": "data_owner must be a string"}), 400
+    try:
+        _hb.set_owner(v)
+        return jsonify({"ok": True, **_hb.setup_status()})
+    except _hb.BookError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    except _hb.BooksUnavailable as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 409
+    except Exception:
+        app.logger.exception("set mainnet owner failed")
+        return jsonify({"ok": False, "error": "database unavailable"}), 503
 
 
 @app.post("/api/auth/users/<uid>/data-owner")

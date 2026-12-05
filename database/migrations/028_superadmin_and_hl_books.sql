@@ -4,7 +4,9 @@
 -- 1D mainnet book.
 --
 -- Target: Neon Postgres (PostgreSQL 16).
--- Run ONCE, via Neon Console -> SQL Editor, or `python database/migrate.py up`.
+-- Run ONCE: the account manager's "Set up mainnet books" button (Users panel),
+-- Neon Console -> SQL Editor, or `python database/migrate.py up`. Every
+-- statement is IF NOT EXISTS / IF EXISTS, so running it again is harmless.
 --
 -- WHY
 -- ---
@@ -14,11 +16,12 @@
 --   manager when adding the user). It is UNIQUE - one user per data owner -
 --   and REQUIRED for a superadmin. A superadmin sees and controls only the
 --   book of their own data owner; nobody ever sees another's.
+-- * app_settings: small settings chosen in the UI (the owner of the Vercel book).
 -- * hl_books holds one book per data owner: the Hyperliquid wallet address,
 --   an API (agent) key that can trade but cannot withdraw, and the book's own
---   settings. The key is stored ENCRYPTED (AES-256-GCM, key from the
---   HL_BOOK_KEY_SECRET env var - never in the database) and is never returned
---   by any endpoint.
+--   settings. The key is stored ENCRYPTED (AES-256-GCM, key derived from the
+--   app's APP_SECRET_KEY, or HL_BOOK_KEY_SECRET if set - never in the
+--   database) and is never returned by any endpoint.
 --
 -- SAFETY
 -- ------
@@ -52,8 +55,16 @@ CREATE TABLE IF NOT EXISTS hl_books (
 CREATE UNIQUE INDEX IF NOT EXISTS hl_books_account_unique ON hl_books (account_address)
     WHERE account_address IS NOT NULL;
 
+-- small app-level settings set from the UI (e.g. which data owner owns the
+-- book whose keys live in Vercel: key 'mainnet_owner')
+CREATE TABLE IF NOT EXISTS app_settings (
+    key         text PRIMARY KEY CHECK (key ~ '^[a-z0-9_]{1,64}$'),
+    value       text NOT NULL,
+    updated_at  timestamptz NOT NULL DEFAULT now()
+);
+
 INSERT INTO schema_migrations (version, description)
-VALUES ('028', 'superadmin profile + app_users.data_owner + hl_books (one mainnet book per data owner, key encrypted)')
+VALUES ('028', 'superadmin profile + app_users.data_owner + hl_books (one mainnet book per data owner, key encrypted) + app_settings')
 ON CONFLICT (version) DO NOTHING;
 
 COMMIT;

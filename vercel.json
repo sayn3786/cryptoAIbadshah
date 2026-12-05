@@ -3,7 +3,8 @@
   "buildCommand": "echo No build step required",
   "functions": {
     "api/index.py": {
-      "maxDuration": 300
+      "maxDuration": 300,
+      "includeFiles": "database/migrations/**"
     }
   },
   "rewrites": [
