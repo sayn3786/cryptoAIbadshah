@@ -7139,6 +7139,110 @@ def api_hl_1d_live():
         return jsonify({"ok": False, "error": "Hyperliquid read failed", "network": net}), 502
 
 
+@app.get("/api/hl/1d/check")
+def api_hl_1d_check():
+    """PRE-FLIGHT for a 1D book (?net=), read-only - nothing is signed or sent:
+    the switches, the agent key (valid, and approved for the account), the
+    balances the book sees, the market data, and a DRY RUN of today's picks
+    (what it would place, at what size / margin, or why it would skip) as if
+    trading were ON. Admin only."""
+    guard = _require_hl_admin()
+    if guard:
+        return guard
+    import copy
+    import hl_1d as _h1
+    import hl_account as _ha
+    import hl_meta as _hm
+    net = _h1._net(request.args.get("net"))
+    out = {"network": net, "gate": _h1.gate(net), "checks": []}
+
+    def check(name, ok, detail=""):
+        out["checks"].append({"name": name, "ok": ok, "detail": detail})
+
+    g = out["gate"]
+    check("Vercel switches and settings", g["ok"], "; ".join(g["reasons"]) or f"mode {g['mode']}")
+    addr, key = _h1.address(net), _h1.key(net)
+    agent = None
+    if key:
+        try:
+            from eth_account import Account
+            agent = Account.from_key(key).address
+            check("Agent key is a valid private key", True, f"agent {_ha._mask(agent)}")
+        except Exception:
+            check("Agent key is a valid private key", False, "could not read the key - check it in Vercel")
+    if agent and addr:
+        if agent.lower() == addr.lower():
+            check("Agent key is an API wallet (cannot withdraw)", False,
+                  "this is the wallet's OWN key - it can withdraw; use an API wallet from Hyperliquid -> More -> API")
+        else:
+            try:
+                agents = _ha._post_info({"type": "extraAgents", "user": addr}, env=net) or []
+                names = {str(x.get("address") or "").lower(): x for x in agents if isinstance(x, dict)}
+                hit = names.get(agent.lower())
+                if hit:
+                    vu = hit.get("validUntil")
+                    exp = (f" · valid until {datetime.fromtimestamp(int(vu) / 1000, timezone.utc):%Y-%m-%d}"
+                           if vu else "")
+                    check("Agent key is approved for this account", True, f"name '{hit.get('name') or ''}'{exp}")
+                    if vu and int(vu) - time.time() * 1000 < 7 * 86_400_000:
+                        check("Agent approval does not expire soon", False, "expires within 7 days - renew it")
+                else:
+                    check("Agent key is approved for this account", False,
+                          f"{_ha._mask(agent)} is not an approved API wallet of {_ha._mask(addr)} on {net} - "
+                          f"approve it in Hyperliquid -> More -> API (on {net}), or the address is a different wallet")
+            except Exception as exc:
+                check("Agent key is approved for this account", None, f"could not check ({type(exc).__name__})")
+    paused = _hl_1d_paused(net)
+    out["paused"] = paused
+    check("Dashboard state readable (KV)", True, "trading OFF - press Turn trading ON to start" if paused
+          else "trading ON")
+    if not addr:
+        return jsonify(out)
+    now_ms = int(time.time() * 1000)
+    try:
+        with _ha.using(addr, key, _h1.tag(net)):
+            st = _ha.account_state(env=net)
+            try:
+                spot = _ha.spot_usdc(env=net)
+            except Exception:
+                spot = None
+            perps = st.get("account_value_usd")
+            out["balance"] = {"perps_usd": perps, "spot_usdc": spot, "free_usd": max(perps or 0.0, spot or 0.0)}
+            check("Account has USDC", (perps or 0) + (spot or 0) > 0,
+                  f"perps ${perps or 0:,.2f} · spot ${spot or 0:,.2f}"
+                  + (" - spot USDC is margin only with Hyperliquid's unified account; otherwise transfer it to perps"
+                     if (spot or 0) > 0 and not perps else ""))
+            table = _hm.asset_table(env=net)
+            check("Hyperliquid market data", bool(table), f"{len(table or {})} perp markets on {net}")
+            # the dry run: today's picks through the real step, with every send faked
+            picks = list((_close_load(close_publish.close_key(datetime.fromtimestamp(now_ms / 1000, timezone.utc)),
+                                      close_publish.DAILY) or {}).get("recs") or [])
+            book = copy.deepcopy(_hl_1d_book(net))
+            io = _h1.real_io(status_fn=_hl_1d_status_fn(), net=net)
+            sent = []
+            io.place = lambda coin, is_buy, size, px, sl, tp, cl, lev: sent.append(coin) or {"state": "resting"}
+            io.tp = io.cancel = io.close = lambda *a, **k: {"status": "ok"}
+            io.cancel_exits = lambda coin: None
+            conf = _h1.cfg(net)
+            cap = (0 if book else 1) if g["mode"] == "test" else None
+            block = _h1.new_trades_block(book, now_ms, net=net, paused=False, conf=conf)
+            res = _h1.step(book, picks, io=io, now_ms=now_ms, conf=conf, max_new=0 if block else cap)
+            out["dry_run"] = {"picks": [f"{p.get('symbol')} {p.get('direction')}" for p in picks],
+                              "would_place": [{"coin": r["coin"], "direction": r["direction"], "entry": r["entry"],
+                                               "sl": r["sl"], "notional_usd": r["notional_usd"],
+                                               "margin_usd": round(r["notional_usd"] / r["leverage"], 2),
+                                               "leverage": r["leverage"], "risk_usd": r["risk_usd"]}
+                                              for r in res["placed"]],
+                              "skipped": res["skipped"], "errors": res["errors"], "blocked": block,
+                              "test_mode_cap": cap}
+    except Exception as exc:
+        app.logger.exception("hl 1d check failed")
+        check("Read the account on Hyperliquid", False, type(exc).__name__)
+    oks = [c["ok"] for c in out["checks"]]
+    out["ready"] = all(x is not False for x in oks)
+    return jsonify(out)
+
+
 def _hl_1d_body():
     body = request.get_json(silent=True) or {}
     import hl_1d as _h1
