@@ -201,6 +201,39 @@ def size_for(levels: Dict[str, Any], risk_usd: float, factor: float) -> Dict[str
     return {"notional_usd": round(risk_usd * factor / stop_pct, 2), "stop_pct": stop_pct}
 
 
+def _detail(io: Any, sid: str) -> Optional[Dict[str, Any]]:
+    fn = getattr(io, "detail", None)
+    try:
+        return fn(sid) if fn else None
+    except Exception:                                    # noqa: BLE001
+        return None
+
+
+def ended_text(st: str, row: Optional[Dict[str, Any]], *, filled: bool) -> str:
+    """Why the book let a trade go because the PUBLISHED pick ended - in words.
+    A stop at the entry price is the break-even stop (moved to entry after
+    TP1), not a loss; say so instead of a bare "tracker sl_hit"."""
+    st = str(st or "").upper()
+    row = row or {}
+    entry, close = _f(row.get("entry_price")), _f(row.get("close_price"))
+    px = f" ({_px(close)})" if close else ""
+    if st == "SL_HIT":
+        hits = sum(1 for t in row.get("targets") or [] if t.get("hit_at"))
+        if entry and close and abs(close / entry - 1) <= 0.002:
+            what = (f"ended at break-even - stopped at its entry{px} after TP{hits}, the stop having moved there"
+                    if hits else f"was stopped at its entry price{px}")
+        else:
+            what = f"hit its stop{px}"
+    elif st == "TP_HIT":
+        what = f"reached its final target{px}"
+    elif st in ("CLOSED", "EXPIRED", "CANCELLED"):
+        what = f"was {st.lower()}{px}"
+    else:
+        what = f"ended ({st.lower() or 'unknown'})"
+    return (f"the published pick {what} - ours was closed at market to match" if filled
+            else f"the published pick {what} before our order filled - cancelled to match")
+
+
 def _active(rec: Dict[str, Any]) -> bool:
     return rec.get("state") in ("pending", "open")
 
@@ -241,7 +274,7 @@ def step(book: Dict[str, Dict[str, Any]], picks: List[Dict[str, Any]], *, io: An
                         io.cancel(coin, r["oid"])
                     r.update(state="cancelled", closed_ms=now_ms,
                              reason="not filled in 24h" if now_ms - r["placed_ms"] >= FILL_MS
-                             else f"tracker {st.lower()}")
+                             else ended_text(st, _detail(io, sid), filled=False))
                     out["closed"].append(r)
                 except Exception as exc:                 # noqa: BLE001
                     out["errors"].append({"coin": coin, "step": "cancel", "error": type(exc).__name__})
@@ -256,7 +289,7 @@ def step(book: Dict[str, Dict[str, Any]], picks: List[Dict[str, Any]], *, io: An
         if now_ms - (r.get("filled_ms") or r["placed_ms"]) >= HOLD_MS:
             why = "7 days"
         elif st and st not in WORKING:
-            why = f"tracker {st.lower()}"
+            why = ended_text(st, _detail(io, sid), filled=True)
         if why:
             try:
                 ok, detail = io.accepted(io.close(coin, io.cloid(sid, "close")))
@@ -505,12 +538,16 @@ def real_io(*, status_fn: Callable[[str], Optional[str]], net: Optional[str] = N
             return hm.asset_table(env=ENV)
 
         def free_usd(self):
+            """Money not tied up yet - on a unified account the spot USDC
+            minus its hold; with separate balances perps free + spot."""
             a = self._state.get("account_value_usd")
             try:
-                s = ha.spot_usdc(env=ENV)
+                sd = ha.spot_usdc_detail(env=ENV)
             except Exception:                            # noqa: BLE001
-                s = None
-            return None if (a is None and s is None) else max(a or 0.0, s or 0.0)
+                sd = {"total": None, "hold": 0.0}
+            if a is None and sd["total"] is None:
+                return None
+            return ha.balance_view(a, self._state.get("withdrawable_usd"), sd["total"], sd["hold"])["free_usd"]
 
         def mid(self, coin):
             if self._mids is None:
@@ -519,6 +556,10 @@ def real_io(*, status_fn: Callable[[str], Optional[str]], net: Optional[str] = N
 
         def status(self, sid):
             return status_fn(sid)
+
+        def detail(self, sid):
+            fn = getattr(status_fn, "detail", None)
+            return fn(sid) if fn else None
 
         def order(self, cloid):
             return ha.order_status(cloid, env=ENV)

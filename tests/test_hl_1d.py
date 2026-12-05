@@ -138,7 +138,7 @@ def test_tracker_close_closes_the_position_at_market():
     io = FakeIO(positions=[{"coin": "SOL"}], status={"s1": "CLOSED"})
     h.step(book, [], io=io, now_ms=H, conf=CONF)
     assert book["s1"]["state"] == "closed" and ("close", "SOL") in io.calls
-    assert book["s1"]["reason"] == "tracker closed"
+    assert book["s1"]["reason"] == "the published pick was closed - ours was closed at market to match"
 
 
 def test_seven_days_closes_and_hl_exit_marks_closed():
@@ -219,3 +219,23 @@ def test_record_counts_only_filled_trades_and_attaches_pnl():
     assert rec["win_pct"] == 100.0 and rec["pnl_usd"] == 45.0
     text = h.note("closed", {**book["a"], "reason": "stop or target on HL", "_record": rec})
     assert "P&L $+45.00 (+1.50R)" in text and "1 picks never filled (not counted)" in text
+
+
+def test_the_reason_says_what_the_published_pick_did():
+    row = {"entry_price": "0.021983880000", "close_price": "0.021983880000",
+           "targets": [{"hit_at": "2026-12-05T01:00:00Z"}, {"hit_at": None}]}
+    t = h.ended_text("SL_HIT", row, filled=False)
+    assert "break-even" in t and "TP1" in t and "before our order filled" in t and "0.0219839" in t
+    t = h.ended_text("SL_HIT", {"entry_price": 0.0219, "close_price": 0.0247, "targets": []}, filled=True)
+    assert t == "the published pick hit its stop (0.0247) - ours was closed at market to match"
+    assert "reached its final target" in h.ended_text("TP_HIT", {"close_price": 0.018}, filled=True)
+    assert h.ended_text("EXPIRED", None, filled=False).startswith("the published pick was expired")
+
+
+def test_a_cancel_uses_the_tracker_row_when_the_io_has_it():
+    io = FakeIO(mids={"SOL": 100.0}, status={"s1": "SL_HIT"})
+    io.detail = lambda sid: {"entry_price": 100.0, "close_price": 100.0, "targets": [{"hit_at": "x"}]}
+    book = {"s1": {"signal_id": "s1", "coin": "SOL", "state": "pending", "placed_ms": 0, "cloid": "c", "oid": 1,
+                   "direction": "LONG"}}
+    h.step(book, [], io=io, now_ms=H, conf=CONF)
+    assert book["s1"]["state"] == "cancelled" and "break-even" in book["s1"]["reason"]

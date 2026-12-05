@@ -7093,18 +7093,22 @@ def _hl_user_books_pass(now_ms=None) -> list:
 
 
 def _hl_1d_status_fn():
-    """signal_id -> the tracker's status (None when unknown), cached per pass."""
-    cache = {}
+    """signal_id -> the tracker's status (None when unknown), cached per pass.
+    status.detail(signal_id) gives the row (entry / close price) for the
+    reason a trade was let go."""
+    cache, rows = {}, {}
 
     def status(sid):
         if sid not in cache:
             try:
                 import signal_store as _st
                 row = _st.get_signal(sid)
+                rows[sid] = row
                 cache[sid] = str(row.get("status") or "").upper() if row else None
             except Exception:
                 cache[sid] = None
         return cache[sid]
+    status.detail = lambda sid: rows.get(sid)
     return status
 
 
@@ -7295,10 +7299,11 @@ def api_hl_1d_live():
         with _ha.using(b["address"], b["key"] or "", b["tag"]):
             d = _ha.positions_detail(env=net, days=days)
             try:                                         # USDC can sit in SPOT, not perps
-                spot = _ha.spot_usdc(env=net)
+                sd = _ha.spot_usdc_detail(env=net)
             except Exception:
-                spot = None
-        return jsonify({**d, "spot_usdc": spot, "network": net})
+                sd = {"total": None, "hold": 0.0}
+        bal = _ha.balance_view(d.get("account_value_usd"), d.get("withdrawable_usd"), sd["total"], sd["hold"])
+        return jsonify({**d, "spot_usdc": sd["total"], "spot_hold": sd["hold"], "balance": bal, "network": net})
     except Exception:
         app.logger.exception("hl 1d live read failed")
         return jsonify({"ok": False, "error": "Hyperliquid read failed", "network": net}), 502
@@ -7368,15 +7373,17 @@ def api_hl_1d_check():
         with _ha.using(addr, key or "", b["tag"]):
             st = _ha.account_state(env=net)
             try:
-                spot = _ha.spot_usdc(env=net)
+                sd = _ha.spot_usdc_detail(env=net)
             except Exception:
-                spot = None
-            perps = st.get("account_value_usd")
-            out["balance"] = {"perps_usd": perps, "spot_usdc": spot, "free_usd": max(perps or 0.0, spot or 0.0)}
-            check("Account has USDC", (perps or 0) + (spot or 0) > 0,
-                  f"perps ${perps or 0:,.2f} · spot ${spot or 0:,.2f}"
-                  + (" - spot USDC is margin only with Hyperliquid's unified account; otherwise transfer it to perps"
-                     if (spot or 0) > 0 and not perps else ""))
+                sd = {"total": None, "hold": 0.0}
+            perps, spot = st.get("account_value_usd"), sd["total"]
+            bal = _ha.balance_view(perps, st.get("withdrawable_usd"), spot, sd["hold"])
+            out["balance"] = {"perps_usd": perps, "spot_usdc": spot, **bal}
+            check("Account has USDC", bal["total_usd"] > 0,
+                  f"total ${bal['total_usd']:,.2f} · in orders / positions ${bal['in_use_usd']:,.2f} · "
+                  f"free ${bal['free_usd']:,.2f}"
+                  + (" (unified account)" if bal["unified"] else
+                     f" (perps ${perps or 0:,.2f} + spot ${spot or 0:,.2f})"))
             table = _hm.asset_table(env=net)
             check("Hyperliquid market data", bool(table), f"{len(table or {})} perp markets on {net}")
             # the dry run: today's picks through the real step, with every send faked
