@@ -21,7 +21,14 @@ def fetch(app_url: str, secret: str, net: str = "testnet") -> Dict:
     r = requests.get(f"{app_url.rstrip('/')}/api/hl/1d", params={"net": net}, headers={"x-cron-secret": secret},
                      timeout=60)
     r.raise_for_status()
-    return r.json()
+    d = r.json()
+    try:                                                  # the account on Hyperliquid now (best effort)
+        lv = requests.get(f"{app_url.rstrip('/')}/api/hl/1d/live", params={"net": net, "days": 30},
+                          headers={"x-cron-secret": secret}, timeout=60)
+        d["live"] = lv.json() if lv.ok else {"error": f"HTTP {lv.status_code}"}
+    except Exception as exc:                              # noqa: BLE001
+        d["live"] = {"error": type(exc).__name__}
+    return d
 
 
 def _d(ms) -> str:
@@ -56,6 +63,16 @@ def render_telegram(d: Dict) -> str:
          + (f" · PF {_pf(closed)}" if closed else ""),
          f"Now: {s.get('open')} open · {s.get('pending')} pending entries · exposure ${s.get('exposure_usd')} · "
          f"{rec.get('not_filled')} picks never filled (not trades)"]
+    lv = d.get("live")
+    if isinstance(lv, dict):
+        if lv.get("configured") is False:
+            L.append("Account on Hyperliquid: not set")
+        elif lv.get("error"):
+            L.append(f"Account on Hyperliquid: could not read ({lv['error']})")
+        else:
+            L.append(f"Account on Hyperliquid: value ${float(lv.get('account_value_usd') or 0):,.2f} · withdrawable "
+                     f"${float(lv.get('withdrawable_usd') or 0):,.2f} · open P&L "
+                     f"${float(lv.get('unrealized_pnl_usd') or 0):+,.2f} · {len(lv.get('positions') or [])} positions")
     if closed:
         wins = [float(r["pnl_usd"]) for r in closed if float(r["pnl_usd"]) > 0]
         loss = [float(r["pnl_usd"]) for r in closed if float(r["pnl_usd"]) <= 0]
