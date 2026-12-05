@@ -3,7 +3,7 @@
 Current status, 2026-12-05: PR #481 merged as `ea7c114` and deployed; migration
 027 was applied with owner approval on 2026-11-30 and verified with an empty
 journal, all constraints/indexes and the enabled immutability trigger. Current
-production is `6682e43`. No cohort is constructed or supplied by production;
+verified preflight deployment is `1c9a9ee` (PR #524). No cohort is constructed or supplied by production;
 collection remains inactive. Historical release gates below describe the
 pre-release review, not a pending migration approval.
 
@@ -15,21 +15,24 @@ The normal scheduler's 13:01 pass may consider that setup; later slots do not
 qualify. If BTC is ineligible or already held, the journal stays EMPTY. Do not
 lower filters, place a test trade, rerun execution or extend the cohort.
 
-The owner supplied the public scalp account address on 2026-12-05. Its lowercase
-SHA256 is bound in the manifest; the testnet clearinghouse info endpoint returned
-a valid account state at 13:59:02 UTC, with no BTC position then. This is a
-read-only venue response, not proof of ownership or a production configuration
-match. No raw address or signing key is stored in this draft. The configured
-scalp address/network remain unreadable Vercel secrets, so server-side matching
-and the operator are still unresolved. The manifest's scope fields now validate
-as a `PilotScope`, but that does not authorize invocation. The separately
-configured 1D books and their account contexts are outside this cohort. Recheck
-the runtime account and positions before any approved capture. The draft is a
-review artifact, has no production loader and schedules nothing.
+The owner corrected the public scalp account address on 2026-12-05. The manifest
+now binds its lowercase SHA256. An authenticated production preflight on deployment
+`dpl_FUpgS7p6NqxetuPYLgmESTTMBzWH` (`1c9a9ee`) returned `ok: true`, with all
+five checks true: production environment, testnet network, original scalp context,
+valid configured address and exact account match. The result was recorded at
+15:08:04 UTC. No collection was activated.
+
+The earlier 13:59:02 UTC venue check and the first failed account comparison
+concerned a different address; neither supplies venue evidence for this corrected
+cohort. Recheck positions and venue state for the corrected account before any
+approved capture. Configuration consistency does not prove ownership. No raw
+address or signing key is stored in the draft. The operator remains unassigned.
+The separately configured 1D books are outside this cohort. The draft has no
+production loader, schedules nothing and does not authorize invocation.
 
 ## Read-only runtime account comparison
 
-The next patch adds an HL-admin-only diagnostic:
+PR #524 deployed the HL-admin-only diagnostic:
 `GET /api/hl/scalp/observation-preflight?account_hash=<lowercase-address-SHA256>`.
 Use an existing authorized operator session or the existing server-side admin
 authentication. Do not weaken application login or copy admin tokens into URLs.
@@ -47,7 +50,7 @@ Record a production response with all checks true before considering this
 cohort ready for collection approval. This check is configuration consistency,
 not account ownership, venue state, schema verification or durable-store
 availability. It does not activate collection and does not replace the pilot's
-per-call account/window guards. No live production result is recorded yet.
+per-call account/window guards. The successful production result is recorded above and in the manifest.
 
 Prepared 2026-11-28. Inactive. This is the scalp order journal pilot, separate
 from the account-info runner in `testnet-observation-pilot.md`.
@@ -196,10 +199,30 @@ in this pilot.
 
 ## Approval boundary
 
-Release and migration 027 are complete. Still pending: verified account binding,
+Release and migration 027 are complete. Still pending: corrected-account venue recheck,
 operator, final deployed-state checks, reviewed construction/invocation of this
 exact cohort and separate explicit collection approval. The caller and optional
 forwarding exist, but no production caller constructs a configured pilot. No
 Telegram delivery, order placement or collection activation is performed by
 this document, draft manifest or tests. If the proposed window passes before
 approval, discard the draft and review a new future cohort; never backfill it.
+
+## Corrected-account venue and invocation review — 2026-12-05
+
+The testnet `clearinghouseState` endpoint returned a valid state for the corrected
+account at 15:09:11.943402 UTC: zero open positions and no BTC position. This is
+a point-in-time read-only observation; recheck before an approved capture.
+
+The cron route still calls `_scalp_run()` without a pilot. No production loader
+constructs `PilotCaller`. Optional forwarding reaches only new engine market
+entries after existing admission gates. Do not manually invoke `_scalp_run` to
+test observation: it can send private Telegram messages and execute trades.
+
+Activation review remains incomplete. The prepared patch now checks
+`hl_account.scope_tag() == ""` inside `PilotCaller._in_scope`, both before and
+after the durable claim. An overridden 1D context cannot capture even if its
+address matches. Eight regression cases cover testnet/mainnet book contexts,
+changes during admission, and unchanged market results or exceptions. All 180
+focused tests passed. Review and deployment of this guard remain pending; the
+preflight context check alone is not a substitute for the deployed per-call guard.
+No production claim, journal write, message or order was performed in this review.

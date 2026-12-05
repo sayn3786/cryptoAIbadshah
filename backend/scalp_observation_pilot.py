@@ -93,6 +93,7 @@ class PilotCaller:
         return (
             deploy_context.environment() == self.scope.environment
             and hl_account._env() == "testnet"
+            and hl_account.scope_tag() == ""
             and isinstance(address, str)
             and re.fullmatch(r"0x[0-9a-fA-F]{40}", address) is not None
             and isinstance(acct, dict) and acct.get("configured") is True
