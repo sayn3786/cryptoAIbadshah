@@ -3,16 +3,32 @@
   "collection_enabled": false,
   "environment": "production",
   "network": "testnet",
-  "account_hash": "ca503f42bacea74e542546b06fdf3c6e84876cf32ce17307e90bac71e31f1963",
+  "account_hash": "d165856f956272f0d36aaec622308e8ad736a7f46a51a0edb5f612d8ae8c3975",
   "account_verification": {
-    "source": "owner-supplied public scalp account address",
+    "source": "owner-corrected public scalp account address",
     "hash_rule": "SHA256 of lowercase address including 0x prefix",
-    "checked_at": "2026-12-05T13:59:02.293421+00:00",
-    "venue": "Hyperliquid testnet info / clearinghouseState",
-    "info_response_valid": true,
-    "btc_position_present_at_check": false,
+    "recorded_at": "2026-12-05T15:08:04+00:00",
+    "production_runtime_account_match": "VERIFIED",
+    "deployment_id": "dpl_FUpgS7p6NqxetuPYLgmESTTMBzWH",
+    "deployment_commit": "1c9a9eeeb3463290777af5b3417cf141b635cf68",
+    "checks": {
+      "account_configured": true,
+      "account_matches": true,
+      "production_environment": true,
+      "scalp_account_context": true,
+      "testnet_network": true
+    },
+    "read_only": true,
+    "activates_collection": false,
     "ownership_verified": false,
-    "production_runtime_account_match": "PENDING_SERVER_SIDE_VERIFICATION"
+    "venue_state": {
+      "venue": "Hyperliquid testnet info / clearinghouseState",
+      "checked_at": "2026-12-05T15:09:11.943402+00:00",
+      "info_response_valid": true,
+      "open_position_count": 0,
+      "btc_position_present": false
+    },
+    "superseded_account_evidence": "Earlier venue check and failed preflight concerned a different address and do not apply to this cohort"
   },
   "symbol": "BTC",
   "slot_ms": 1796648400000,
@@ -32,8 +48,9 @@
   "training_eligible": false,
   "attribution_verified": false,
   "remaining_gates": [
-    "Confirm the runtime scalp account and network match; exclude separate 1D books",
+    "Recheck runtime configuration and venue state immediately before any approved capture",
     "Confirm the exact deployed commit, schema, durable-claim availability and operator",
+    "Review and deploy the prepared per-call original-scalp-context guard (180 focused tests passed)",
     "Review the actual invocation path; this file has no production loader",
     "Obtain explicit approval for this exact cohort before enabling observation"
   ]

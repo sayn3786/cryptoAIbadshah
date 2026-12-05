@@ -22,6 +22,7 @@ def configured(monkeypatch):
     address = "0x" + "A" * 40
     monkeypatch.setattr(hl_account, "account_address", lambda: address)
     monkeypatch.setattr(hl_account, "_env", lambda: "testnet")
+    monkeypatch.setattr(hl_account, "scope_tag", lambda: "")
     monkeypatch.setattr(deploy_context, "environment", lambda: "research")
     claim = Mock(return_value=True)
     monkeypatch.setattr(kv, "claim_durable", claim)
@@ -184,3 +185,36 @@ def test_unavailable_durable_store_never_uses_local_fallback(configured, monkeyp
     assert "observation_capture" not in market.call_args.kwargs
     assert report.call_args.args[0]["admission"] == "ADMISSION_FAILED"
     fallback.assert_not_called()
+
+
+@pytest.mark.parametrize("context", [":1d-testnet", ":1d-mainnet"])
+@pytest.mark.parametrize("during_claim", [False, True])
+@pytest.mark.parametrize("workflow_raises", [False, True])
+def test_account_context_excludes_capture_without_changing_workflow(
+        configured, monkeypatch, context, during_claim, workflow_raises):
+    scope, now, acct, claim = configured
+    import hl_account
+    if during_claim:
+        def change_context(*args, **kwargs):
+            monkeypatch.setattr(hl_account, "scope_tag", lambda: context)
+            return True
+        claim.side_effect = change_context
+    else:
+        monkeypatch.setattr(hl_account, "scope_tag", lambda: context)
+    engine, report = Mock(), Mock()
+    caller = pilot.PilotCaller(scope=scope, engine=engine, report=report, clock=lambda: now)
+    setup, orders, result = dict(symbol="BTC", slot_ms=123), ["original"], object()
+    error = TimeoutError("original market failure")
+    market = Mock(side_effect=error) if workflow_raises else Mock(return_value=result)
+    if workflow_raises:
+        with pytest.raises(TimeoutError) as raised:
+            caller.run_market(market, setup, acct=acct, orders=orders)
+        assert raised.value is error
+    else:
+        assert caller.run_market(market, setup, acct=acct, orders=orders) is result
+    market.assert_called_once_with(setup, acct=acct, orders=orders)
+    assert claim.call_count == int(during_claim)
+    engine.begin.assert_not_called()
+    assert report.call_args.args[0] == dict(
+        admission="SCOPE_CHANGED" if during_claim else "OUT_OF_SCOPE",
+        flush_status="NOT_RUN", event_count=0)
