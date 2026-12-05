@@ -270,7 +270,7 @@ def test_preflight_dry_run_sends_nothing_and_flags_margin(client, env):
     env.setattr(hl_exchange, "_exchange", lambda *a, **k: (_ for _ in ()).throw(AssertionError("signed!")))
     j = c.get("/api/hl/1d/check?net=mainnet", headers=HDR).get_json()
     by = {x["name"]: x for x in j["checks"]}
-    assert by["Vercel switches and settings"]["ok"] and by["Agent key is approved for this account"]["ok"]
+    assert by["Switches and settings"]["ok"] and by["Agent key is approved for this account"]["ok"]
     assert by["Account has USDC"]["ok"] and "unified account" in by["Account has USDC"]["detail"]
     assert j["balance"]["free_usd"] == 11.74 and j["paused"] is True
     dr = j["dry_run"]

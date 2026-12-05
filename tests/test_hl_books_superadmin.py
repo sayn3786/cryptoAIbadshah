@@ -1,0 +1,194 @@
+"""Superadmin + each superadmin's own mainnet book (Dec 5 2026): who sees what,
+the key is encrypted and never returned, and one user never reaches another's
+book."""
+import json
+import os
+import sys
+
+import pytest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "backend"))
+
+import hl_books as hb  # noqa: E402
+
+
+# ── the store's pure parts ───────────────────────────────────────────────────
+
+def test_encryption_needs_the_secret_and_round_trips(monkeypatch):
+    monkeypatch.delenv("HL_BOOK_KEY_SECRET", raising=False)
+    assert not hb.can_store_keys()
+    with pytest.raises(hb.BookError):
+        hb.encrypt("0x" + "1" * 64)
+    monkeypatch.setenv("HL_BOOK_KEY_SECRET", "a-long-enough-secret")
+    tok = hb.encrypt("0x" + "1" * 64)
+    assert "1111" not in tok and hb.decrypt(tok) == "0x" + "1" * 64
+    monkeypatch.setenv("HL_BOOK_KEY_SECRET", "a-different-secret!!")
+    assert hb.decrypt(tok) is None                       # a changed secret cannot read it
+
+
+def test_key_and_settings_validation():
+    from eth_account import Account
+    a = Account.create()
+    assert hb.agent_address_of(a.key.hex()) == a.address.lower()
+    for bad in ("", "0x12", "zz" * 32):
+        with pytest.raises(hb.BookError):
+            hb.agent_address_of(bad)
+    st = hb.clean_settings({"risk_usd": "5", "leverage": "2", "mode": "on"})
+    assert st["risk_usd"] == 5.0 and st["leverage"] == 2 and st["mode"] == "on"
+    assert hb.effective(st)["daily_loss_usd"] == 15.0          # follows the risk until set
+    assert hb.effective({**st, "daily_loss_usd": 7})["daily_loss_usd"] == 7
+    for bad in ({"risk_usd": 0}, {"leverage": 50}, {"mode": "max"}, {"risk_usd": "x"}):
+        with pytest.raises(hb.BookError):
+            hb.clean_settings(bad)
+
+
+def test_public_never_carries_the_key():
+    p = hb.public({"account_address": "0xab", "agent_address": "0xcd", "agent_key_enc": "SECRET",
+                   "settings": json.dumps({"risk_usd": 4})})
+    assert p["has_key"] is True and "SECRET" not in json.dumps(p) and p["settings"]["risk_usd"] == 4.0
+
+
+# ── the app: who reaches which book ──────────────────────────────────────────
+
+@pytest.fixture
+def app_env(monkeypatch):
+    pytest.importorskip("flask")
+    import app
+    import auth
+    import kv
+    store = {}
+    monkeypatch.setattr(kv, "get_value", lambda k: store.get(k))
+    monkeypatch.setattr(kv, "set_value", lambda k, v, ttl_seconds=0: store.__setitem__(k, v) or True)
+    monkeypatch.setattr(app, "_scalp_private", lambda *a, **k: None)
+    for k in ("CRON_SECRET", "HL_ADMIN_TOKEN", "HL_1D_MAINNET_OWNER", "HL_ALLOW_MAINNET",
+              "HYPERLIQUID_1D_MAINNET_ACCOUNT_ADDRESS", "HYPERLIQUID_1D_MAINNET_AGENT_KEY"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("HL_BOOK_KEY_SECRET", "a-long-enough-secret")
+    who = {"u": None}
+    monkeypatch.setattr(auth, "current_user", lambda: who["u"])
+    rows = {}
+    monkeypatch.setattr(hb, "get", lambda uid: hb.public(rows.get(uid)))
+    monkeypatch.setattr(hb, "key_for", lambda uid: hb.decrypt((rows.get(uid) or {}).get("agent_key_enc")))
+
+    def save(uid, *, account_address=None, agent_key=None, settings=None, taken=None):
+        r = rows.setdefault(uid, {})
+        if account_address:
+            if account_address.lower() in [t.lower() for t in taken or [] if t]:
+                raise hb.BookError("that Hyperliquid account is already connected to another book")
+            r["account_address"] = account_address.lower()
+        if agent_key:
+            r["agent_address"] = hb.agent_address_of(agent_key)
+            r["agent_key_enc"] = hb.encrypt(agent_key)
+        r["settings"] = hb.clean_settings(settings or {}, r.get("settings"))
+        return hb.public(r)
+    monkeypatch.setattr(hb, "save", save)
+    return app, app.app.test_client(), who, rows, store
+
+
+SUPER_A = {"id": "aaaaaaaa-0000-0000-0000-000000000001", "username": "alice", "role": "superadmin"}
+SUPER_B = {"id": "bbbbbbbb-0000-0000-0000-000000000002", "username": "bob", "role": "superadmin"}
+ADMIN = {"id": "cccccccc-0000-0000-0000-000000000003", "username": "op", "role": "admin"}
+
+
+def test_only_superadmin_sees_mainnet_and_admin_only_testnet(app_env):
+    app, c, who, rows, _ = app_env
+    who["u"] = ADMIN
+    assert c.get("/api/hl/1d?net=mainnet").status_code == 403
+    assert c.get("/api/hl/1d?net=testnet").status_code == 200
+    who["u"] = SUPER_A
+    assert c.get("/api/hl/1d?net=mainnet").status_code == 200
+    assert c.get("/api/hl/1d?net=testnet").status_code == 401
+    who["u"] = {"id": "x", "username": "u", "role": "user"}
+    assert c.get("/api/hl/1d?net=mainnet").status_code == 403
+    who["u"] = None
+    assert c.get("/api/hl/1d?net=mainnet").status_code == 401
+
+
+def test_each_superadmin_has_their_own_book_and_key(app_env):
+    from eth_account import Account
+    app, c, who, rows, store = app_env
+    who["u"] = SUPER_A
+    j = c.get("/api/hl/1d?net=mainnet").get_json()
+    assert j["source"] == "dashboard" and not j["gate"]["ok"] and j["paused"] is True
+    assert "connect your Hyperliquid account below" in j["gate"]["reasons"]
+    k = Account.create()
+    acct = "0x" + "a1" * 20
+    r = c.post("/api/hl/1d/account", json={"account_address": acct, "agent_key": k.key.hex(),
+                                            "settings": {"risk_usd": 5, "mode": "test"}}).get_json()
+    assert r["ok"] and r["connection"]["has_key"] and k.key.hex()[2:12] not in json.dumps(r)
+    assert k.key.hex() not in json.dumps(rows)                      # stored encrypted only
+    j = c.get("/api/hl/1d?net=mainnet").get_json()
+    assert j["connection"]["account_address"] == acct and j["config"]["risk_usd"] == 5.0
+    assert j["config"]["daily_loss_usd"] == 15.0
+    # B sees an empty book of their own - never A's
+    who["u"] = SUPER_B
+    jb = c.get("/api/hl/1d?net=mainnet").get_json()
+    assert jb["connection"]["account_address"] is None and jb["account"] is None
+    # B turning trading ON touches only B's switch
+    c.post("/api/hl/1d/pause", json={"net": "mainnet", "paused": False})
+    assert store.get(f"hl1d:book:u:{SUPER_B['id']}:{app._deploy_env()}:paused") == "0"
+    assert f"hl1d:book:u:{SUPER_A['id']}:{app._deploy_env()}:paused" not in store
+
+
+def test_owner_superadmin_gets_the_vercel_book_and_cannot_be_reused(app_env, monkeypatch):
+    app, c, who, rows, _ = app_env
+    monkeypatch.setenv("HL_1D_MAINNET_OWNER", "Alice")
+    monkeypatch.setenv("HYPERLIQUID_1D_MAINNET_ACCOUNT_ADDRESS", "0x" + "ee" * 20)
+    who["u"] = SUPER_A
+    j = c.get("/api/hl/1d?net=mainnet").get_json()
+    assert j["source"] == "vercel" and "connection" not in j
+    assert c.post("/api/hl/1d/account", json={"account_address": "0x" + "11" * 20}).status_code == 409
+    who["u"] = SUPER_B                                               # nobody else may connect that account
+    r = c.post("/api/hl/1d/account", json={"account_address": "0x" + "ee" * 20})
+    assert r.status_code == 400 and "already connected" in r.get_json()["error"]
+
+
+def test_own_wallet_key_and_admin_are_refused(app_env):
+    app, c, who, rows, _ = app_env
+    who["u"] = ADMIN
+    assert c.post("/api/hl/1d/account", json={"account_address": "0x" + "11" * 20}).status_code == 403
+    who["u"] = SUPER_A
+    r = c.post("/api/hl/1d/account", json={"agent_key": "nope"})
+    assert r.status_code == 400 and "private key" in r.get_json()["error"]
+
+
+def test_server_token_reads_only_the_owner_book(app_env, monkeypatch):
+    app, c, who, rows, _ = app_env
+    monkeypatch.setenv("CRON_SECRET", "s3cret")
+    j = c.get("/api/hl/1d?net=mainnet", headers={"x-cron-secret": "s3cret"}).get_json()
+    assert j["source"] == "vercel"
+
+
+def test_user_books_pass_runs_each_book_on_its_own_account(app_env, monkeypatch):
+    from eth_account import Account
+    app, c, who, rows, store = app_env
+    import hl_1d
+    seen = []
+    k1, k2 = Account.create(), Account.create()
+    monkeypatch.setattr(hb, "active_books", lambda: [
+        {"user_id": SUPER_A["id"], "username": "alice", "account_address": "0x" + "a1" * 20,
+         "agent_key": k1.key.hex(), "settings": hb.effective({"risk_usd": 5})},
+        {"user_id": SUPER_B["id"], "username": "bob", "account_address": "0x" + "b2" * 20,
+         "agent_key": k2.key.hex(), "settings": hb.effective({"risk_usd": 8, "mode": "on"})}])
+    monkeypatch.setattr(app, "_hl_1d_pass", lambda now_ms=None, net=None, spec=None:
+                        seen.append(spec) or {"ran": False, "reasons": spec["gate"]["reasons"]})
+    assert app._hl_user_books_pass() == []                          # nothing while HL_ALLOW_MAINNET is off
+    monkeypatch.setenv("HL_ALLOW_MAINNET", "1")
+    out = app._hl_user_books_pass()
+    assert [s["address"] for s in seen] == ["0x" + "a1" * 20, "0x" + "b2" * 20]
+    assert seen[0]["key"] == k1.key.hex() and seen[1]["key"] == k2.key.hex()
+    assert seen[0]["conf"]["risk_usd"] == 5.0 and seen[1]["gate"]["mode"] == "on"
+    assert seen[0]["kv"] != seen[1]["kv"] and seen[0]["tag"] != seen[1]["tag"] and not seen[0]["alerts"]
+    assert all("key" not in json.dumps(o) or "agent" not in json.dumps(o) for o in out)
+    assert k1.key.hex() not in json.dumps(out)
+
+
+def test_roles_and_migration():
+    import user_store
+    assert "superadmin" in user_store.VALID_ROLES
+    root = os.path.join(os.path.dirname(__file__), "..")
+    sql = open(os.path.join(root, "database", "migrations", "028_superadmin_and_hl_books.sql")).read()
+    assert "'superadmin'" in sql and "CREATE TABLE IF NOT EXISTS hl_books" in sql
+    assert "agent_key_enc" in sql and "hl_books_account_unique" in sql
+    js = open(os.path.join(root, "dashboard", "js", "mainnet.js")).read()
+    assert "/api/hl/1d/account" in js and 'u.role === "superadmin" ? "mainnet" : "testnet"' in js

@@ -9,7 +9,7 @@
   "use strict";
 
   var REFRESH_MS = 30000;
-  var S = { net: "mainnet", book: null, live: null, timer: null, busy: false };
+  var S = { net: "mainnet", book: null, live: null, timer: null, busy: false, role: null, formFilled: false };
   try { var saved = localStorage.getItem("mn_net"); if (saved === "testnet" || saved === "mainnet") S.net = saved; }
   catch (_) {}
 
@@ -137,10 +137,25 @@
         w.textContent = "Could not load the book (" + (e && e.message || "network error") + "). Retrying in 30 s.";
       });
   }
+  // superadmin -> their own MAINNET book only; admin (the operator) -> testnet only
   function start() {
-    load();
-    if (S.timer) clearInterval(S.timer);
-    S.timer = setInterval(load, REFRESH_MS);
+    fetch("/api/auth/me", { credentials: "same-origin" })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (j) {
+        var u = j && j.user;
+        // no session: the server tokens never reach a browser, so sign in
+        if (!u) { show("login"); return; }
+        S.role = u.role;
+        if (u.role !== "superadmin" && u.role !== "admin") { show("gate"); return; }
+        S.net = u.role === "superadmin" ? "mainnet" : "testnet";
+        document.querySelectorAll(".tabs button").forEach(function (btn) {
+          btn.style.display = btn.getAttribute("data-net") === S.net ? "" : "none";
+        });
+        load();
+        if (S.timer) clearInterval(S.timer);
+        S.timer = setInterval(load, REFRESH_MS);
+      })
+      .catch(function () { show("login"); });
   }
 
   // ── render ───────────────────────────────────────────────────────────────
@@ -182,13 +197,15 @@
     if (!on) {
       ban.className = "banner off";
       ban.appendChild(el("b", "", "The " + net + " book is OFF — it places nothing. "));
-      ban.appendChild(document.createTextNode(net === "mainnet"
-        ? "To start real-money trading, set these in Vercel (Settings → Environment Variables), then redeploy:"
-        : "Why:"));
+      ban.appendChild(document.createTextNode(b.source === "dashboard"
+        ? "To start: connect your Hyperliquid account in the box below. Still missing:"
+        : net === "mainnet"
+          ? "To start real-money trading, set these in Vercel (Settings → Environment Variables), then redeploy:"
+          : "Why:"));
       var ul = el("ul");
       (g.reasons || []).forEach(function (r) { ul.appendChild(el("li", "mono small", r)); });
       ban.appendChild(ul);
-      if (net === "mainnet") {
+      if (net === "mainnet" && b.source !== "dashboard") {
         ban.appendChild(el("div", "muted small",
           "HL_1D_MAINNET_EXECUTE=test places ONE trade first, then only follows it — the safest first step. " +
           "The agent key can trade but cannot withdraw; never paste it anywhere but Vercel."));
@@ -251,6 +268,8 @@
     pb.textContent = b.paused ? "▶ Turn trading ON" : "⏹ Turn trading OFF";
     pb.className = "btn " + (b.paused ? "go" : "danger");
     pb.disabled = !on && !!b.paused;          // nothing to turn on until the Vercel switches are set
+
+    renderConn(b);
 
     // equity curve
     drawCurve(st.curve || []);
@@ -335,6 +354,57 @@
     table($("unfilledTbl"), [{ h: "Placed" }, { h: "Coin" }, { h: "Side" }, { h: "Limit", r: 1 }, { h: "Why", txt: 1 }],
       unf, "None.");
   }
+
+  function renderConn(b) {
+    var card = $("connCard"), c = b.connection;
+    if (!c) { card.style.display = "none"; return; }
+    card.style.display = "";
+    $("connState").textContent = c.has_key
+      ? "connected · agent " + String(c.agent_address || "").slice(0, 6) + "…" + String(c.agent_address || "").slice(-4)
+      : "not connected";
+    if (!c.can_store_keys) {
+      $("connErr").textContent = "The server cannot store keys yet: the owner must set HL_BOOK_KEY_SECRET in Vercel.";
+    }
+    if (S.formFilled) return;                  // never overwrite what is being typed
+    var st = c.settings || {};
+    $("cAddr").value = c.account_address || "";
+    $("cRisk").value = st.risk_usd != null ? st.risk_usd : "";
+    $("cLev").value = st.leverage != null ? st.leverage : "";
+    $("cExp").value = st.max_exposure_usd != null ? st.max_exposure_usd : "";
+    $("cLoss").value = st.daily_loss_usd != null ? st.daily_loss_usd : "";
+    $("cMode").value = st.mode || "test";
+    S.formFilled = true;
+  }
+  $("connForm").addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    if (S.busy) return;
+    $("connErr").textContent = "";
+    var body = { net: "mainnet", account_address: $("cAddr").value.trim(),
+      settings: { risk_usd: $("cRisk").value, leverage: $("cLev").value, max_exposure_usd: $("cExp").value,
+                  daily_loss_usd: $("cLoss").value, mode: $("cMode").value } };
+    var k = $("cKey").value.trim();
+    if (k) body.agent_key = k;
+    S.busy = true;
+    post("/api/hl/1d/account", body).then(function (x) {
+      $("cKey").value = "";                    // never keep the key in the page
+      if (!x.ok) { $("connErr").textContent = x.j.error || "Could not save"; return; }
+      toast("Saved");
+      S.formFilled = false;
+      load();
+    }).finally(function () { S.busy = false; });
+  });
+  $("connRemove").addEventListener("click", function () {
+    if (S.busy || !confirm("Remove your agent key? The book stops placing and managing trades on your account " +
+      "until you add one again. Open positions stay on Hyperliquid with their stop and targets.")) return;
+    S.busy = true;
+    post("/api/hl/1d/account", { remove_key: true }).then(function (x) {
+      toast(x.ok ? "Key removed" : "Failed: " + (x.j.error || "error"));
+      load();
+    }).finally(function () { S.busy = false; });
+  });
+  ["cAddr", "cRisk", "cLev", "cExp", "cLoss", "cMode"].forEach(function (id) {
+    $(id).addEventListener("input", function () { S.formFilled = true; });
+  });
 
   function drawCurve(curve) {
     var svg = $("curve"); clear(svg);

@@ -111,17 +111,26 @@ def mode(net: Optional[str] = None) -> str:
 
 
 def gate(net: Optional[str] = None) -> Dict[str, Any]:
-    """Whether the book may act, and why not. No secret is revealed."""
+    """Whether the Vercel-configured book may act, and why not. No secret is revealed."""
     n = _net(net)
+    return gate_for(n, mode(n), address(n), key(n),
+                    names={"execute": f"{_var('HL_1D_EXECUTE', n)} is off",
+                           "address": f"{_var('HYPERLIQUID_1D_ACCOUNT_ADDRESS', n)} is not set",
+                           "key": f"{_var('HYPERLIQUID_1D_AGENT_KEY', n)} is not set"})
+
+
+def gate_for(n: str, mode_: str, addr: str, key_: Optional[str], *, names: Dict[str, str]) -> Dict[str, Any]:
+    """The gate for any book: its own mode / account / key plus the app-wide
+    switches (HL_ALLOW_MAINNET on mainnet, LIVE_TRADING_ENABLED, the kill switch)."""
     why = []
-    if mode(n) == "off":
-        why.append(f"{_var('HL_1D_EXECUTE', n)} is off")
+    if mode_ == "off":
+        why.append(names["execute"])
     if n == MAINNET and not _flag("HL_ALLOW_MAINNET"):
         why.append("HL_ALLOW_MAINNET is off")
-    if not address(n):
-        why.append(f"{_var('HYPERLIQUID_1D_ACCOUNT_ADDRESS', n)} is not set")
-    if not key(n):
-        why.append(f"{_var('HYPERLIQUID_1D_AGENT_KEY', n)} is not set")
+    if not addr:
+        why.append(names["address"])
+    if not key_:
+        why.append(names["key"])
     if _flag("HL_KILL_SWITCH"):
         why.append("HL_KILL_SWITCH is on")
     if not _flag("LIVE_TRADING_ENABLED"):
@@ -129,12 +138,11 @@ def gate(net: Optional[str] = None) -> Dict[str, Any]:
     # Never share an account with the main book ON THE SAME NETWORK. Testnet and
     # mainnet are separate ledgers, so one address on both is two accounts: the
     # main account (scalp / 4H) is on HYPERLIQUID_ENV (testnet unless set).
-    a = address(n)
     main_net = MAINNET if os.getenv("HYPERLIQUID_ENV", "").strip().lower() == MAINNET else ENV
-    if (a and n in (ENV, main_net)
-            and a.lower() == os.getenv("HYPERLIQUID_ACCOUNT_ADDRESS", "").strip().lower()):
+    if (addr and n in (ENV, main_net)
+            and addr.lower() == os.getenv("HYPERLIQUID_ACCOUNT_ADDRESS", "").strip().lower()):
         why.append("the 1D account must not be the scalp's account")
-    return {"ok": not why, "reasons": why, "env": n, "mode": mode(n)}
+    return {"ok": not why, "reasons": why, "env": n, "mode": mode_}
 
 
 def cfg(net: Optional[str] = None) -> Dict[str, float]:

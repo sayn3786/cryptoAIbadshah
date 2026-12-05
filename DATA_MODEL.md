@@ -1,5 +1,17 @@
 # CryptoMonk — Signal Tracking Guide & Data Dictionary
 
+## Superadmin and per-user mainnet books (migration `028`)
+
+`028_superadmin_and_hl_books.sql` widens the `app_users` role CHECK to add
+`superadmin` and creates `hl_books`: one row per superadmin, holding their own
+1D mainnet book - `account_address` (unique across books), `agent_address`,
+`agent_key_enc` and `settings` (jsonb: risk, leverage, max exposure, daily loss
+stop, test / on). The agent key is AES-256-GCM encrypted with `HL_BOOK_KEY_SECRET`
+(a Vercel env var, never in the database) and no endpoint returns it. Rows
+cascade on user delete. Only a superadmin opens the mainnet page, and only
+their own book; the owner's Vercel-configured book maps to the superadmin named
+by `HL_1D_MAINNET_OWNER`. Additive: no existing row is changed.
+
 ## Scalp order observations (migration `027`)
 
 `027_scalp_order_observations.sql` creates the append-only testnet-only

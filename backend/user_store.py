@@ -23,7 +23,9 @@ from db import session_scope
 # user       — dashboard charts/analysis only
 # user_admin — manages user accounts ONLY (no charts, trades, HL)
 # admin      — the operator: trades, publish, Hyperliquid (no user management)
-VALID_ROLES = ("user", "user_admin", "admin")
+# superadmin — the 1D MAINNET (real-money) page, and only their OWN book
+#              (migration 028; hl_books). Not the operator's tools.
+VALID_ROLES = ("user", "user_admin", "admin", "superadmin")
 
 
 class AuthUnavailable(RuntimeError):
