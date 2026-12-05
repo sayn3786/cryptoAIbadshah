@@ -1,6 +1,6 @@
-"""Superadmin + each superadmin's own mainnet book (Dec 5 2026): who sees what,
-the key is encrypted and never returned, and one user never reaches another's
-book."""
+"""superadmin profile + one mainnet book per DATA OWNER (Dec 5 2026): who sees
+what, the key is encrypted and never returned, users of one data owner share
+its book, and nobody reaches another data owner's book."""
 import json
 import os
 import sys
@@ -66,7 +66,7 @@ def app_env(monkeypatch):
     monkeypatch.setenv("HL_BOOK_KEY_SECRET", "a-long-enough-secret")
     who = {"u": None}
     monkeypatch.setattr(auth, "current_user", lambda: who["u"])
-    rows = {}
+    rows = {}                                              # keyed by data owner
     monkeypatch.setattr(hb, "get", lambda uid: hb.public(rows.get(uid)))
     monkeypatch.setattr(hb, "key_for", lambda uid: hb.decrypt((rows.get(uid) or {}).get("agent_key_enc")))
 
@@ -85,8 +85,14 @@ def app_env(monkeypatch):
     return app, app.app.test_client(), who, rows, store
 
 
-SUPER_A = {"id": "aaaaaaaa-0000-0000-0000-000000000001", "username": "alice", "role": "superadmin"}
-SUPER_B = {"id": "bbbbbbbb-0000-0000-0000-000000000002", "username": "bob", "role": "superadmin"}
+SUPER_A = {"id": "aaaaaaaa-0000-0000-0000-000000000001", "username": "alice", "role": "superadmin",
+           "data_owner": "alice-co"}
+SUPER_A2 = {"id": "aaaaaaaa-0000-0000-0000-000000000009", "username": "alice2", "role": "superadmin",
+            "data_owner": "alice-co"}                    # same data owner as alice
+SUPER_B = {"id": "bbbbbbbb-0000-0000-0000-000000000002", "username": "bob", "role": "superadmin",
+           "data_owner": "bob"}
+SUPER_NONE = {"id": "dddddddd-0000-0000-0000-000000000004", "username": "dan", "role": "superadmin",
+              "data_owner": None}
 ADMIN = {"id": "cccccccc-0000-0000-0000-000000000003", "username": "op", "role": "admin"}
 
 
@@ -124,15 +130,28 @@ def test_each_superadmin_has_their_own_book_and_key(app_env):
     who["u"] = SUPER_B
     jb = c.get("/api/hl/1d?net=mainnet").get_json()
     assert jb["connection"]["account_address"] is None and jb["account"] is None
-    # B turning trading ON touches only B's switch
+    # B turning trading ON touches only B's data owner's switch
     c.post("/api/hl/1d/pause", json={"net": "mainnet", "paused": False})
-    assert store.get(f"hl1d:book:u:{SUPER_B['id']}:{app._deploy_env()}:paused") == "0"
-    assert f"hl1d:book:u:{SUPER_A['id']}:{app._deploy_env()}:paused" not in store
+    assert store.get(f"hl1d:book:o:bob:{app._deploy_env()}:paused") == "0"
+    assert f"hl1d:book:o:alice-co:{app._deploy_env()}:paused" not in store
+    # a second login mapped to the SAME data owner sees alice's book
+    who["u"] = SUPER_A2
+    j2 = c.get("/api/hl/1d?net=mainnet").get_json()
+    assert j2["connection"]["account_address"] == acct and j2["config"]["risk_usd"] == 5.0
 
 
-def test_owner_superadmin_gets_the_vercel_book_and_cannot_be_reused(app_env, monkeypatch):
+def test_an_unmapped_superadmin_sees_no_book(app_env):
     app, c, who, rows, _ = app_env
-    monkeypatch.setenv("HL_1D_MAINNET_OWNER", "Alice")
+    who["u"] = SUPER_NONE
+    r = c.get("/api/hl/1d?net=mainnet")
+    assert r.status_code == 409 and "data owner" in r.get_json()["error"]
+    assert c.post("/api/hl/1d/account", json={"account_address": "0x" + "11" * 20}).status_code == 409
+    assert c.post("/api/hl/1d/pause", json={"net": "mainnet", "paused": False}).status_code == 409
+
+
+def test_owner_data_owner_gets_the_vercel_book_and_cannot_be_reused(app_env, monkeypatch):
+    app, c, who, rows, _ = app_env
+    monkeypatch.setenv("HL_1D_MAINNET_OWNER", "Alice-Co")
     monkeypatch.setenv("HYPERLIQUID_1D_MAINNET_ACCOUNT_ADDRESS", "0x" + "ee" * 20)
     who["u"] = SUPER_A
     j = c.get("/api/hl/1d?net=mainnet").get_json()
@@ -166,21 +185,47 @@ def test_user_books_pass_runs_each_book_on_its_own_account(app_env, monkeypatch)
     seen = []
     k1, k2 = Account.create(), Account.create()
     monkeypatch.setattr(hb, "active_books", lambda: [
-        {"user_id": SUPER_A["id"], "username": "alice", "account_address": "0x" + "a1" * 20,
+        {"data_owner": "alice-co", "account_address": "0x" + "a1" * 20,
          "agent_key": k1.key.hex(), "settings": hb.effective({"risk_usd": 5})},
-        {"user_id": SUPER_B["id"], "username": "bob", "account_address": "0x" + "b2" * 20,
-         "agent_key": k2.key.hex(), "settings": hb.effective({"risk_usd": 8, "mode": "on"})}])
+        {"data_owner": "bob", "account_address": "0x" + "b2" * 20,
+         "agent_key": k2.key.hex(), "settings": hb.effective({"risk_usd": 8, "mode": "on"})},
+        {"data_owner": "me", "account_address": "0x" + "c3" * 20,       # the Vercel book's data owner
+         "agent_key": k2.key.hex(), "settings": hb.effective({})}])
+    monkeypatch.setenv("HL_1D_MAINNET_OWNER", "me")
     monkeypatch.setattr(app, "_hl_1d_pass", lambda now_ms=None, net=None, spec=None:
                         seen.append(spec) or {"ran": False, "reasons": spec["gate"]["reasons"]})
     assert app._hl_user_books_pass() == []                          # nothing while HL_ALLOW_MAINNET is off
     monkeypatch.setenv("HL_ALLOW_MAINNET", "1")
     out = app._hl_user_books_pass()
-    assert [s["address"] for s in seen] == ["0x" + "a1" * 20, "0x" + "b2" * 20]
+    assert [s["address"] for s in seen] == ["0x" + "a1" * 20, "0x" + "b2" * 20]   # "me" runs via Vercel
     assert seen[0]["key"] == k1.key.hex() and seen[1]["key"] == k2.key.hex()
     assert seen[0]["conf"]["risk_usd"] == 5.0 and seen[1]["gate"]["mode"] == "on"
     assert seen[0]["kv"] != seen[1]["kv"] and seen[0]["tag"] != seen[1]["tag"] and not seen[0]["alerts"]
     assert all("key" not in json.dumps(o) or "agent" not in json.dumps(o) for o in out)
     assert k1.key.hex() not in json.dumps(out)
+
+
+def test_data_owner_is_set_by_the_account_manager_only(app_env, monkeypatch):
+    app, c, who, rows, _ = app_env
+    import user_store
+    got = {}
+    monkeypatch.setattr(user_store, "set_data_owner",
+                        lambda uid, v: got.update(uid=uid, v=v) or {"id": uid, "data_owner": v})
+    uid = "eeeeeeee-0000-0000-0000-000000000005"
+    who["u"] = SUPER_A                                          # a superadmin cannot remap itself
+    assert c.post(f"/api/auth/users/{uid}/data-owner", json={"data_owner": "bob"}).status_code == 403
+    who["u"] = {"id": "x", "username": "mgr", "role": "user_admin"}
+    r = c.post(f"/api/auth/users/{uid}/data-owner", json={"data_owner": "bob"})
+    assert r.status_code == 200 and got == {"uid": uid, "v": "bob"}
+    assert c.post(f"/api/auth/users/{uid}/data-owner", json={"data_owner": 5}).status_code == 400
+
+
+def test_data_owner_validation():
+    import user_store
+    for ok in ("santosh", "team-1", "a_b"):
+        assert user_store.DATA_OWNER.match(ok)
+    for bad in ("", "-x", "Upper", "a b", "x" * 33):
+        assert not user_store.DATA_OWNER.match(bad)
 
 
 def test_roles_and_migration():
@@ -189,6 +234,7 @@ def test_roles_and_migration():
     root = os.path.join(os.path.dirname(__file__), "..")
     sql = open(os.path.join(root, "database", "migrations", "028_superadmin_and_hl_books.sql")).read()
     assert "'superadmin'" in sql and "CREATE TABLE IF NOT EXISTS hl_books" in sql
+    assert "ADD COLUMN IF NOT EXISTS data_owner" in sql and "data_owner       text PRIMARY KEY" in sql
     assert "agent_key_enc" in sql and "hl_books_account_unique" in sql
     js = open(os.path.join(root, "dashboard", "js", "mainnet.js")).read()
     assert "/api/hl/1d/account" in js and 'u.role === "superadmin" ? "mainnet" : "testnet"' in js

@@ -1,10 +1,13 @@
 """
-Each superadmin's OWN 1D mainnet book (owner, Dec 5 2026) - the store.
+One 1D mainnet book per DATA OWNER (owner, Dec 5 2026) - the store.
 
-A superadmin connects their Hyperliquid account on the 1D live book page:
-their wallet address, an API (agent) key that can trade but cannot withdraw,
-and their own settings (risk, leverage, max exposure, daily loss stop, test /
-on). One row per user in hl_books (migration 028).
+superadmin is a profile; each user is mapped to a data owner
+(app_users.data_owner, set by the account manager). A superadmin sees and
+controls only their data owner's book; users mapped to the same data owner
+share it. On the 1D live book page they connect the data owner's Hyperliquid
+account: the wallet address, an API (agent) key that can trade but cannot
+withdraw, and the book's settings (risk, leverage, max exposure, daily loss
+stop, test / on). One row per data owner in hl_books (migration 028).
 
 The agent key is stored ENCRYPTED (AES-256-GCM); the encryption secret is the
 HL_BOOK_KEY_SECRET env var (Vercel), never the database. Without it, no key
@@ -12,8 +15,8 @@ can be saved or used. The key is never returned by any function here except
 `active_books` (the every-minute pass, server-side only), and never logged.
 
 The book the owner runs from Vercel env vars (hl_1d's mainnet book) belongs to
-the superadmin named by HL_1D_MAINNET_OWNER; every other superadmin has a
-book here.
+the data owner named by HL_1D_MAINNET_OWNER; every other data owner's book is
+here.
 """
 from __future__ import annotations
 
@@ -39,8 +42,8 @@ class BooksUnavailable(RuntimeError):
     """The hl_books table is missing (migration 028 not run) or the DB is down."""
 
 
-def owner_username() -> str:
-    """The superadmin who owns the Vercel-configured mainnet book."""
+def owner_id() -> str:
+    """The data owner of the Vercel-configured mainnet book."""
     return os.getenv("HL_1D_MAINNET_OWNER", "").strip().lower()
 
 
@@ -154,15 +157,15 @@ def _q(sql: str, params: Dict[str, Any], *, one=False, many=False, write=False):
         return None
 
 
-def get(user_id: str) -> Dict[str, Any]:
-    return public(_q("SELECT * FROM hl_books WHERE user_id=:u", {"u": str(user_id)}, one=True))
+def get(owner: str) -> Dict[str, Any]:
+    return public(_q("SELECT * FROM hl_books WHERE data_owner=:u", {"u": str(owner)}, one=True))
 
 
-def save(user_id: str, *, account_address: Optional[str] = None, agent_key: Optional[str] = None,
+def save(owner: str, *, account_address: Optional[str] = None, agent_key: Optional[str] = None,
          settings: Optional[Dict[str, Any]] = None, taken: Optional[List[str]] = None) -> Dict[str, Any]:
-    """Create / update the user's book. `taken`: other addresses that must not be
-    reused (e.g. the Vercel book's account)."""
-    row = _q("SELECT * FROM hl_books WHERE user_id=:u", {"u": str(user_id)}, one=True) or {}
+    """Create / update the data owner's book. `taken`: other addresses that must
+    not be reused (e.g. the Vercel book's account)."""
+    row = _q("SELECT * FROM hl_books WHERE data_owner=:u", {"u": str(owner)}, one=True) or {}
     acct = row.get("account_address")
     if account_address not in (None, ""):
         if not ADDR.match(account_address.strip()):
@@ -170,8 +173,8 @@ def save(user_id: str, *, account_address: Optional[str] = None, agent_key: Opti
         acct = account_address.strip().lower()
         if acct in {a.lower() for a in (taken or []) if a}:
             raise BookError("that Hyperliquid account is already connected to another book")
-        other = _q("SELECT user_id FROM hl_books WHERE account_address=:a AND user_id<>:u",
-                   {"a": acct, "u": str(user_id)}, one=True)
+        other = _q("SELECT data_owner FROM hl_books WHERE account_address=:a AND data_owner<>:u",
+                   {"a": acct, "u": str(owner)}, one=True)
         if other:
             raise BookError("that Hyperliquid account is already connected to another book")
     agent, enc = row.get("agent_address"), row.get("agent_key_enc")
@@ -187,40 +190,41 @@ def save(user_id: str, *, account_address: Optional[str] = None, agent_key: Opti
     if isinstance(cur, str):
         cur = json.loads(cur or "{}")
     st = clean_settings(settings or {}, cur)
-    _q("""INSERT INTO hl_books (user_id, account_address, agent_address, agent_key_enc, settings, updated_at)
+    _q("""INSERT INTO hl_books (data_owner, account_address, agent_address, agent_key_enc, settings, updated_at)
           VALUES (:u, :a, :g, :k, CAST(:s AS jsonb), now())
-          ON CONFLICT (user_id) DO UPDATE SET account_address=:a, agent_address=:g, agent_key_enc=:k,
+          ON CONFLICT (data_owner) DO UPDATE SET account_address=:a, agent_address=:g, agent_key_enc=:k,
               settings=CAST(:s AS jsonb), updated_at=now()""",
-       {"u": str(user_id), "a": acct, "g": agent, "k": enc, "s": json.dumps(st)}, write=True)
-    return get(user_id)
+       {"u": str(owner), "a": acct, "g": agent, "k": enc, "s": json.dumps(st)}, write=True)
+    return get(owner)
 
 
-def remove_key(user_id: str) -> Dict[str, Any]:
-    _q("UPDATE hl_books SET agent_key_enc=NULL, agent_address=NULL, updated_at=now() WHERE user_id=:u",
-       {"u": str(user_id)}, write=True)
-    return get(user_id)
+def remove_key(owner: str) -> Dict[str, Any]:
+    _q("UPDATE hl_books SET agent_key_enc=NULL, agent_address=NULL, updated_at=now() WHERE data_owner=:u",
+       {"u": str(owner)}, write=True)
+    return get(owner)
 
 
 def active_books() -> List[Dict[str, Any]]:
-    """Every ENABLED superadmin's connected book, key decrypted - for the
-    every-minute pass only (server-side; never returned to a client)."""
-    rows = _q("""SELECT b.user_id, b.account_address, b.agent_key_enc, b.settings, u.username
-                 FROM hl_books b JOIN app_users u ON u.id = b.user_id
-                 WHERE u.role = 'superadmin' AND u.disabled = FALSE
-                   AND b.account_address IS NOT NULL AND b.agent_key_enc IS NOT NULL""", {}, many=True)
+    """Every connected book that at least one ENABLED superadmin is mapped to,
+    key decrypted - for the every-minute pass only (server-side; never returned
+    to a client). A book nobody is mapped to any more stops trading."""
+    rows = _q("""SELECT b.data_owner, b.account_address, b.agent_key_enc, b.settings
+                 FROM hl_books b
+                 WHERE b.account_address IS NOT NULL AND b.agent_key_enc IS NOT NULL
+                   AND EXISTS (SELECT 1 FROM app_users u WHERE u.role = 'superadmin'
+                               AND u.disabled = FALSE AND u.data_owner = b.data_owner)""", {}, many=True)
     out = []
     for r in rows:
         key = decrypt(r.get("agent_key_enc"))
         st = r.get("settings") or {}
         if isinstance(st, str):
             st = json.loads(st or "{}")
-        out.append({"user_id": str(r["user_id"]), "username": r.get("username"),
-                    "account_address": r["account_address"], "agent_key": key,
-                    "settings": effective(st)})
+        out.append({"data_owner": r["data_owner"], "account_address": r["account_address"],
+                    "agent_key": key, "settings": effective(st)})
     return out
 
 
-def key_for(user_id: str) -> Optional[str]:
-    """One user's decrypted key (server-side, for their own book's calls)."""
-    r = _q("SELECT agent_key_enc FROM hl_books WHERE user_id=:u", {"u": str(user_id)}, one=True)
+def key_for(owner: str) -> Optional[str]:
+    """One data owner's decrypted key (server-side, for their own book's calls)."""
+    r = _q("SELECT agent_key_enc FROM hl_books WHERE data_owner=:u", {"u": str(owner)}, one=True)
     return decrypt((r or {}).get("agent_key_enc"))

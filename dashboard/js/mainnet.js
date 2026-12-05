@@ -124,7 +124,7 @@
       .then(function (res) {
         if (net !== S.net) return;                     // the tab changed meanwhile
         show("app");
-        if (!res[0].ok) throw new Error("book HTTP " + res[0].status);
+        if (!res[0].ok) throw new Error((res[0].j && res[0].j.error) || "book HTTP " + res[0].status);
         S.book = res[0].j;
         S.live = res[1].ok ? res[1].j : { error: "Hyperliquid read failed (HTTP " + res[1].status + ")" };
         $("warn").style.display = "none";
@@ -134,7 +134,7 @@
       .catch(function (e) {
         if (e && e.auth) { signedOut(); return; }
         var w = $("warn"); w.style.display = "block";
-        w.textContent = "Could not load the book (" + (e && e.message || "network error") + "). Retrying in 30 s.";
+        w.textContent = (e && e.message || "network error") + " · retrying in 30 s.";
       });
   }
   // superadmin -> their own MAINNET book only; admin (the operator) -> testnet only

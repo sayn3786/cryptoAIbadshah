@@ -23,8 +23,9 @@ from db import session_scope
 # user       — dashboard charts/analysis only
 # user_admin — manages user accounts ONLY (no charts, trades, HL)
 # admin      — the operator: trades, publish, Hyperliquid (no user management)
-# superadmin — the 1D MAINNET (real-money) page, and only their OWN book
-#              (migration 028; hl_books). Not the operator's tools.
+# superadmin — a PROFILE: the 1D MAINNET (real-money) page, showing only the
+#              book of the user's DATA OWNER (app_users.data_owner, migration
+#              028; hl_books). Not the operator's tools.
 VALID_ROLES = ("user", "user_admin", "admin", "superadmin")
 
 
@@ -64,6 +65,21 @@ def _has_session_version(s) -> bool:
         "WHERE table_name='app_users' AND column_name='session_version'")).first())
 
 
+def _has_data_owner(s) -> bool:
+    """Whether migration 028 (app_users.data_owner) has run - read defensively so
+    the app works before AND after it."""
+    return bool(s.execute(text(
+        "SELECT 1 FROM information_schema.columns "
+        "WHERE table_name='app_users' AND column_name='data_owner'")).first())
+
+
+def _do_expr(s) -> str:
+    return "data_owner" if _has_data_owner(s) else "NULL AS data_owner"
+
+
+DATA_OWNER = __import__("re").compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
+
+
 def _sv_expr(s) -> str:
     """A SELECT fragment that always yields a `session_version` column, whether or
     not the underlying column exists yet."""
@@ -76,6 +92,7 @@ def _public(row: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
         return None
     return {"id": str(row.get("id")), "username": row.get("username"),
             "role": row.get("role"), "disabled": bool(row.get("disabled")),
+            "data_owner": row.get("data_owner"),
             "created_at": row.get("created_at"),
             "last_login_at": row.get("last_login_at")}
 
@@ -182,8 +199,8 @@ def list_users() -> List[Dict[str, Any]]:
         if not _table_exists(s):
             return []
         rows = s.execute(text(
-            "SELECT id, username, role, disabled, created_at, last_login_at "
-            "FROM app_users ORDER BY created_at DESC")).mappings().all()
+            "SELECT id, username, role, disabled, created_at, last_login_at, "
+            f"{_do_expr(s)} FROM app_users ORDER BY created_at DESC")).mappings().all()
         return [_public(dict(r)) for r in rows]
 
     with session_scope() as s:
@@ -267,7 +284,7 @@ def revalidate(user_id: str):
                 return ("unknown", None)
             row = s.execute(text(
                 "SELECT id, username, role, disabled, created_at, last_login_at, "
-                f"{_sv_expr(s)} FROM app_users WHERE id=:id"),
+                f"{_sv_expr(s)}, {_do_expr(s)} FROM app_users WHERE id=:id"),
                 {"id": str(user_id)}).mappings().first()
             if not row or row["disabled"]:
                 return ("revoked", None)
@@ -406,6 +423,30 @@ def set_role(user_id: str, role: str) -> Dict[str, Any]:
         s.execute(text("UPDATE app_users SET role=:r WHERE id=:id"),
                   {"r": role, "id": str(user_id)})
         return _public(dict(_get_row(s, user_id)))
+
+    with session_scope() as s:
+        return _work(s)
+
+
+def set_data_owner(user_id: str, data_owner: Optional[str]) -> Dict[str, Any]:
+    """Map a user to a DATA OWNER (whose 1D mainnet book a superadmin sees), or
+    unmap with None / "". Lowercase letters, digits, - and _, up to 32."""
+    v = (data_owner or "").strip().lower() or None
+    if v is not None and not DATA_OWNER.match(v):
+        raise UserValidationError("data owner must be 1-32 of a-z, 0-9, - or _ (starting with a letter or digit)")
+
+    def _work(s):
+        if not _table_exists(s):
+            raise AuthUnavailable("app_users table is missing (run migration 009)")
+        if not _has_data_owner(s):
+            raise AuthUnavailable("app_users.data_owner is missing (run migration 028)")
+        if not _get_row(s, user_id):
+            raise UserValidationError("no such user")
+        s.execute(text("UPDATE app_users SET data_owner=:d WHERE id=:id"), {"d": v, "id": str(user_id)})
+        row = s.execute(text(
+            "SELECT id, username, role, disabled, created_at, last_login_at, data_owner "
+            "FROM app_users WHERE id=:id"), {"id": str(user_id)}).mappings().first()
+        return _public(dict(row))
 
     with session_scope() as s:
         return _work(s)

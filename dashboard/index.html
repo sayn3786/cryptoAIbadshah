@@ -1129,7 +1129,7 @@
       <button type="button" id="cm-users-close" class="x">✕</button>
     </div>
     <table id="cm-users-table"><thead><tr>
-      <th>User</th><th>Role</th><th>Status</th><th>Actions</th>
+      <th>User</th><th>Role</th><th>Data owner</th><th>Status</th><th>Actions</th>
     </tr></thead><tbody id="cm-users-rows"></tbody></table>
     <form id="cm-adduser" class="add">
       <input id="cm-nu" placeholder="new username" autocomplete="off" />
@@ -1329,16 +1329,27 @@
       rows.forEach(function (u) {
         var tr = document.createElement("tr");
         tr.innerHTML =
-          "<td>" + esc(u.username) + "</td><td>" + esc(u.role) + "</td><td>" +
+          "<td>" + esc(u.username) + "</td><td>" + esc(u.role) + "</td><td></td><td>" +
           (u.disabled ? "disabled" : "active") + "</td><td></td>";
-        var cell = tr.children[3];
+        // Data owner: whose 1D mainnet book a superadmin sees (same owner = same book).
+        var dcell = tr.children[2];
+        var din = document.createElement("input");
+        din.value = u.data_owner || ""; din.placeholder = "none"; din.size = 10;
+        din.setAttribute("aria-label", "Data owner for " + u.username);
+        var dbtn = document.createElement("button");
+        dbtn.type = "button"; dbtn.textContent = "Set";
+        dbtn.addEventListener("click", function () {
+          uPost("/api/auth/users/" + u.id + "/data-owner", { data_owner: din.value.trim() }, "Data owner updated.");
+        });
+        dcell.appendChild(din); dcell.appendChild(dbtn);
+        var cell = tr.children[4];
         function mk(label, danger, fn) {
           var b = document.createElement("button");
           b.textContent = label; if (danger) b.className = "danger";
           b.addEventListener("click", fn); cell.appendChild(b);
         }
         mk("Reset pw", false, function () { openPwReset(u); });
-        // Role selector (three roles): user / user_admin / admin.
+        // Role selector: user / user_admin / admin / superadmin (the mainnet profile).
         var sel = document.createElement("select");
         ["user", "user_admin", "admin", "superadmin"].forEach(function (r) {
           var o = document.createElement("option");

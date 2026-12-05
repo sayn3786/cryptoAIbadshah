@@ -7000,12 +7000,12 @@ def _env_book(net=None) -> dict:
     return {"id": f"env:{n}", "net": n, "source": "vercel", "address": _h1.address(n), "key": _h1.key(n),
             "tag": _h1.tag(n), "conf": _h1.cfg(n), "gate": _h1.gate(n), "kv": _hl_1d_key(n),
             "claim": f"hl1d:pnl:{_deploy_env()}" if n == "testnet" else f"hl1d:pnl:mainnet:{_deploy_env()}",
-            "alerts": True, "owner": _hb.owner_username() if n == "mainnet" else None, "user_id": None}
+            "alerts": True, "owner": _hb.owner_id() if n == "mainnet" else None}
 
 
-def _user_book(user_id, username, row, key) -> dict:
-    """A superadmin's own mainnet book (hl_books): their account, their key
-    (decrypted, server-side only), their settings."""
+def _user_book(owner, row, key) -> dict:
+    """A data owner's mainnet book (hl_books): its account, its key (decrypted,
+    server-side only), its settings."""
     import hl_1d as _h1
     import hl_books as _hb
     st = (row or {}).get("settings") or _hb.effective({})
@@ -7018,19 +7018,20 @@ def _user_book(user_id, username, row, key) -> dict:
     g = _h1.gate_for("mainnet", st.get("mode") or "test", addr, key,
                      names={"execute": "the book is off", "address": "connect your Hyperliquid account below",
                             "key": key_why})
-    uid = str(user_id)
-    return {"id": f"u:{uid}", "net": "mainnet", "source": "dashboard", "address": addr, "key": key,
-            "tag": f"1d-u{uid[:8]}", "conf": conf, "gate": g, "kv": f"hl1d:book:u:{uid}:{_deploy_env()}",
-            "claim": f"hl1d:pnl:u:{uid}:{_deploy_env()}", "alerts": False, "owner": username, "user_id": uid,
-            "row": row}
+    o = str(owner)
+    return {"id": f"o:{o}", "net": "mainnet", "source": "dashboard", "address": addr, "key": key,
+            "tag": f"1d-o-{o}", "conf": conf, "gate": g, "kv": f"hl1d:book:o:{o}:{_deploy_env()}",
+            "claim": f"hl1d:pnl:o:{o}:{_deploy_env()}", "alerts": False, "owner": o, "row": row}
 
 
 def _book_for_request(net):
     """(book, None) or (None, error response) for the caller.
     testnet: the operator (admin session or a server token), as before.
     mainnet: a server token reads the owner's Vercel book (the private reports);
-    a SUPERADMIN session gets ITS OWN book - the Vercel one if HL_1D_MAINNET_OWNER
-    names them, else their hl_books one. Nobody else, and never another's book."""
+    a SUPERADMIN session gets the book of ITS DATA OWNER (app_users.data_owner) -
+    the Vercel one if HL_1D_MAINNET_OWNER names that data owner, else its
+    hl_books one. Unmapped superadmins get no book; nobody else gets any, and
+    no request can name another data owner's book."""
     import auth as _auth
     import hl_1d as _h1
     import hl_books as _hb
@@ -7045,18 +7046,22 @@ def _book_for_request(net):
         return None, (jsonify({"error": "Authentication required", "error_code": "AUTH_REQUIRED"}), 401)
     if u.get("role") != "superadmin":
         return None, (jsonify({"error": "Superadmin only", "error_code": "FORBIDDEN"}), 403)
-    if _hb.owner_username() and str(u.get("username") or "").lower() == _hb.owner_username():
+    owner = str(u.get("data_owner") or "").strip().lower()
+    if not owner:
+        return None, (jsonify({"error": "This login is not mapped to a data owner yet - ask the account "
+                                        "manager to set one in Users", "error_code": "NO_DATA_OWNER"}), 409)
+    if _hb.owner_id() and owner == _hb.owner_id():
         return _env_book(n), None
     try:
-        row = _hb.get(u["id"])
-        key = _hb.key_for(u["id"]) if row.get("has_key") else None
+        row = _hb.get(owner)
+        key = _hb.key_for(owner) if row.get("has_key") else None
     except _hb.BooksUnavailable:
         return None, (jsonify({"error": "Mainnet books are not set up yet (run database migration 028)",
                                "error_code": "MIGRATION_REQUIRED"}), 503)
     except Exception:
         app.logger.exception("hl book read failed")
         return None, (jsonify({"error": "Could not read your book", "error_code": "BOOK_READ_FAILED"}), 503)
-    return _user_book(u["id"], u.get("username"), row, key), None
+    return _user_book(owner, row, key), None
 
 
 def _hl_user_books_pass(now_ms=None) -> list:
@@ -7073,13 +7078,15 @@ def _hl_user_books_pass(now_ms=None) -> list:
     out = []
     owner_addr = _h1.address("mainnet").lower()
     for bk in books:
+        if bk["data_owner"] == _hb.owner_id():
+            continue                                     # that data owner trades through the Vercel book
         if owner_addr and bk["account_address"].lower() == owner_addr:
-            out.append({"book": f"u:{bk['user_id'][:8]}", "ran": False, "reasons": ["same account as the owner's"]})
+            out.append({"book": f"o:{bk['data_owner']}", "ran": False, "reasons": ["same account as the owner's"]})
             continue
         row = {"account_address": bk["account_address"], "has_key": True, "settings": bk["settings"]}
-        spec = _user_book(bk["user_id"], bk["username"], row, bk["agent_key"])
+        spec = _user_book(bk["data_owner"], row, bk["agent_key"])
         r = _hl_1d_pass(now_ms, spec=spec)
-        out.append({"book": f"u:{bk['user_id'][:8]}", **{k: v for k, v in r.items() if k in
+        out.append({"book": f"o:{bk['data_owner']}", **{k: v for k, v in r.items() if k in
                                                           ("ran", "placed", "filled", "closed", "blocked",
                                                            "reasons", "error")}})
     return out
@@ -7236,27 +7243,30 @@ def _hl_1d_last(net=None, spec=None):
 
 @app.post("/api/hl/1d/account")
 def api_hl_1d_account():
-    """A superadmin connects / updates THEIR OWN mainnet book: account address,
-    agent key (stored encrypted, never returned), settings. {"remove_key": true}
-    removes the key. The owner's Vercel book is changed in Vercel, not here."""
+    """A superadmin connects / updates their DATA OWNER's mainnet book: account
+    address, agent key (stored encrypted, never returned), settings.
+    {"remove_key": true} removes the key. The Vercel book is changed in Vercel."""
     import auth as _auth
     import hl_1d as _h1
     import hl_books as _hb
     u = _auth.current_user()
     if not u or u.get("role") != "superadmin":
         return jsonify({"ok": False, "error": "Superadmin only"}), 403
-    if _hb.owner_username() and str(u.get("username") or "").lower() == _hb.owner_username():
+    owner = str(u.get("data_owner") or "").strip().lower()
+    if not owner:
+        return jsonify({"ok": False, "error": "This login is not mapped to a data owner yet"}), 409
+    if _hb.owner_id() and owner == _hb.owner_id():
         return jsonify({"ok": False, "error": "Your book is set in Vercel (HL_1D_MAINNET_* variables)"}), 409
     body = request.get_json(silent=True) or {}
     try:
         if body.get("remove_key"):
-            row = _hb.remove_key(u["id"])
+            row = _hb.remove_key(owner)
         else:
             st = body.get("settings") if isinstance(body.get("settings"), dict) else {}
             acct, key = body.get("account_address"), body.get("agent_key")
             if acct is not None and not isinstance(acct, str) or key is not None and not isinstance(key, str):
                 return jsonify({"ok": False, "error": "bad input"}), 400
-            row = _hb.save(u["id"], account_address=acct, agent_key=key, settings=st,
+            row = _hb.save(owner, account_address=acct, agent_key=key, settings=st,
                            taken=[_h1.address("mainnet")])
     except _hb.BookError as exc:
         return jsonify({"ok": False, "error": str(exc)}), 400
@@ -10433,6 +10443,23 @@ def api_auth_user_reset_password(uid):
         return jsonify({"ok": False, "error_code": "BAD_PARAMS",
                         "error": "password must be a string"}), 400
     return _user_mgmt(lambda: _us.set_password(uid, pw))
+
+
+@app.post("/api/auth/users/<uid>/data-owner")
+def api_auth_user_set_data_owner(uid):
+    """Map a user to a DATA OWNER ({"data_owner": "santosh"}, or "" to unmap):
+    whose 1D mainnet book a superadmin sees. Account manager (user_admin) only."""
+    guard = _require_user_admin_session()
+    if guard:
+        return guard
+    bad = _bad_uuid(uid)
+    if bad:
+        return bad
+    import user_store as _us
+    v = _json_body().get("data_owner")
+    if v is not None and not isinstance(v, str):
+        return jsonify({"ok": False, "error_code": "BAD_PARAMS", "error": "data_owner must be a string"}), 400
+    return _user_mgmt(lambda: _us.set_data_owner(uid, v))
 
 
 @app.post("/api/auth/users/<uid>/role")
