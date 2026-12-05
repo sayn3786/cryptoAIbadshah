@@ -117,3 +117,43 @@ def test_route_uses_existing_operator_session_policy(configured, monkeypatch, ro
     else:
         assert result.status_code in (401, 403)
     configured.assert_not_called()
+
+
+@pytest.mark.parametrize("mode", ["ok", "missing", "unexpected", "error"])
+def test_storage_probe_is_direct_ping_only(monkeypatch, mode):
+    import kv
+    forbidden = Mock(side_effect=AssertionError("write or fallback attempted"))
+    for name in ("claim_durable", "claim", "get_value", "set_value", "_file_claim", "_file_load"):
+        monkeypatch.setattr(kv, name, forbidden)
+    monkeypatch.setattr(kv, "kv_enabled", lambda: mode != "missing")
+    command = Mock(return_value="PONG" if mode == "ok" else "unexpected private detail")
+    if mode == "error": command.side_effect = RuntimeError("private redis credentials")
+    monkeypatch.setattr(kv, "_kv_cmd", command)
+    result = pilot.storage_preflight()
+    assert result["ok"] is (mode == "ok")
+    assert result["redis_ping_ok"] is (mode == "ok")
+    assert result["read_only"] is True and result["activates_collection"] is False
+    assert result["claim_write_permissions_verified"] is False
+    assert "private" not in str(result)
+    if mode == "missing": command.assert_not_called()
+    else: command.assert_called_once_with("PING")
+    forbidden.assert_not_called()
+
+
+def test_storage_route_auth_status_and_redaction(client, monkeypatch):
+    path = "/api/hl/scalp/observation-storage-preflight"
+    probe = Mock(return_value={"ok": True, "read_only": True})
+    monkeypatch.setattr(pilot, "storage_preflight", probe)
+    assert client.get(path).status_code == 401
+    probe.assert_not_called()
+    headers = {"x-hl-token": "synthetic-admin-token"}
+    result = client.get(path, headers=headers)
+    assert result.status_code == 200
+    assert result.headers["Cache-Control"] == "no-store"
+    probe.return_value = {"ok": False, "error_code": "DURABLE_STORE_UNAVAILABLE"}
+    assert client.get(path, headers=headers).status_code == 503
+    probe.side_effect = RuntimeError("private redis credentials")
+    result = client.get(path, headers=headers)
+    assert result.status_code == 503
+    assert "private" not in result.get_data(as_text=True)
+    assert result.headers["Cache-Control"] == "no-store"

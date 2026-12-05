@@ -50,8 +50,18 @@
   "remaining_gates": [
     "Recheck runtime configuration and venue state immediately before any approved capture",
     "Confirm the exact deployed commit, schema, durable-claim availability and operator",
-    "Review and deploy the prepared per-call original-scalp-context guard (180 focused tests passed)",
     "Review the actual invocation path; this file has no production loader",
     "Obtain explicit approval for this exact cohort before enabling observation"
-  ]
+  ],
+  "readiness_review": {
+    "guard_deployed_commit": "2f0682fe0aa39ea3609f729b2e4e72e1d52a5023",
+    "database_health_via_commit": "1c9a9eeeb3463290777af5b3417cf141b635cf68",
+    "database_health_ok": true,
+    "migration_027_listed": true,
+    "kv_configured": true,
+    "direct_redis_connectivity": "NOT_VERIFIED",
+    "claim_write_permissions": "NOT_VERIFIED",
+    "invocation_integration": "NOT_IMPLEMENTED",
+    "operator_assigned": false
+  }
 }
