@@ -24,7 +24,17 @@ raw (not market-adjusted) returns are context.
 Before the run: a dry run on random-walk coins (no edge by construction) - the
 rule must not pass there.
 
+FOLLOW-UP (written Dec 5 2026 after the first run - which found no edge at
+10 / 20 / 40 days - and before this one): the same crosses, the SHORT reaction:
+  1d   the next daily close
+  wk   the next WEEKLY close (Monday 00:00 UTC; the close of the Sunday candle)
+Each judged by the same rule as above (30+, avg its way > 0 vs the market with
+z >= 2 per date, above the in-trend days, BOTH halves), separately; also the
+share that moved its way. Two more looks at the same events, so a lone pass
+here is weaker than it reads.
+
     python -m golden_cross_test --days 3400
+    python -m golden_cross_test --days 3400 --short
 """
 from __future__ import annotations
 
@@ -34,6 +44,8 @@ from typing import Dict, List, Optional, Sequence
 
 HORIZONS = (10, 20, 40)
 MAIN_H = 20
+SHORT = ("1d", "wk")                 # the follow-up: next daily / weekly close
+DAY_MS = 86_400_000
 MIN_N, MIN_Z = 30, 2.0
 
 
@@ -49,7 +61,22 @@ def _sma(xs: Sequence[float], n: int) -> List[Optional[float]]:
     return out
 
 
-def events(series: Dict[str, List[Dict]]) -> Dict[str, List[Dict]]:
+def end_index(days: Sequence[int], i: int, h) -> Optional[int]:
+    """Index of the close `h` after day i: an int = that many daily closes;
+    "1d" = the next one; "wk" = the next weekly close (the first later candle
+    opening on a Sunday UTC - it closes at Monday 00:00)."""
+    if h == "1d":
+        h = 1
+    if isinstance(h, int):
+        return i + h if i + h < len(days) else None
+    from datetime import datetime, timezone
+    for j in range(i + 1, min(len(days), i + 8)):
+        if datetime.fromtimestamp(days[j] / 1000, tz=timezone.utc).weekday() == 6:
+            return j
+    return None
+
+
+def events(series: Dict[str, List[Dict]], horizons=HORIZONS) -> Dict[str, List[Dict]]:
     """{"cross": [...], "trend": [...]} - every cross, and every in-trend day
     (the 50 already on a side, not a cross day) as the baseline."""
     closes = {s: {int(c["timestamp"]): float(c["close"]) for c in cs} for s, cs in series.items()}
@@ -67,12 +94,13 @@ def events(series: Dict[str, List[Dict]]) -> Dict[str, List[Dict]]:
             if not side:
                 continue
             row = {"sym": sym, "day": days[sym][i], "sign": side}
-            for h in HORIZONS:
-                if i + h >= len(cs):
+            for h in horizons:
+                j = end_index(days[sym], i, h)
+                if j is None:
                     row[h] = row[f"raw{h}"] = None
                     continue
-                d0, d1 = days[sym][i], days[sym][i + h]
-                own = (px[i + h] / px[i] - 1) * 100
+                d0, d1 = days[sym][i], days[sym][j]
+                own = (px[j] / px[i] - 1) * 100
                 if (d0, d1) not in mkt_cache:
                     mkt = [(cc[d1] / cc[d0] - 1) * 100 for cc in closes.values() if d0 in cc and d1 in cc]
                     mkt_cache[(d0, d1)] = sum(mkt) / len(mkt)
@@ -86,7 +114,7 @@ def events(series: Dict[str, List[Dict]]) -> Dict[str, List[Dict]]:
 def _stat(rows: Sequence[Dict], key) -> Dict:
     pts = [(r["day"], r[key]) for r in rows if r.get(key) is not None]
     if not pts:
-        return {"n": 0, "avg": None, "z": None, "days": 0}
+        return {"n": 0, "avg": None, "z": None, "days": 0, "its_way": None}
     by: Dict[int, List[float]] = {}
     for d, v in pts:
         by.setdefault(d, []).append(v)
@@ -96,34 +124,44 @@ def _stat(rows: Sequence[Dict], key) -> Dict:
         m = sum(means) / len(means)
         sd = (sum((x - m) ** 2 for x in means) / (len(means) - 1)) ** 0.5
         z = round(m / (sd / len(means) ** 0.5), 2) if sd > 0 else None
-    return {"n": len(pts), "avg": round(sum(v for _, v in pts) / len(pts), 3), "z": z, "days": len(means)}
+    return {"n": len(pts), "avg": round(sum(v for _, v in pts) / len(pts), 3), "z": z, "days": len(means),
+            "its_way": round(100 * sum(1 for _, v in pts if v > 0) / len(pts))}
 
 
-def half(cross: Sequence[Dict], trend: Sequence[Dict]) -> Dict:
+def _passes(m: Dict, b: Dict) -> bool:
+    return bool(m["n"] >= MIN_N and (m["avg"] or 0) > 0 and (m["z"] or 0) >= MIN_Z
+                and b["avg"] is not None and m["avg"] > b["avg"])
+
+
+def half(cross: Sequence[Dict], trend: Sequence[Dict], horizons=HORIZONS, judge=(MAIN_H,)) -> Dict:
     out = {}
     for name, sign in (("golden", 1), ("death", -1)):
         mine = [r for r in cross if r["sign"] == sign]
         base = [r for r in trend if r["sign"] == sign]
-        s = {h: _stat(mine, h) for h in HORIZONS}
-        raw = {h: _stat(mine, f"raw{h}") for h in HORIZONS}
-        b = _stat(base, MAIN_H)
-        m = s[MAIN_H]
-        ok = (m["n"] >= MIN_N and (m["avg"] or 0) > 0 and (m["z"] or 0) >= MIN_Z
-              and b["avg"] is not None and m["avg"] > b["avg"])
-        out[name] = {"stats": s, "raw": raw, "in_trend": b, "passes": ok}
+        s = {h: _stat(mine, h) for h in horizons}
+        raw = {h: _stat(mine, f"raw{h}") for h in horizons}
+        bt = {h: _stat(base, h) for h in judge}
+        by = {h: _passes(s[h], bt[h]) for h in judge}
+        out[name] = {"stats": s, "raw": raw, "in_trend": bt[judge[0]], "in_trend_by": bt, "passes_by": by,
+                     "passes": by[judge[0]]}
     return out
 
 
-def run(series: Dict[str, List[Dict]]) -> Dict:
-    ev = events(series)
+def run(series: Dict[str, List[Dict]], horizons=HORIZONS, judge=(MAIN_H,)) -> Dict:
+    ev = events(series, horizons)
     cross, trend = ev["cross"], ev["trend"]
     if not cross:
         return {"halves": {}, "edge": {}, "n": 0}
     ds = sorted({e["day"] for e in cross})
     split = ds[len(ds) // 2]
-    hv = {"older": half([e for e in cross if e["day"] < split], [e for e in trend if e["day"] < split]),
-          "recent": half([e for e in cross if e["day"] >= split], [e for e in trend if e["day"] >= split])}
+    hv = {"older": half([e for e in cross if e["day"] < split], [e for e in trend if e["day"] < split],
+                        horizons, judge),
+          "recent": half([e for e in cross if e["day"] >= split], [e for e in trend if e["day"] >= split],
+                         horizons, judge)}
     return {"halves": hv, "edge": {k: all(hv[x][k]["passes"] for x in hv) for k in ("golden", "death")},
+            "edge_by": {k: {h: all(hv[x][k]["passes_by"][h] for x in hv) for h in judge}
+                        for k in ("golden", "death")},
+            "horizons": list(horizons), "judge": list(judge),
             "n": len(cross), "split": split, "coins": len(series)}
 
 
@@ -143,12 +181,12 @@ def simulate(seed: int, coins: int = 30, days: int = 3000) -> Dict[str, List[Dic
     return out
 
 
-def dry_run(n: int = 40) -> Dict:
+def dry_run(n: int = 40, short: bool = False) -> Dict:
     passes = {"golden": 0, "death": 0}
     for s in range(n):
-        r = run(simulate(s))
+        r = run(simulate(s), SHORT, SHORT) if short else run(simulate(s))
         for k in passes:
-            passes[k] += bool(r["edge"].get(k))
+            passes[k] += any(r["edge_by"][k].values())
     return {"runs": n, **passes}
 
 
@@ -161,6 +199,34 @@ def _s(st: Dict) -> str:
     if not st["n"]:
         return "none"
     return f"{st['n']} · {st['avg']:+.2f}% · z {st['z']}"
+
+
+def render_short(res: Dict) -> str:
+    """The follow-up: the next daily and the next weekly close after a cross."""
+    L = ["✕ Golden / death cross: the reaction at the NEXT daily and NEXT weekly close (follow-up, pre-registered)",
+         "vs the market (its move taken out) · golden counted up, death down · 'its way' = share that moved its way", ""]
+    if not res.get("halves"):
+        return "\n".join(L + ["no data"])
+    L.append(f"{res['n']} crosses, {res['coins']} coins · halves split {_d(res['split'])}")
+    lab = {"1d": "next day", "wk": "next weekly close"}
+    for k, h in res["halves"].items():
+        L += ["", f"━━ {k} half"]
+        for name in ("golden", "death"):
+            x = h[name]
+            for hz in res["horizons"]:
+                st, raw, bt = x["stats"][hz], x["raw"][hz], x["in_trend_by"][hz]
+                if not st["n"]:
+                    continue
+                L.append(f"  {name} · {lab[hz]}: {st['avg']:+.2f}% vs mkt · z {st['z']} · its way {st['its_way']}% "
+                         f"of {st['n']} {'✅' if x['passes_by'][hz] else '❌'}")
+                L.append(f"     raw {raw['avg']:+.2f}% (its way {raw['its_way']}%) · no-cross days in that trend "
+                         f"{bt['avg']:+.2f}%")
+    L += ["", "Verdict: " + " · ".join(
+              f"{k} {lab[hz]} {'IS an edge ✅' if v else 'no ❌'}"
+              for k, by in res["edge_by"].items() for hz, v in by.items()),
+          "Same rule as before, per horizon: 30+ crosses, avg its way > 0 vs the market with z ≥ 2 (per date) AND "
+          "above no-cross days in that trend, in BOTH halves. A follow-up look at the same events."]
+    return "\n".join(L)
 
 
 def render_telegram(res: Dict) -> str:
@@ -189,16 +255,18 @@ def main(argv=None) -> int:
     ap.add_argument("--days", type=int, default=3400)
     ap.add_argument("--telegram", action="store_true")
     ap.add_argument("--dry-run", type=int, default=0)
+    ap.add_argument("--short", action="store_true", help="the follow-up: next daily / weekly close")
     args = ap.parse_args(argv)
     if args.dry_run:
-        print(dry_run(args.dry_run))
+        print(dry_run(args.dry_run, short=args.short))
         return 0
     import app as appmod
     import continuation_short_confirm as cs
     log = lambda m: print(m, file=sys.stderr)          # noqa: E731
     daily = cs.fetch_deep({s: appmod.SYMBOLS[s] for s in appmod.SCAN_SYMBOLS}, args.days, log=log)
-    res = run({s: v for s, v in daily.items() if v})
-    text = render_telegram(res)
+    data = {s: v for s, v in daily.items() if v}
+    res = run(data, SHORT, SHORT) if args.short else run(data)
+    text = render_short(res) if args.short else render_telegram(res)
     if args.telegram:
         import entry_exit_compare as ee
         import weekly_report
