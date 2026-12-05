@@ -1,5 +1,5 @@
 {
-  "status": "DRAFT_ACCOUNT_BOUND_NOT_APPROVED",
+  "status": "OWNER_APPROVED_PENDING_FINAL_READINESS",
   "collection_enabled": false,
   "environment": "production",
   "network": "testnet",
@@ -41,17 +41,16 @@
   "required_migration": "027",
   "reviewed_source_base": "6682e430110f47d3e6932e7525f7b14a9297b0fa",
   "runtime_preflight_path": "/api/hl/scalp/observation-preflight",
-  "operator": null,
+  "operator": "santosh, onkar",
   "scheduled": false,
-  "activation_approved": false,
+  "activation_approved": true,
   "no_eligible_setup_outcome": "EMPTY_NO_RETRY_NO_EXTENSION",
   "training_eligible": false,
   "attribution_verified": false,
   "remaining_gates": [
-    "Recheck runtime configuration and venue state immediately before any approved capture",
-    "Confirm the exact deployed commit, schema, durable-claim availability and operator",
-    "Review and deploy the inactive server-side loader; operator and approval reference remain unset",
-    "Obtain explicit approval for this exact cohort before enabling observation"
+    "Verify durable SET/NX claim permissions without consuming the real cohort claim",
+    "Recheck runtime configuration, venue state and schema immediately before the approved window",
+    "Provision the approved production configuration only after readiness gates pass"
   ],
   "readiness_review": {
     "guard_deployed_commit": "2f0682fe0aa39ea3609f729b2e4e72e1d52a5023",
@@ -61,8 +60,16 @@
     "kv_configured": true,
     "direct_redis_connectivity": "VERIFIED_PING_ONLY",
     "claim_write_permissions": "NOT_VERIFIED",
-    "invocation_integration": "LOCAL_PATCH_PENDING_REVIEW_AND_DEPLOYMENT",
-    "operator_assigned": false,
-    "redis_probe_deployed_commit": "eca6ed24d6067434a95cf4c99747617baff41fef"
-  }
+    "invocation_integration": "DEPLOYED_c210d6ca1d5c4bc527fab08b43c1bb25b27facee",
+    "operator_assigned": true,
+    "redis_probe_deployed_commit": "eca6ed24d6067434a95cf4c99747617baff41fef",
+    "latest_readonly_checks": {
+      "account_preflight_ok": true,
+      "database_health_ok": true,
+      "migration_027_listed": true,
+      "redis_ping_ok": true,
+      "claim_write_permissions_verified": false
+    }
+  },
+  "approval_reference": "owner approval in Codex chat, 2026-12-06 Asia/Singapore"
 }
