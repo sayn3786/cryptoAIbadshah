@@ -16,7 +16,7 @@
 
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/dashboard/css/dashboard.css?v=149" />
+  <link rel="stylesheet" href="/dashboard/css/dashboard.css?v=150" />
 </head>
 <body>
 
@@ -177,9 +177,17 @@
       <div class="price-change" id="priceChange">—</div>
       <div class="price-change-period" id="priceChangePeriod" style="font-size:.7rem;color:var(--muted2);margin-top:2px"></div>
       <div class="price-meta">
+        <span class="price-meta-tag" id="priceLiveTag">Live</span>
         <span id="priceHigh">H: —</span>
         <span id="priceLow">L: —</span>
         <span id="priceVol">Vol: —</span>
+      </div>
+      <div class="price-closed" id="priceClosed" style="display:none">
+        <div class="price-closed-head" id="priceClosedHead">Last closed candle</div>
+        <div class="price-closed-ohlc">
+          <span id="pcO">O: —</span><span id="pcH">H: —</span><span id="pcL">L: —</span><span id="pcC">C: —</span>
+        </div>
+        <div class="price-closed-foot" id="priceClosedFoot"></div>
       </div>
       <div id="priceDataQuality" class="price-dq" style="display:none"></div>
     </div>
@@ -1187,7 +1195,7 @@
 
 <script>
 (function () {
-  var DJS = "/dashboard/js/dashboard.js?v=298";
+  var DJS = "/dashboard/js/dashboard.js?v=299";
   var overlay = document.getElementById("cm-auth");
   var admin = document.getElementById("cm-admin");
   var appLoaded = false;

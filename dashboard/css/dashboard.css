@@ -213,6 +213,13 @@ a:hover { color: var(--gold2); }
 .price-change.up { color: var(--bull); }
 .price-change.dn { color: var(--bear); }
 .price-meta { display: flex; gap: 12px; font-size: .72rem; color: var(--muted); font-family: var(--mono); }
+.price-meta { flex-wrap: wrap; row-gap: 2px; }
+.price-meta-tag { color: var(--muted2); font-family: var(--font); }
+.price-closed { margin-top: 8px; padding: 7px 9px; border: 1px solid var(--border); border-radius: 8px;
+  background: rgba(148,163,184,.05); }
+.price-closed-head { font-size: .7rem; color: var(--muted2); margin-bottom: 3px; }
+.price-closed-ohlc { display: flex; flex-wrap: wrap; gap: 4px 12px; font: .74rem var(--mono); color: var(--text); }
+.price-closed-foot { font-size: .66rem; color: var(--muted); margin-top: 3px; }
 
 /* Signal Card */
 .signal-card { display: flex; flex-direction: column; gap: 10px; }
