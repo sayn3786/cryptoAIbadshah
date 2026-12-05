@@ -7093,18 +7093,22 @@ def _hl_user_books_pass(now_ms=None) -> list:
 
 
 def _hl_1d_status_fn():
-    """signal_id -> the tracker's status (None when unknown), cached per pass."""
-    cache = {}
+    """signal_id -> the tracker's status (None when unknown), cached per pass.
+    status.detail(signal_id) gives the row (entry / close price) for the
+    reason a trade was let go."""
+    cache, rows = {}, {}
 
     def status(sid):
         if sid not in cache:
             try:
                 import signal_store as _st
                 row = _st.get_signal(sid)
+                rows[sid] = row
                 cache[sid] = str(row.get("status") or "").upper() if row else None
             except Exception:
                 cache[sid] = None
         return cache[sid]
+    status.detail = lambda sid: rows.get(sid)
     return status
 
 
