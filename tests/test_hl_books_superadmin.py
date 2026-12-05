@@ -97,14 +97,14 @@ SUPER_NONE = {"id": "dddddddd-0000-0000-0000-000000000004", "username": "dan", "
 ADMIN = {"id": "cccccccc-0000-0000-0000-000000000003", "username": "op", "role": "admin"}
 
 
-def test_only_superadmin_sees_mainnet_and_admin_only_testnet(app_env):
+def test_superadmin_sees_both_admin_only_testnet(app_env):
     app, c, who, rows, _ = app_env
     who["u"] = ADMIN
     assert c.get("/api/hl/1d?net=mainnet").status_code == 403
     assert c.get("/api/hl/1d?net=testnet").status_code == 200
     who["u"] = SUPER_A
     assert c.get("/api/hl/1d?net=mainnet").status_code == 200
-    assert c.get("/api/hl/1d?net=testnet").status_code == 401
+    assert c.get("/api/hl/1d?net=testnet").status_code == 200        # superadmin = admin + mainnet
     who["u"] = {"id": "x", "username": "u", "role": "user"}
     assert c.get("/api/hl/1d?net=mainnet").status_code == 403
     who["u"] = None
@@ -238,7 +238,7 @@ def test_roles_and_migration():
     assert "ADD COLUMN IF NOT EXISTS data_owner" in sql and "data_owner       text PRIMARY KEY" in sql
     assert "agent_key_enc" in sql and "hl_books_account_unique" in sql
     js = open(os.path.join(root, "dashboard", "js", "mainnet.js")).read()
-    assert "/api/hl/1d/account" in js and 'u.role === "superadmin" ? "mainnet" : "testnet"' in js
+    assert "/api/hl/1d/account" in js and 'u.role === "superadmin" ? ["mainnet", "testnet"] : ["testnet"]' in js
 
 
 def test_create_user_needs_a_valid_data_owner_for_superadmin():
@@ -345,3 +345,22 @@ def test_logout_is_reachable_from_the_users_panel():
     assert 'id="cm-u-logout"' in html
     assert 'getElementById("cm-u-logout").addEventListener("click", logOut)' in html
     assert ".catch(function () {})\n      .then(function () { location.reload(); })" in html
+
+
+def test_superadmin_has_every_admin_power_but_admin_never_the_live_book(app_env, monkeypatch):
+    app, c, who, rows, _ = app_env
+    import auth
+    monkeypatch.setattr(auth, "enforcement_enabled", lambda: True)
+    who["u"] = SUPER_A
+    assert auth.is_admin() and app._hl_admin_ok()
+    assert app._enforce_dashboard_auth.__call__ is not None
+    with app.app.test_request_context("/api/hl/scalp"):
+        assert app._enforce_dashboard_auth() is None                   # trades surfaces open to superadmin
+    who["u"] = ADMIN
+    with app.app.test_request_context("/api/hl/scalp"):
+        assert app._enforce_dashboard_auth() is None
+    assert c.get("/api/hl/1d?net=mainnet").status_code == 403          # but never the live book
+    who["u"] = {"id": "x", "username": "u", "role": "user"}
+    with app.app.test_request_context("/api/hl/scalp"):
+        assert app._enforce_dashboard_auth()[1] == 403
+    assert not auth.is_admin()

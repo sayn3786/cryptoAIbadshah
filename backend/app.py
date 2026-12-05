@@ -937,6 +937,8 @@ _FLIP_LABELS = {
     "supertrend": ("SuperTrend flipped bullish", "SuperTrend flipped bearish"),
     "ema50":      ("Price crossed above EMA 50", "Price crossed below EMA 50"),
     "ichimoku":   ("Ichimoku bullish TK cross", "Ichimoku bearish TK cross"),
+    "ma_cross":   ("Golden cross ✕ (SMA 50 crossed above SMA 200)",
+                   "Death cross ✕ (SMA 50 crossed below SMA 200)"),
 }
 
 
@@ -988,6 +990,15 @@ def _indicator_flips_for(closed: list, tf: str, fresh_bars: Optional[int] = None
         ich = calculate_ichimoku(closed)
         _add("ichimoku", ich.get("tk_flipped_bars_ago"), ich.get("tk_flipped_ts"),
              ich.get("tk_previous_direction"))
+    except Exception:
+        pass
+    try:                                                 # golden / death cross (needs 200+ closes)
+        mc = candle_analysis.ma_cross(closed, candle_analysis.sma_series(closes, 50),
+                                      candle_analysis.sma_series(closes, 200))
+        last = mc.get("last")
+        if last:
+            _add("ma_cross", last["bars_ago"], flip_close_ts(closed, last["bars_ago"]),
+                 direction="bullish" if last["type"] == "golden" else "bearish")
     except Exception:
         pass
     return found
@@ -10267,11 +10278,9 @@ def _enforce_dashboard_auth():
     # Hyperliquid are the OPERATOR's (admin) — a user or user_admin session is
     # refused server-side, not merely hidden in the UI. Internal-token callers
     # already returned above, so this only restricts browser sessions.
-    # A superadmin reaches ONLY the 1D book endpoints (their own mainnet book;
-    # each handler checks whose book it is).
-    if u.get("role") == "superadmin" and (p == "/api/hl/1d" or p.startswith("/api/hl/1d/")):
-        return None
-    if _is_trades_path(p) and u.get("role") != "admin":
+    # superadmin = admin + their own mainnet book (each /api/hl/1d handler checks
+    # whose book it is); only the operator roles reach the trades surfaces.
+    if _is_trades_path(p) and u.get("role") not in ("admin", "superadmin"):
         return jsonify({"error": "Not permitted for this role",
                         "error_code": "FORBIDDEN_ROLE"}), 403
     return None

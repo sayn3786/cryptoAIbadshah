@@ -93,10 +93,16 @@ def current_user() -> Optional[Dict[str, Any]]:
     return result
 
 
+# The operator's powers (trades, publish, Hyperliquid, testnet / scalp books).
+# superadmin = admin + the 1D MAINNET page (only their own data owner's book).
+OPERATOR_ROLES = ("admin", "superadmin")
+
+
 def is_admin() -> bool:
-    """The OPERATOR role: trades, publish, Hyperliquid. NOT user management."""
+    """The OPERATOR role: trades, publish, Hyperliquid. NOT user management.
+    A superadmin has everything an admin has, plus their own mainnet book."""
     u = current_user()
-    return bool(u and u.get("role") == "admin")
+    return bool(u and u.get("role") in OPERATOR_ROLES)
 
 
 def is_user_admin() -> bool:
@@ -135,7 +141,7 @@ def admin_required(fn: Callable) -> Callable:
         if u is None:
             return jsonify({"error": "Authentication required",
                             "error_code": "AUTH_REQUIRED"}), 401
-        if u.get("role") != "admin":
+        if u.get("role") not in OPERATOR_ROLES:
             return jsonify({"error": "Admin only", "error_code": "FORBIDDEN"}), 403
         return fn(*a, **k)
     return _wrap

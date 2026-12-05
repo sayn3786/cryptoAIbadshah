@@ -1154,7 +1154,7 @@
       <label>Profile
         <select id="cm-nr">
           <option value="user">user — charts and analysis only</option>
-          <option value="superadmin">superadmin — their own mainnet (real-money) book</option>
+          <option value="superadmin">superadmin — everything admin has + their own mainnet (real-money) book</option>
           <option value="admin">admin — operator: trades, testnet, scalp</option>
           <option value="user_admin">user_admin — manages users only</option>
         </select></label>
@@ -1301,7 +1301,7 @@
     //   user       → charts / analysis only
     var role = (user && user.role) || "user";
     try { document.body.setAttribute("data-role", role); } catch (e) {}
-    var isAdmin = role === "admin";
+    var isAdmin = role === "admin" || role === "superadmin";   // superadmin = admin + mainnet
     var isUserAdmin = role === "user_admin";
     document.getElementById("cm-who").textContent = (user && user.username) || "";
     document.getElementById("cm-hl-status").style.display = isAdmin ? "" : "none";
