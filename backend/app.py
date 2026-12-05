@@ -4076,6 +4076,54 @@ def api_hl_liq():
                             "positions. Information, not yet tested."})
 
 
+# ── Iceberg recording (iceberg.py; rules fixed Dec 5 2026) ──────────────────
+ICEBERG_TTL = 400 * 86_400
+
+
+@app.post("/api/iceberg/log")
+def api_iceberg_log_add():
+    """iceberg_record posts a session's per-coin summaries ({date, sessions}):
+    appended to that day's log. Server token only (fails closed)."""
+    if not _internal_auth_ok():
+        return jsonify({"ok": False, "error": "Unauthorized"}), 401
+    body = request.get_json(silent=True) or {}
+    date, sessions = str(body.get("date") or ""), body.get("sessions")
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", date) or not isinstance(sessions, list):
+        return jsonify({"ok": False, "error": "bad payload"}), 400
+    import kv as _kv
+    key = f"iceberg:log:{_deploy_env()}:{date}"
+    try:
+        day = json.loads(_kv.get_value(key) or "[]")
+        day = day if isinstance(day, list) else []
+        day.extend(x for x in sessions if isinstance(x, dict))
+        if not _kv.set_value(key, json.dumps(day), ttl_seconds=ICEBERG_TTL):
+            return jsonify({"ok": False, "error": "KV"}), 503
+    except Exception:
+        return jsonify({"ok": False, "error": "KV"}), 503
+    return jsonify({"ok": True, "date": date, "sessions": len(day)})
+
+
+@app.get("/api/iceberg/log")
+def api_iceberg_log():
+    """The recorded iceberg sessions (?days=N, 1-400, default 120), for
+    iceberg_test. Server token only."""
+    if not _internal_auth_ok():
+        return jsonify({"ok": False, "error": "Unauthorized"}), 401
+    days = _int_arg("days", 120, 1, 400)
+    import kv as _kv
+    end = datetime.now(timezone.utc).date()
+    out = []
+    for k in range(days):
+        day = (end - timedelta(days=k)).strftime("%Y-%m-%d")
+        try:
+            v = json.loads(_kv.get_value(f"iceberg:log:{_deploy_env()}:{day}") or "null")
+        except Exception:
+            v = None
+        if v:
+            out.append({"date": day, "sessions": v})
+    return jsonify({"ok": True, "days": sorted(out, key=lambda d: d["date"])})
+
+
 @app.get("/api/hl-liq/log")
 def api_hl_liq_log():
     """The pre-registered liquidation tests' data (liq_forward_test): the daily
