@@ -6925,15 +6925,17 @@ def api_hl_manage():
             return guard
     import hl_account as _hl
     one_d = _hl_1d_pass()           # the 1D book's own testnet account (hl_1d)
+    one_dm = _hl_1d_pass(net="mainnet")   # the 1D MAINNET book: off unless both switches are on
     whale = _whale_follow_tick()    # 🐋 followed whales, every 2 minutes (mainnet reads only)
     if not _hl.configured():
-        return jsonify({"ok": False, "error_code": "HL_NOT_CONFIGURED", "hl_1d": one_d, "whale_follow": whale}), 503
+        return jsonify({"ok": False, "error_code": "HL_NOT_CONFIGURED", "hl_1d": one_d, "hl_1d_mainnet": one_dm,
+                        "whale_follow": whale}), 503
     try:
         import hl_manage
         with _hl_execute_lock:
             out = hl_manage.run()
         _alert_manager_pass(out)
-        return jsonify({**out, "hl_1d": one_d, "whale_follow": whale})
+        return jsonify({**out, "hl_1d": one_d, "hl_1d_mainnet": one_dm, "whale_follow": whale})
     except Exception:
         app.logger.exception("hyperliquid position manager failed")
         return jsonify({"ok": False, "error_code": "HL_MANAGE_FAILED",
@@ -6944,17 +6946,27 @@ def api_hl_manage():
 HL1D_TTL = 120 * 86_400
 
 
-def _hl_1d_key() -> str:
-    return f"hl1d:book:{_deploy_env()}"
+def _hl_1d_key(net=None) -> str:
+    """The book's KV key - testnet keeps its original key; mainnet its own."""
+    return f"hl1d:book:{_deploy_env()}" if str(net or "testnet") != "mainnet" else f"hl1d:book:mainnet:{_deploy_env()}"
 
 
-def _hl_1d_book() -> dict:
+def _hl_1d_book(net=None) -> dict:
     try:
         import kv as _kv
-        v = json.loads(_kv.get_value(_hl_1d_key()) or "{}")
+        v = json.loads(_kv.get_value(_hl_1d_key(net)) or "{}")
         return v if isinstance(v, dict) else {}
     except Exception:
         return {}
+
+
+def _hl_1d_paused(net=None) -> bool:
+    """The owner's pause (from the mainnet dashboard): no NEW trades."""
+    try:
+        import kv as _kv
+        return (_kv.get_value(_hl_1d_key(net) + ":paused") or "") == "1"
+    except Exception:
+        return False
 
 
 def _hl_1d_status_fn():
@@ -6973,12 +6985,14 @@ def _hl_1d_status_fn():
     return status
 
 
-def _hl_1d_pass(now_ms=None) -> dict:
-    """One pass of the 1D book: place today's 1D close picks, follow the
+def _hl_1d_pass(now_ms=None, net=None) -> dict:
+    """One pass of a 1D book: place today's 1D close picks, follow the
     tracker, then the position manager (stop to entry after TP1, orphan
-    clean-up) on the 1D account. Testnet only. Never raises."""
+    clean-up) on that book's account. net: "testnet" (default) or "mainnet"
+    (off unless HL_ALLOW_MAINNET and HL_1D_MAINNET_EXECUTE). Never raises."""
     import hl_1d as _h1
-    g = _h1.gate()
+    net = _h1._net(net)
+    g = _h1.gate(net)
     if not g["ok"]:
         return {"ran": False, "reasons": g["reasons"]}
     try:
@@ -6987,15 +7001,19 @@ def _hl_1d_pass(now_ms=None) -> dict:
         now_ms = int(now_ms if now_ms is not None else time.time() * 1000)
         now = datetime.fromtimestamp(now_ms / 1000, timezone.utc)
         picks = list((_close_load(close_publish.close_key(now), close_publish.DAILY) or {}).get("recs") or [])
-        book = _hl_1d_book()
-        with _hl_execute_lock, _ha.using(_h1.address(), _h1.key(), _h1.TAG):
+        book = _hl_1d_book(net)
+        conf = _h1.cfg(net)
+        with _hl_execute_lock, _ha.using(_h1.address(net), _h1.key(net), _h1.tag(net)):
             # "test": one trade ever (none while the book holds any), then only follow it
             cap = (0 if book else 1) if g["mode"] == "test" else None
-            res = _h1.step(book, picks, io=_h1.real_io(status_fn=_hl_1d_status_fn()), now_ms=now_ms,
-                           max_new=cap)
+            block = _h1.new_trades_block(book, now_ms, net=net, paused=_hl_1d_paused(net), conf=conf)
+            if block:
+                cap = 0                                  # paused / daily loss stop: follow, open nothing
+            res = _h1.step(book, picks, io=_h1.real_io(status_fn=_hl_1d_status_fn(), net=net), now_ms=now_ms,
+                           conf=conf, max_new=cap)
             try:
                 import kv as _kv
-                _kv.set_value(_hl_1d_key(), json.dumps(_h1.trim(book)), ttl_seconds=HL1D_TTL)
+                _kv.set_value(_hl_1d_key(net), json.dumps(_h1.trim(book)), ttl_seconds=HL1D_TTL)
             except Exception:
                 res["errors"].append({"step": "save", "error": "KV"})
             # P&L of the trades that closed (only FILLED picks count): Hyperliquid's
@@ -7005,40 +7023,43 @@ def _hl_1d_pass(now_ms=None) -> dict:
             if need:
                 try:
                     start = min(int(r["filled_ms"]) for r in need) - 3_600_000
-                    fills = _ha.fills_paged(_ha.account_address(), start, env=_h1.ENV)
+                    fills = _ha.fills_paged(_ha.account_address(), start, env=net)
                     if _h1.attach_pnl(book, _ha.closed_trades(fills, now_ms, days=10)):
                         import kv as _kv
-                        _kv.set_value(_hl_1d_key(), json.dumps(_h1.trim(book)), ttl_seconds=HL1D_TTL)
+                        _kv.set_value(_hl_1d_key(net), json.dumps(_h1.trim(book)), ttl_seconds=HL1D_TTL)
                 except Exception:
                     res["errors"].append({"step": "pnl", "error": "fills"})
-            mng = hl_manage.run(env=_h1.ENV, evidence=False)
+            mng = hl_manage.run(env=net, evidence=False)
         rec = _h1.record(book)
         for kind in ("placed", "filled"):
             for r in res[kind]:
-                _scalp_private(_h1.note(kind, {**r, "_record": rec}))
+                _scalp_private(_h1.note(kind, {**r, "_record": rec}, net))
         for r in res["closed"]:
             if r.get("pnl_usd") is None:              # cancelled, or the P&L comes a pass later
-                _scalp_private(_h1.note("closed", {**r, "_record": rec}))
+                _scalp_private(_h1.note("closed", {**r, "_record": rec}, net))
         # each traded close's P&L is said ONCE - now, or in a later pass when it arrives
         for r in book.values():
             if r.get("pnl_usd") is None or not r.get("signal_id"):
                 continue
             try:
                 import kv as _kv
-                if _kv.claim(f"hl1d:pnl:{_deploy_env()}:{r['signal_id']}", ttl_seconds=30 * 86_400):
-                    _scalp_private(_h1.note("closed", {**r, "_record": rec}))
+                claim = (f"hl1d:pnl:{_deploy_env()}:{r['signal_id']}" if net == "testnet"
+                         else f"hl1d:pnl:mainnet:{_deploy_env()}:{r['signal_id']}")
+                if _kv.claim(claim, ttl_seconds=30 * 86_400):
+                    _scalp_private(_h1.note("closed", {**r, "_record": rec}, net))
             except Exception:
                 pass
         last = {"at": datetime.fromtimestamp(now_ms / 1000, timezone.utc).isoformat(timespec="seconds"),
                 "picks_today": [f"{p.get('symbol')} {p.get('direction')}" for p in picks],
                 "placed": len(res["placed"]), "skipped": res["skipped"], "errors": res["errors"],
-                "manager": {"actions": mng.get("actions"), "reason": mng.get("reason")}}
+                "blocked": block, "manager": {"actions": mng.get("actions"), "reason": mng.get("reason")}}
         try:
             import kv as _kv
-            _kv.set_value(_hl_1d_key() + ":last", json.dumps(last), ttl_seconds=2 * 86_400)
+            _kv.set_value(_hl_1d_key(net) + ":last", json.dumps(last), ttl_seconds=2 * 86_400)
         except Exception:
             pass
-        return {"ran": True, "mode": g["mode"], "placed": len(res["placed"]), "filled": len(res["filled"]),
+        return {"ran": True, "net": net, "mode": g["mode"], "blocked": block,
+                "placed": len(res["placed"]), "filled": len(res["filled"]),
                 "closed": len(res["closed"]), "skipped": res["skipped"], "errors": res["errors"],
                 "manager": {"actions": mng.get("actions"), "reason": mng.get("reason")},
                 **_h1.summary(book)}
@@ -7046,7 +7067,7 @@ def _hl_1d_pass(now_ms=None) -> dict:
         app.logger.exception("hl 1d pass failed")
         try:
             import kv as _kv
-            _kv.set_value(_hl_1d_key() + ":last", json.dumps(
+            _kv.set_value(_hl_1d_key(net) + ":last", json.dumps(
                 {"at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                  "error": type(exc).__name__}), ttl_seconds=2 * 86_400)
         except Exception:
@@ -7056,26 +7077,126 @@ def _hl_1d_pass(now_ms=None) -> dict:
 
 @app.get("/api/hl/1d")
 def api_hl_1d():
-    """The 1D testnet book: switches, sizing, and its trades. Admin only."""
+    """A 1D book (?net=testnet default | mainnet): switches, sizing, its
+    trades, record and stats. Admin only."""
     guard = _require_hl_admin()
     if guard:
         return guard
     import hl_1d as _h1
     import hl_account as _ha
-    book = _hl_1d_book()
-    rows = sorted(book.values(), key=lambda r: r.get("placed_ms") or 0)[-60:]
-    return jsonify({"gate": _h1.gate(), "config": _h1.cfg(), "network": _h1.ENV,
-                    "account": _ha._mask(_h1.address()) if _h1.address() else None,
-                    "summary": _h1.summary(book), "record": _h1.record(book),
-                    "last_pass": _hl_1d_last(), "trades": rows})
+    net = _h1._net(request.args.get("net"))
+    book = _hl_1d_book(net)
+    now_ms = int(time.time() * 1000)
+    paused = _hl_1d_paused(net)
+    conf = _h1.cfg(net)
+    rows = sorted(book.values(), key=lambda r: r.get("placed_ms") or 0)[-120:]
+    return jsonify({"gate": _h1.gate(net), "config": conf, "network": net,
+                    "account": _ha._mask(_h1.address(net)) if _h1.address(net) else None,
+                    "summary": _h1.summary(book), "record": _h1.record(book), "stats": _h1.stats(book),
+                    "paused": paused, "loss_24h_usd": _h1.loss_24h(book, now_ms),
+                    "blocked": _h1.new_trades_block(book, now_ms, net=net, paused=paused, conf=conf),
+                    "last_pass": _hl_1d_last(net), "trades": rows})
 
 
-def _hl_1d_last():
+def _hl_1d_last(net=None):
     try:
         import kv as _kv
-        return json.loads(_kv.get_value(_hl_1d_key() + ":last") or "null")
+        return json.loads(_kv.get_value(_hl_1d_key(net) + ":last") or "null")
     except Exception:
         return None
+
+
+@app.get("/api/hl/1d/live")
+def api_hl_1d_live():
+    """The book's account on Hyperliquid right now (?net=): balance, open
+    positions with mark / stop / targets / liquidation, and closed round trips
+    (?days=, default 90). Read-only. Admin only."""
+    guard = _require_hl_admin()
+    if guard:
+        return guard
+    import hl_1d as _h1
+    import hl_account as _ha
+    net = _h1._net(request.args.get("net"))
+    if not _h1.address(net):
+        return jsonify({"configured": False, "network": net})
+    days = _int_arg("days", 90, 1, 365)
+    try:
+        with _ha.using(_h1.address(net), _h1.key(net), _h1.tag(net)):
+            d = _ha.positions_detail(env=net, days=days)
+        return jsonify({**d, "network": net})
+    except Exception:
+        app.logger.exception("hl 1d live read failed")
+        return jsonify({"ok": False, "error": "Hyperliquid read failed", "network": net}), 502
+
+
+def _hl_1d_body():
+    body = request.get_json(silent=True) or {}
+    import hl_1d as _h1
+    return body, _h1._net(body.get("net"))
+
+
+@app.post("/api/hl/1d/pause")
+def api_hl_1d_pause():
+    """Pause / resume NEW trades on a 1D book ({"net", "paused": bool}).
+    Open trades are still followed (stops, targets, 7-day close). Admin only."""
+    guard = _require_hl_admin()
+    if guard:
+        return guard
+    body, net = _hl_1d_body()
+    paused = bool(body.get("paused"))
+    try:
+        import kv as _kv
+        _kv.set_value(_hl_1d_key(net) + ":paused", "1" if paused else "0", ttl_seconds=365 * 86_400)
+    except Exception:
+        return jsonify({"ok": False, "error": "could not save"}), 503
+    _scalp_private(f"{'⏸' if paused else '▶️'} 1D {net} book: new trades {'PAUSED' if paused else 'resumed'} "
+                   f"from the dashboard")
+    return jsonify({"ok": True, "net": net, "paused": paused})
+
+
+@app.post("/api/hl/1d/close")
+def api_hl_1d_close():
+    """Close one coin's position on a 1D book at market ({"net", "coin"}) and
+    cancel its stop / targets. Admin only; mainnet needs HL_ALLOW_MAINNET."""
+    guard = _require_hl_admin()
+    if guard:
+        return guard
+    import hl_1d as _h1
+    import hl_account as _ha
+    import hl_exchange as _he
+    import hl_execution as _hx
+    body, net = _hl_1d_body()
+    coin = str(body.get("coin") or "").strip().upper()
+    if not coin or not coin.replace("-", "").isalnum() or len(coin) > 20:
+        return jsonify({"ok": False, "error": "bad coin"}), 400
+    if net == "mainnet" and not _h1._flag("HL_ALLOW_MAINNET"):
+        return jsonify({"ok": False, "error": "HL_ALLOW_MAINNET is off"}), 403
+    if not (_h1.address(net) and _h1.key(net)):
+        return jsonify({"ok": False, "error": "the account is not set"}), 409
+    now_ms = int(time.time() * 1000)
+    try:
+        with _hl_execute_lock, _ha.using(_h1.address(net), _h1.key(net), _h1.tag(net)):
+            pos = {str(p.get("coin") or "").upper() for p in
+                   (_ha.account_state(env=net).get("open_positions") or [])}
+            if coin not in pos:
+                return jsonify({"ok": False, "error": f"no open {coin} position"}), 404
+            io = _h1.real_io(status_fn=lambda sid: None, net=net)
+            ok, detail = _he.order_accepted(_he.send_market_close(
+                coin, _hx.client_order_id(f"1dclose:{coin}", "close", str(now_ms)), net))
+            if not ok:
+                return jsonify({"ok": False, "error": str(detail)[:160]}), 502
+            io.cancel_exits(coin)
+            book = _hl_1d_book(net)
+            for r in book.values():
+                if r.get("coin") == coin and r.get("state") in ("open", "pending"):
+                    r.update(state="closed", closed_ms=now_ms, reason="closed from the dashboard")
+            import kv as _kv
+            _kv.set_value(_hl_1d_key(net), json.dumps(_h1.trim(book)), ttl_seconds=HL1D_TTL)
+    except Exception as exc:
+        app.logger.exception("hl 1d close failed")
+        return jsonify({"ok": False, "error": type(exc).__name__}), 502
+    _scalp_private(f"✋ 1D {net} book: {coin} closed at market from the dashboard")
+    return jsonify({"ok": True, "net": net, "coin": coin})
 
 
 # How far back the every-minute manager looks for fully-closed trades to alert

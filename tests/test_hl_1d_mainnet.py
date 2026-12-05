@@ -1,0 +1,212 @@
+"""The 1D MAINNET book (Dec 5 2026): off unless both switches, its own
+account / settings / KV keys, the daily loss stop, the pause, the stats and
+the dashboard endpoints."""
+import json
+import os
+import sys
+
+import pytest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "backend"))
+
+import hl_1d as h  # noqa: E402
+
+H = 3_600_000
+MAIN_VARS = ("HL_1D_MAINNET_EXECUTE", "HYPERLIQUID_1D_MAINNET_ACCOUNT_ADDRESS", "HYPERLIQUID_1D_MAINNET_AGENT_KEY",
+             "HL_ALLOW_MAINNET", "HL_1D_MAINNET_RISK_USD", "HL_1D_MAINNET_LEVERAGE", "HL_1D_MAINNET_MAX_EXPOSURE_USD",
+             "HL_1D_MAINNET_DAILY_LOSS_USD", "HL_KILL_SWITCH")
+
+
+@pytest.fixture
+def env(monkeypatch):
+    for k in MAIN_VARS:
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("LIVE_TRADING_ENABLED", "1")
+    monkeypatch.setenv("HL_1D_EXECUTE", "1")
+    monkeypatch.setenv("HYPERLIQUID_1D_ACCOUNT_ADDRESS", "0xtest")
+    monkeypatch.setenv("HYPERLIQUID_1D_AGENT_KEY", "testkey")
+    monkeypatch.setenv("HYPERLIQUID_ACCOUNT_ADDRESS", "0xscalp")
+    return monkeypatch
+
+
+def _main_on(m):
+    m.setenv("HL_ALLOW_MAINNET", "1")
+    m.setenv("HL_1D_MAINNET_EXECUTE", "1")
+    m.setenv("HYPERLIQUID_1D_MAINNET_ACCOUNT_ADDRESS", "0xmain")
+    m.setenv("HYPERLIQUID_1D_MAINNET_AGENT_KEY", "mainkey")
+
+
+def test_mainnet_is_off_by_default_and_needs_both_switches(env):
+    assert h.gate()["ok"]                                    # the testnet book is unchanged
+    g = h.gate("mainnet")
+    assert not g["ok"] and g["env"] == "mainnet"
+    assert "HL_1D_MAINNET_EXECUTE is off" in g["reasons"] and "HL_ALLOW_MAINNET is off" in g["reasons"]
+    _main_on(env)
+    assert h.gate("mainnet")["ok"]
+    env.delenv("HL_ALLOW_MAINNET")                           # the app-wide lock alone keeps it off
+    assert "HL_ALLOW_MAINNET is off" in h.gate("mainnet")["reasons"]
+    env.setenv("HL_ALLOW_MAINNET", "1")
+    env.setenv("HL_1D_MAINNET_EXECUTE", "0")                 # and so does its own switch
+    assert not h.gate("mainnet")["ok"]
+    env.setenv("HL_1D_MAINNET_EXECUTE", "test")
+    assert h.gate("mainnet")["mode"] == "test" and h.gate("mainnet")["ok"]
+
+
+def test_mainnet_has_its_own_account_and_settings(env):
+    _main_on(env)
+    assert h.address("mainnet") == "0xmain" and h.key("mainnet") == "mainkey"
+    assert h.address() == "0xtest" and h.tag() == "1d" and h.tag("mainnet") == "1d-main"
+    c = h.cfg("mainnet")
+    assert c == {"risk_usd": 30.0, "leverage": 5, "max_exposure_usd": 5000.0, "daily_loss_usd": 90.0}
+    env.setenv("HL_1D_MAINNET_RISK_USD", "10")
+    env.setenv("HL_1D_MAINNET_DAILY_LOSS_USD", "25")
+    assert h.cfg("mainnet")["risk_usd"] == 10.0 and h.cfg("mainnet")["daily_loss_usd"] == 25.0
+    assert "daily_loss_usd" not in h.cfg() and h.cfg()["risk_usd"] == 30.0
+    env.setenv("HYPERLIQUID_1D_MAINNET_ACCOUNT_ADDRESS", "0xSCALP")
+    assert "the 1D account must not be the scalp's account" in h.gate("mainnet")["reasons"]
+
+
+def test_anything_but_mainnet_is_testnet():
+    assert h._net("MAINNET") == "mainnet" and h._net(None) == "testnet" and h._net("main") == "testnet"
+
+
+def test_daily_loss_stop_and_pause():
+    now = 100 * 24 * H
+    book = {"a": {"pnl_usd": -50.0, "closed_ms": now - 2 * H, "filled_ms": 1},
+            "b": {"pnl_usd": -45.0, "closed_ms": now - 5 * H, "filled_ms": 1},
+            "c": {"pnl_usd": -500.0, "closed_ms": now - 30 * H, "filled_ms": 1}}    # older than 24h
+    assert h.loss_24h(book, now) == 95.0
+    conf = {"risk_usd": 30.0, "daily_loss_usd": 90.0}
+    assert h.new_trades_block(book, now, conf=conf) == "DAILY_LOSS_STOP"
+    book["d"] = {"pnl_usd": 20.0, "closed_ms": now - H, "filled_ms": 1}                # a win nets it under
+    assert h.new_trades_block(book, now, conf=conf) is None
+    assert h.new_trades_block(book, now, conf=conf, paused=True) == "PAUSED"
+    assert h.new_trades_block(book, now, conf={"risk_usd": 30.0}) is None             # testnet: no loss stop
+
+
+def test_stats_curve_drawdown_and_coins():
+    book = {"1": {"coin": "ICP", "filled_ms": 1, "closed_ms": 10, "pnl_usd": 14.0},
+            "2": {"coin": "HBAR", "filled_ms": 2, "closed_ms": 20, "pnl_usd": -30.0},
+            "3": {"coin": "ICP", "filled_ms": 3, "closed_ms": 30, "pnl_usd": 22.0},
+            "4": {"coin": "SOL", "state": "cancelled"}}
+    s = h.stats(book)
+    assert s["closed"] == 3 and s["profit_factor"] == 1.2
+    assert s["avg_win_usd"] == 18.0 and s["avg_loss_usd"] == -30.0 and s["best_usd"] == 22.0
+    assert [c["pnl"] for c in s["curve"]] == [14.0, -16.0, 6.0] and s["max_drawdown_usd"] == 30.0
+    icp = next(c for c in s["by_coin"] if c["coin"] == "ICP")
+    assert icp == {"coin": "ICP", "trades": 2, "wins": 2, "pnl_usd": 36.0}
+    assert h.stats({})["profit_factor"] is None
+
+
+def test_notes_say_real_money_on_mainnet():
+    r = {"symbol": "SOLUSDT", "direction": "LONG", "state": "cancelled", "reason": "not filled in 24h"}
+    assert h.note("closed", r).startswith("📘 1D on HL testnet")
+    assert "MAINNET (real money)" in h.note("closed", r, "mainnet")
+
+
+# ── the app ──────────────────────────────────────────────────────────────────
+
+@pytest.fixture
+def client(env):
+    pytest.importorskip("flask")
+    import app
+    import kv
+    store = {}
+    env.setattr(kv, "get_value", lambda k: store.get(k))
+    env.setattr(kv, "set_value", lambda k, v, ttl_seconds=0: store.__setitem__(k, v) or True)
+    env.setenv("CRON_SECRET", "s3cret")
+    env.setattr(app, "_scalp_private", lambda *a, **k: None)
+    return app, app.app.test_client(), store
+
+
+HDR = {"x-cron-secret": "s3cret"}
+
+
+def test_endpoints_are_admin_only(client):
+    app, c, _ = client
+    assert c.get("/api/hl/1d?net=mainnet").status_code == 401
+    assert c.get("/api/hl/1d/live?net=mainnet").status_code == 401
+    assert c.post("/api/hl/1d/pause", json={"net": "mainnet", "paused": True}).status_code == 401
+    assert c.post("/api/hl/1d/close", json={"net": "mainnet", "coin": "SOL"}).status_code == 401
+
+
+def test_mainnet_book_is_separate_and_reports_its_state(client):
+    app, c, store = client
+    store[app._hl_1d_key()] = json.dumps({"t1": {"coin": "ICP", "state": "closed", "filled_ms": 1, "pnl_usd": 5.0}})
+    assert app._hl_1d_key("mainnet") != app._hl_1d_key()
+    j = c.get("/api/hl/1d?net=mainnet", headers=HDR).get_json()
+    assert j["network"] == "mainnet" and j["trades"] == [] and not j["gate"]["ok"]
+    assert j["config"]["daily_loss_usd"] == 90.0 and j["paused"] is False and j["blocked"] is None
+    t = c.get("/api/hl/1d", headers=HDR).get_json()
+    assert t["network"] == "testnet" and t["record"]["closed"] == 1 and t["stats"]["closed"] == 1
+    assert c.get("/api/hl/1d/live?net=mainnet", headers=HDR).get_json() == {"configured": False, "network": "mainnet"}
+
+
+def test_pause_blocks_new_trades_on_that_book_only(client):
+    app, c, store = client
+    assert c.post("/api/hl/1d/pause", json={"net": "mainnet", "paused": True}, headers=HDR).get_json()["paused"]
+    assert app._hl_1d_paused("mainnet") and not app._hl_1d_paused()
+    assert c.get("/api/hl/1d?net=mainnet", headers=HDR).get_json()["blocked"] == "PAUSED"
+    c.post("/api/hl/1d/pause", json={"net": "mainnet", "paused": False}, headers=HDR)
+    assert not app._hl_1d_paused("mainnet")
+
+
+def test_close_needs_the_mainnet_lock_and_a_real_coin(client, env):
+    app, c, _ = client
+    assert c.post("/api/hl/1d/close", json={"net": "mainnet", "coin": "SOL"}, headers=HDR).status_code == 403
+    assert c.post("/api/hl/1d/close", json={"net": "mainnet", "coin": "<x>"}, headers=HDR).status_code == 400
+    env.setenv("HL_ALLOW_MAINNET", "1")                   # lock open, but no mainnet account set
+    assert c.post("/api/hl/1d/close", json={"net": "mainnet", "coin": "SOL"}, headers=HDR).status_code == 409
+
+
+def test_mainnet_pass_does_nothing_while_off(client):
+    app, c, _ = client
+    out = app._hl_1d_pass(net="mainnet")
+    assert out["ran"] is False and "HL_ALLOW_MAINNET is off" in out["reasons"]
+
+
+def test_mainnet_pass_uses_its_own_account_network_and_blocks(client, env):
+    app, c, store = client
+    _main_on(env)
+    import hl_1d
+    import hl_manage
+    seen = {}
+
+    def fake_step(book, picks, *, io, now_ms, conf, max_new):
+        seen.update(max_new=max_new, conf=conf)
+        return {"placed": [], "filled": [], "closed": [], "skipped": {}, "errors": []}
+
+    def fake_io(*, status_fn, net=None):
+        import hl_account
+        seen.update(io_net=net, addr=hl_account.account_address(), key=hl_account.override_key())
+        return object()
+    env.setattr(hl_1d, "step", fake_step)
+    env.setattr(hl_1d, "real_io", fake_io)
+    env.setattr(hl_manage, "run", lambda env=None, evidence=True: seen.update(mng_env=env) or {})
+    env.setattr(app, "_close_load", lambda *a, **k: {"recs": []})
+    store[app._hl_1d_key("mainnet") + ":paused"] = "1"
+    out = app._hl_1d_pass(net="mainnet")
+    assert out["ran"] and out["net"] == "mainnet" and out["blocked"] == "PAUSED"
+    assert seen["max_new"] == 0 and seen["io_net"] == "mainnet" and seen["mng_env"] == "mainnet"
+    assert seen["addr"] == "0xmain" and seen["key"] == "mainkey" and seen["conf"]["daily_loss_usd"] == 90.0
+    assert json.loads(store[app._hl_1d_key("mainnet") + ":last"])["blocked"] == "PAUSED"
+
+
+def test_dashboard_page_exists_and_is_linked():
+    root = os.path.join(os.path.dirname(__file__), "..", "dashboard")
+    html = open(os.path.join(root, "mainnet.html")).read()
+    js = open(os.path.join(root, "js", "mainnet.js")).read()
+    assert 'src="/dashboard/js/mainnet.js' in html and 'id="loginForm"' in html
+    assert "/api/hl/1d/live?net=" in js and "/api/hl/1d/pause" in js and "/api/hl/1d/close" in js
+    assert ".innerHTML" not in js                                         # API values go in as text only
+    assert "/dashboard/mainnet.html" in open(os.path.join(root, "index.html")).read()
+
+
+def test_nothing_signs_for_mainnet_without_the_lock(monkeypatch):
+    import hl_exchange as he
+    monkeypatch.delenv("HL_ALLOW_MAINNET", raising=False)
+    monkeypatch.setenv("HYPERLIQUID_AGENT_KEY", "0x" + "1" * 64)
+    with pytest.raises(RuntimeError, match="MAINNET_NOT_ALLOWED"):
+        he._exchange("mainnet")
+    with pytest.raises(RuntimeError, match="MAINNET_NOT_ALLOWED"):
+        he.send_market_close("SOL", "0x" + "0" * 32, "mainnet")
