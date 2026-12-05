@@ -99,22 +99,57 @@ def render_telegram(d: Dict) -> str:
     return "\n".join(x for x in L if x is not None)
 
 
+def render_check(c: Dict) -> str:
+    """The pre-flight (/api/hl/1d/check) for Telegram."""
+    mark = {True: "✅", False: "❌", None: "❔"}
+    L = [f"🛫 1D {c.get('network')} pre-flight: {'READY ✅' if c.get('ready') else 'NOT READY ❌'} (read-only, nothing sent)"]
+    for x in c.get("checks") or []:
+        L.append(f"{mark.get(x.get('ok'), '❔')} {x.get('name')}" + (f" - {x['detail']}" if x.get("detail") else ""))
+    dr = c.get("dry_run")
+    if dr:
+        L += ["", "Dry run of today's picks, as if trading were ON:",
+              "  picks: " + (", ".join(dr.get("picks") or []) or "none today")]
+        if dr.get("test_mode_cap") == 1:
+            L.append("  (test mode: only the strongest one is placed)")
+        if dr.get("blocked"):
+            L.append(f"  new trades blocked: {dr['blocked']}")
+        for w in dr.get("would_place") or []:
+            L.append(f"  WOULD PLACE {w['coin']} {w['direction']}: limit {w['entry']} · stop {w['sl']} · "
+                     f"${w['notional_usd']:,.2f} at {w['leverage']}x = ${w['margin_usd']:,.2f} margin · "
+                     f"${w['risk_usd']} at the stop")
+        if not dr.get("would_place"):
+            L.append("  would place nothing")
+        for sym, why in (dr.get("skipped") or {}).items():
+            L.append(f"  skip {sym}: {why}")
+        for e in dr.get("errors") or []:
+            L.append(f"  ⚠ {e.get('coin', '')} {e.get('step', '')}: {e.get('error', '')}")
+    return "\n".join(L)
+
+
 def main(argv=None) -> int:
     import argparse
     ap = argparse.ArgumentParser(prog="hl_1d_report", description=__doc__.split("\n\n")[0])
     ap.add_argument("--telegram", action="store_true")
     ap.add_argument("--net", default="testnet", choices=("testnet", "mainnet"))
+    ap.add_argument("--check", action="store_true", help="the read-only pre-flight instead of the record")
     args = ap.parse_args(argv)
     app_url, secret = os.getenv("APP_URL", ""), os.getenv("CRON_SECRET", "")
     if not app_url or not secret:
         print("error: APP_URL and CRON_SECRET are needed", file=sys.stderr)
         return 2
     try:
-        d = fetch(app_url, secret, args.net)
+        if args.check:
+            import requests
+            r = requests.get(f"{app_url.rstrip('/')}/api/hl/1d/check", params={"net": args.net},
+                             headers={"x-cron-secret": secret}, timeout=120)
+            r.raise_for_status()
+            d = r.json()
+        else:
+            d = fetch(app_url, secret, args.net)
     except Exception as exc:                             # noqa: BLE001
         print(f"error reading the 1D book: {type(exc).__name__}", file=sys.stderr)
         return 2
-    text = render_telegram(d)
+    text = render_check(d) if args.check else render_telegram(d)
     if args.telegram:
         import entry_exit_compare as ee
         import weekly_report

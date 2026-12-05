@@ -103,7 +103,7 @@ def test_stats_curve_drawdown_and_coins():
 
 
 def test_notes_say_real_money_on_mainnet():
-    r = {"symbol": "SOLUSDT", "direction": "LONG", "state": "cancelled", "reason": "not filled in 24h"}
+    r = {"symbol": "SOL", "direction": "LONG", "state": "cancelled", "reason": "not filled in 24h"}
     assert h.note("closed", r).startswith("📘 1D on HL testnet")
     assert "MAINNET (real money)" in h.note("closed", r, "mainnet")
 
@@ -234,3 +234,76 @@ def test_live_includes_spot_usdc(client, env):
     env.setattr(hl_account, "spot_usdc", lambda env=None: 250.5)
     j = c.get("/api/hl/1d/live?net=mainnet", headers=HDR).get_json()
     assert j["spot_usdc"] == 250.5 and j["network"] == "mainnet"
+
+
+def _preflight_env(env, app, agents):
+    import hl_account
+    import hl_meta
+    from eth_account import Account
+    acct = Account.create()
+    _main_on(env)
+    env.setenv("HL_1D_MAINNET_EXECUTE", "test")
+    env.setenv("HYPERLIQUID_1D_MAINNET_AGENT_KEY", acct.key.hex())
+    env.setenv("HYPERLIQUID_1D_MAINNET_ACCOUNT_ADDRESS", "0x" + "ab" * 20)
+    env.setattr(hl_account, "_post_info",
+                lambda body, env=None, session=None: [{"address": acct.address if agents else "0x" + "cd" * 20,
+                                                       "name": "bot", "validUntil": None}]
+                if body.get("type") == "extraAgents" else [])
+    env.setattr(hl_account, "account_state", lambda address=None, env=None, session=None:
+                {"account_value_usd": 0.0, "open_positions": []})
+    env.setattr(hl_account, "spot_usdc", lambda address=None, env=None, session=None: 11.74)
+    env.setattr(hl_account, "all_mids", lambda env=None, session=None: {"SOL": "101", "ETH": "2010"})
+    env.setattr(hl_meta, "asset_table", lambda env=None: {"SOL": {"sz_decimals": 2, "max_leverage": 20},
+                                                          "ETH": {"sz_decimals": 4, "max_leverage": 25}})
+    env.setattr(app, "_hl_1d_status_fn", lambda: (lambda sid: None))
+    picks = [{"signal_id": "s1", "symbol": "SOL", "direction": "LONG", "entry": 100, "sl": 92,
+              "tp_targets": [105, 110, 115], "strength": 70},
+             {"signal_id": "s2", "symbol": "ETH", "direction": "LONG", "entry": 2000, "sl": 1900,
+              "tp_targets": [2100, 2200, 2300], "strength": 90}]
+    env.setattr(app, "_close_load", lambda *a, **k: {"recs": picks})
+
+
+def test_preflight_dry_run_sends_nothing_and_flags_margin(client, env):
+    app, c, store = client
+    import hl_exchange
+    _preflight_env(env, app, agents=True)
+    env.setattr(hl_exchange, "_exchange", lambda *a, **k: (_ for _ in ()).throw(AssertionError("signed!")))
+    j = c.get("/api/hl/1d/check?net=mainnet", headers=HDR).get_json()
+    by = {x["name"]: x for x in j["checks"]}
+    assert by["Vercel switches and settings"]["ok"] and by["Agent key is approved for this account"]["ok"]
+    assert by["Account has USDC"]["ok"] and "unified account" in by["Account has USDC"]["detail"]
+    assert j["balance"]["free_usd"] == 11.74 and j["paused"] is True
+    dr = j["dry_run"]
+    assert dr["test_mode_cap"] == 1 and dr["picks"] == ["SOL LONG", "ETH LONG"]
+    # the strongest (ETH): $30 risk / 5% stop = $600 at 5x = $120 margin > $11.74 -> skipped; SOL too
+    assert dr["would_place"] == [] and dr["skipped"]["ETH"] == "INSUFFICIENT_MARGIN"
+    assert store.get(app._hl_1d_key("mainnet")) is None          # the real book is never written
+    env.setenv("HL_1D_MAINNET_RISK_USD", "0.5")                  # small enough to fit
+    j = c.get("/api/hl/1d/check?net=mainnet", headers=HDR).get_json()
+    w = j["dry_run"]["would_place"]
+    assert len(w) == 1 and w[0]["coin"] == "ETH" and w[0]["margin_usd"] == 2.0 and j["ready"]
+
+
+def test_preflight_catches_an_unapproved_or_own_key(client, env):
+    app, c, _ = client
+    _preflight_env(env, app, agents=False)
+    j = c.get("/api/hl/1d/check?net=mainnet", headers=HDR).get_json()
+    assert not j["ready"]
+    bad = next(x for x in j["checks"] if x["name"] == "Agent key is approved for this account")
+    assert bad["ok"] is False and "not an approved API wallet" in bad["detail"]
+    from eth_account import Account
+    k = Account.create()
+    env.setenv("HYPERLIQUID_1D_MAINNET_AGENT_KEY", k.key.hex())
+    env.setenv("HYPERLIQUID_1D_MAINNET_ACCOUNT_ADDRESS", k.address)
+    j = c.get("/api/hl/1d/check?net=mainnet", headers=HDR).get_json()
+    own = next(x for x in j["checks"] if x["name"].startswith("Agent key is an API wallet"))
+    assert own["ok"] is False and "can withdraw" in own["detail"]
+
+
+def test_preflight_report_renders():
+    import hl_1d_report as rep
+    t = rep.render_check({"network": "mainnet", "ready": False,
+                          "checks": [{"name": "A", "ok": True, "detail": "x"}, {"name": "B", "ok": False}],
+                          "dry_run": {"picks": ["ETHUSDT LONG"], "would_place": [], "test_mode_cap": 1,
+                                      "skipped": {"ETHUSDT": "INSUFFICIENT_MARGIN"}, "errors": []}})
+    assert "NOT READY" in t and "✅ A - x" in t and "❌ B" in t and "skip ETHUSDT: INSUFFICIENT_MARGIN" in t
