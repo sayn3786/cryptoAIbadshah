@@ -1125,29 +1125,53 @@
 <div id="cm-users-modal" role="dialog" aria-modal="true">
   <div class="box">
     <div class="hd">
-      <strong>User management</strong>
-      <button type="button" id="cm-users-close" class="x">✕</button>
+      <strong>Users</strong>
+      <span>
+        <button type="button" id="cm-u-add" class="cm-primary">+ Add user</button>
+        <button type="button" id="cm-users-close" class="x" aria-label="Close">✕</button>
+      </span>
     </div>
+
     <div class="cm-setup" id="cm-setup">
-      <div><b>Mainnet books</b> <span id="cm-setup-state">…</span></div>
-      <button type="button" id="cm-setup-run" style="display:none">Set up mainnet books</button>
-      <div id="cm-setup-owner" style="display:none">
-        Owner of the book whose keys are in Vercel (data owner):
-        <input id="cm-setup-owner-in" placeholder="e.g. santosh" size="12" autocomplete="off" />
-        <button type="button" id="cm-setup-owner-set">Set</button>
-      </div>
+      <span id="cm-setup-state">Mainnet books …</span>
+      <button type="button" id="cm-setup-run" class="cm-primary" style="display:none">Set up mainnet books</button>
+      <button type="button" id="cm-setup-change" class="cm-link" style="display:none">change owner</button>
+      <span id="cm-setup-owner" style="display:none">
+        <input id="cm-setup-owner-in" placeholder="data owner, e.g. santosh" size="14" autocomplete="off" />
+        <button type="button" id="cm-setup-owner-set" class="cm-primary">Save</button>
+      </span>
     </div>
-    <table id="cm-users-table"><thead><tr>
-      <th>User</th><th>Role</th><th>Data owner</th><th>Status</th><th>Actions</th>
-    </tr></thead><tbody id="cm-users-rows"></tbody></table>
-    <form id="cm-adduser" class="add">
-      <input id="cm-nu" placeholder="new username" autocomplete="off" />
-      <input id="cm-np" type="password" placeholder="password (8+)" autocomplete="new-password" />
-      <input id="cm-nd" placeholder="data owner ID (required for superadmin)" autocomplete="off"
-             pattern="[a-z0-9][a-z0-9_\-]{0,31}" title="lowercase letters, digits, - or _; unique per user" />
-      <select id="cm-nr"><option value="user">user</option><option value="user_admin">user_admin</option><option value="admin">admin</option><option value="superadmin">superadmin</option></select>
-      <button type="submit">Add user</button>
+
+    <!-- Add / Edit one user: everything about a user in one place -->
+    <form id="cm-editor" class="cm-editor" autocomplete="off" style="display:none">
+      <div class="cm-editor-title" id="cm-ed-title">Add user</div>
+      <label>Username<input id="cm-nu" autocomplete="off" /></label>
+      <label><span id="cm-np-label">Password (8+ characters)</span>
+        <input id="cm-np" type="password" autocomplete="new-password" /></label>
+      <label>Profile
+        <select id="cm-nr">
+          <option value="user">user — charts and analysis only</option>
+          <option value="superadmin">superadmin — their own mainnet (real-money) book</option>
+          <option value="admin">admin — operator: trades, testnet, scalp</option>
+          <option value="user_admin">user_admin — manages users only</option>
+        </select></label>
+      <label><span>Data owner ID <small id="cm-nd-hint">(required for superadmin · unique · e.g. santosh)</small></span>
+        <input id="cm-nd" autocomplete="off" placeholder="none" /></label>
+      <label id="cm-ed-status-row">Status
+        <select id="cm-ns"><option value="active">active — can sign in</option>
+          <option value="disabled">disabled — cannot sign in</option></select></label>
+      <div class="cm-editor-btns">
+        <button type="submit" class="cm-primary" id="cm-ed-save">Save</button>
+        <button type="button" id="cm-ed-cancel">Cancel</button>
+        <button type="button" id="cm-ed-delete" class="cm-danger" style="display:none">Delete user</button>
+      </div>
     </form>
+
+    <input id="cm-search" class="cm-search" type="search" placeholder="Search by username, profile or data owner"
+           autocomplete="off" />
+    <table id="cm-users-table"><thead><tr>
+      <th>User</th><th>Profile</th><th>Data owner</th><th>Status</th><th></th>
+    </tr></thead><tbody id="cm-users-rows"></tbody></table>
     <div class="msg" id="cm-users-msg"></div>
   </div>
 </div>
@@ -1168,7 +1192,7 @@
   #cm-users-modal{position:fixed;inset:0;z-index:99998;display:none;
     align-items:center;justify-content:center;background:rgba(4,6,10,.6)}
   #cm-users-modal.show{display:flex}
-  #cm-users-modal .box{width:min(94vw,640px);max-height:86vh;overflow:auto;
+  #cm-users-modal .box{width:min(94vw,760px);max-height:86vh;overflow:auto;
     background:#141922;border:1px solid #232a36;border-radius:14px;padding:18px 18px 16px;
     color:#e6e9ef;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
   #cm-users-modal .hd{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px}
@@ -1182,7 +1206,36 @@
   #cm-users-table select{background:#1b2230;color:#dbe2ee;border:1px solid #2a3240;
     border-radius:6px;padding:3px 5px;font-size:.7rem;margin:0 2px 2px 0}
   #cm-users-modal .add{display:flex;gap:8px;margin-top:14px;flex-wrap:wrap}
-  #cm-users-modal .cm-setup{display:flex;flex-direction:column;gap:8px;margin:0 0 14px;padding:10px 12px;
+  #cm-users-modal .cm-primary{background:#3b82f6;border:0;color:#fff;border-radius:8px;padding:7px 14px;
+    font-weight:600;cursor:pointer}
+  #cm-users-modal .cm-danger{background:transparent;border:1px solid rgba(239,68,68,.6);color:#fecaca;
+    border-radius:8px;padding:7px 14px;cursor:pointer;margin-left:auto}
+  #cm-users-modal .cm-link{background:none;border:0;color:#60a5fa;cursor:pointer;text-decoration:underline;padding:0}
+  #cm-users-modal .cm-setup .cm-link{background:none;color:#60a5fa;padding:0;font-weight:400}
+  #cm-users-modal .hd > span{display:flex;gap:10px;align-items:center}
+  #cm-users-modal .cm-search{width:100%;padding:9px 12px;margin:0 0 8px;border-radius:8px;border:1px solid #1e2d44;
+    background:#0f1624;color:#e2e8f0;font-size:.9rem}
+  #cm-users-modal .cm-editor{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px 14px;
+    margin:0 0 14px;padding:14px;border:1px solid #3b82f6;border-radius:10px;background:rgba(59,130,246,.06)}
+  #cm-users-modal .cm-editor label{display:flex;flex-direction:column;gap:4px;font-size:.78rem;color:#94a3b8}
+  #cm-users-modal .cm-editor small{color:#64748b;font-size:.7rem}
+  #cm-users-modal .cm-editor input,#cm-users-modal .cm-editor select{padding:8px 10px;border-radius:8px;
+    border:1px solid #1e2d44;background:#0f1624;color:#e2e8f0;font-size:.88rem;min-width:0}
+  #cm-users-modal .cm-editor input:disabled{opacity:.6}
+  #cm-users-modal .cm-editor-title{grid-column:1/-1;font-weight:700;color:#e2e8f0}
+  #cm-users-modal .cm-editor-btns{grid-column:1/-1;display:flex;gap:8px;flex-wrap:wrap}
+  #cm-users-modal .cm-editor-btns button:not(.cm-primary):not(.cm-danger){background:transparent;
+    border:1px solid #1e2d44;color:#cbd5e1;border-radius:8px;padding:7px 14px;cursor:pointer}
+  #cm-users-modal #cm-users-rows td{padding:9px 6px;border-bottom:1px solid #1e2d44;vertical-align:middle}
+  #cm-users-modal .cm-pill{font-size:.72rem;padding:2px 8px;border-radius:999px;border:1px solid #1e2d44;
+    white-space:nowrap}
+  #cm-users-modal .cm-pill.superadmin{border-color:rgba(234,179,8,.6);color:#fde68a}
+  #cm-users-modal .cm-pill.admin{border-color:rgba(59,130,246,.6);color:#bfdbfe}
+  #cm-users-modal .cm-pill.user_admin{border-color:rgba(168,85,247,.6);color:#e9d5ff}
+  #cm-users-modal .cm-off{color:#f87171}
+  #cm-users-modal .cm-edit{background:transparent;border:1px solid #1e2d44;color:#cbd5e1;border-radius:8px;
+    padding:5px 12px;cursor:pointer}
+  #cm-users-modal .cm-setup{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:0 0 14px;padding:10px 12px;
     border:1px solid #1e2d44;border-radius:8px;background:rgba(148,163,184,.05);font-size:.85rem}
   #cm-users-modal .cm-setup input{padding:6px 8px;border-radius:6px;border:1px solid #1e2d44;background:#0f1624;color:#e2e8f0}
   #cm-users-modal .cm-setup button{align-self:flex-start;background:#3b82f6;border:0;color:#fff;border-radius:8px;
@@ -1328,24 +1381,25 @@
   function esc(s) { return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) {
     return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
 
-  // Mainnet books setup: one click runs migration 028; then pick which data
-  // owner owns the book whose keys are in Vercel. No console, no env vars.
+  // ── mainnet books setup (one line once ready) ────────────────────────────
   function loadSetup() {
     var st = document.getElementById("cm-setup-state");
     api("/api/auth/setup").then(function (r) { return r.json(); }).then(function (j) {
-      var run = document.getElementById("cm-setup-run"), own = document.getElementById("cm-setup-owner");
-      if (!j || !j.ok) { st.textContent = "— " + ((j && j.error) || "unavailable"); return; }
+      var run = document.getElementById("cm-setup-run"), chg = document.getElementById("cm-setup-change");
+      if (!j || !j.ok) { st.textContent = "Mainnet books: " + ((j && j.error) || "unavailable"); return; }
       run.style.display = j.ready ? "none" : "";
-      own.style.display = j.ready ? "" : "none";
-      st.textContent = j.ready
-        ? "— ready ✅" + (j.owner ? " · Vercel book owner: " + j.owner + (j.owner_source === "vercel" ? " (set in Vercel)" : "")
-                                  : " · choose the Vercel book's owner below")
-          + (j.can_store_keys ? "" : " · ⚠ APP_SECRET_KEY missing: keys cannot be stored")
-        : "— not set up yet: press the button once (adds the superadmin profile, data owners and books)";
+      chg.style.display = j.ready && j.owner_source !== "vercel" ? "" : "none";
+      st.textContent = !j.ready
+        ? "Mainnet books are not set up yet - press the button once."
+        : "Mainnet books ready ✅ · owner of the Vercel-key book: " + (j.owner || "not chosen") +
+          (j.owner_source === "vercel" ? " (set in Vercel)" : "") +
+          (j.can_store_keys ? "" : " · ⚠ APP_SECRET_KEY missing: keys cannot be stored");
+      if (j.ready && !j.owner && j.owner_source !== "vercel") {
+        document.getElementById("cm-setup-owner").style.display = "";
+      }
       var inp = document.getElementById("cm-setup-owner-in");
       if (j.owner && !inp.value) inp.value = j.owner;
-      inp.disabled = document.getElementById("cm-setup-owner-set").disabled = j.owner_source === "vercel";
-    }).catch(function () { st.textContent = "— unavailable"; });
+    }).catch(function () { st.textContent = "Mainnet books: unavailable"; });
   }
   document.getElementById("cm-setup-run").addEventListener("click", function () {
     if (!confirm("Set up mainnet books now? This adds the superadmin profile, data owner IDs and the " +
@@ -1355,12 +1409,20 @@
       .then(function (j) { uSetMsg(j.ok ? "Mainnet books set up." : (j.error || "Setup failed"), !j.ok); loadSetup(); })
       .catch(function () { uSetMsg("Setup failed", true); });
   });
+  document.getElementById("cm-setup-change").addEventListener("click", function () {
+    var o = document.getElementById("cm-setup-owner");
+    o.style.display = o.style.display === "none" ? "" : "none";
+  });
   document.getElementById("cm-setup-owner-set").addEventListener("click", function () {
     var v = document.getElementById("cm-setup-owner-in").value.trim().toLowerCase();
-    uPost("/api/auth/setup/mainnet-owner", { data_owner: v }, v ? "Vercel book owner set." : "Owner cleared.",
-          loadSetup);
+    uPost("/api/auth/setup/mainnet-owner", { data_owner: v }, v ? "Owner saved." : "Owner cleared.", function () {
+      document.getElementById("cm-setup-owner").style.display = "none";
+      loadSetup();
+    });
   });
 
+  // ── the user list: search + one Edit button per user ─────────────────────
+  var USERS = [];
   function loadUsers() {
     loadSetup();
     uSetMsg("Loading…");
@@ -1373,64 +1435,112 @@
         uSetMsg((res.j && res.j.error) || "Could not load users", true);
         return;                                          // leave the existing table intact
       }
-      var rows = res.j.users;
-      var tb = document.getElementById("cm-users-rows");
-      tb.innerHTML = "";
-      rows.forEach(function (u) {
-        var tr = document.createElement("tr");
-        tr.innerHTML =
-          "<td>" + esc(u.username) + "</td><td>" + esc(u.role) + "</td><td></td><td>" +
-          (u.disabled ? "disabled" : "active") + "</td><td></td>";
-        // Data owner: whose 1D mainnet book a superadmin sees (same owner = same book).
-        var dcell = tr.children[2];
-        var din = document.createElement("input");
-        din.value = u.data_owner || ""; din.placeholder = "none"; din.size = 10;
-        din.setAttribute("aria-label", "Data owner for " + u.username);
-        var dbtn = document.createElement("button");
-        dbtn.type = "button"; dbtn.textContent = "Set";
-        dbtn.addEventListener("click", function () {
-          uPost("/api/auth/users/" + u.id + "/data-owner", { data_owner: din.value.trim() }, "Data owner updated.");
-        });
-        dcell.appendChild(din); dcell.appendChild(dbtn);
-        var cell = tr.children[4];
-        function mk(label, danger, fn) {
-          var b = document.createElement("button");
-          b.textContent = label; if (danger) b.className = "danger";
-          b.addEventListener("click", fn); cell.appendChild(b);
-        }
-        mk("Reset pw", false, function () { openPwReset(u); });
-        // Role selector: user / user_admin / admin / superadmin (the mainnet profile).
-        var sel = document.createElement("select");
-        ["user", "user_admin", "admin", "superadmin"].forEach(function (r) {
-          var o = document.createElement("option");
-          o.value = r; o.textContent = r; if (r === u.role) o.selected = true;
-          sel.appendChild(o);
-        });
-        sel.addEventListener("change", function () {
-          uPost("/api/auth/users/" + u.id + "/role", { role: sel.value }, "Role updated.");
-        });
-        cell.appendChild(sel);
-        mk(u.disabled ? "Enable" : "Disable", false, function () {
-          uPost("/api/auth/users/" + u.id + "/disable", { disabled: !u.disabled },
-                u.disabled ? "Enabled." : "Disabled.");
-        });
-        mk("Delete", true, function () {
-          if (!confirm("Delete " + u.username + "? This cannot be undone.")) return;
-          api("/api/auth/users/" + u.id, { method: "DELETE" })
-            .then(function (r) { return r.json(); })
-            .then(function (res) {
-              // Refresh only on success — otherwise loadUsers() would wipe the
-              // error message before it could be read.
-              if (res.ok) { uSetMsg("Deleted."); loadUsers(); }
-              else { uSetMsg(res.error || "Delete failed", true); }
-            })
-            .catch(function () { uSetMsg("Delete failed", true); });
-        });
-        tb.appendChild(tr);
-      });
-      uSetMsg(rows.length + " user" + (rows.length === 1 ? "" : "s") + ".");
+      USERS = res.j.users;
+      renderUsers();
     }).catch(function () { uSetMsg("Could not load users", true); });
   }
+  function renderUsers() {
+    var q = document.getElementById("cm-search").value.trim().toLowerCase();
+    var tb = document.getElementById("cm-users-rows");
+    while (tb.firstChild) tb.removeChild(tb.firstChild);
+    var shown = USERS.filter(function (u) {
+      return !q || [u.username, u.role, u.data_owner || "", u.disabled ? "disabled" : "active"]
+        .join(" ").toLowerCase().indexOf(q) >= 0;
+    });
+    shown.forEach(function (u) {
+      var tr = document.createElement("tr");
+      function td(text, cls) {
+        var c = document.createElement("td");
+        if (cls) { var sp = document.createElement("span"); sp.className = cls; sp.textContent = text; c.appendChild(sp); }
+        else c.textContent = text;
+        tr.appendChild(c); return c;
+      }
+      td(u.username);
+      td(u.role, "cm-pill " + u.role);
+      td(u.data_owner || "—");
+      td(u.disabled ? "disabled" : "active", u.disabled ? "cm-off" : "");
+      var c = td("");
+      var b = document.createElement("button");
+      b.type = "button"; b.className = "cm-edit"; b.textContent = "Edit";
+      b.addEventListener("click", function () { openEditor(u); });
+      c.appendChild(b);
+      tb.appendChild(tr);
+    });
+    uSetMsg(shown.length + " of " + USERS.length + " user" + (USERS.length === 1 ? "" : "s") +
+            (q ? " match \"" + q + "\"" : "") + ".");
+  }
+  document.getElementById("cm-search").addEventListener("input", renderUsers);
+
+  // ── Add / Edit form ──────────────────────────────────────────────────────
+  var EDIT = null;                                       // the user being edited, null = adding
+  function $u(id) { return document.getElementById(id); }
+  function openEditor(u) {
+    EDIT = u || null;
+    $u("cm-ed-title").textContent = u ? "Edit " + u.username : "Add user";
+    $u("cm-nu").value = u ? u.username : "";
+    $u("cm-nu").disabled = !!u;                           // usernames are not renamed
+    $u("cm-np").value = "";
+    $u("cm-np-label").textContent = u ? "New password (leave empty to keep it)" : "Password (8+ characters)";
+    $u("cm-nr").value = u ? u.role : "user";
+    $u("cm-nd").value = u ? (u.data_owner || "") : "";
+    $u("cm-ns").value = u && u.disabled ? "disabled" : "active";
+    $u("cm-ed-status-row").style.display = u ? "" : "none";
+    $u("cm-ed-delete").style.display = u ? "" : "none";
+    $u("cm-editor").style.display = "";
+    uSetMsg("");
+    (u ? $u("cm-nr") : $u("cm-nu")).focus();
+  }
+  function closeEditor() { $u("cm-editor").style.display = "none"; EDIT = null; }
+  $u("cm-u-add").addEventListener("click", function () { openEditor(null); });
+  $u("cm-ed-cancel").addEventListener("click", closeEditor);
+
+  function call(path, body, method) {
+    return api(path, { method: method || "POST", headers: { "Content-Type": "application/json" },
+                       body: body ? JSON.stringify(body) : undefined })
+      .then(function (r) { return r.json().catch(function () { return {}; }); })
+      .then(function (j) { if (!j.ok) throw new Error(j.error || "Failed"); return j; });
+  }
+  $u("cm-editor").addEventListener("submit", function (e) {
+    e.preventDefault();
+    var role = $u("cm-nr").value, dOwner = $u("cm-nd").value.trim().toLowerCase(), pw = $u("cm-np").value;
+    if (role === "superadmin" && !dOwner) { uSetMsg("A superadmin needs a data owner ID.", true); return; }
+    if (dOwner && !/^[a-z0-9][a-z0-9_-]{0,31}$/.test(dOwner)) {
+      uSetMsg("Data owner: lowercase letters, digits, - or _ (up to 32).", true); return;
+    }
+    if (!EDIT) {                                          // ── add
+      if (!pw || pw.length < 8) { uSetMsg("Password must be at least 8 characters.", true); return; }
+      var body = { username: $u("cm-nu").value.trim(), password: pw, role: role };
+      if (dOwner) body.data_owner = dOwner;
+      call("/api/auth/users", body).then(function () {
+        closeEditor(); uSetMsg("User " + body.username + " added."); loadUsers();
+      }).catch(function (err) { uSetMsg(err.message, true); });
+      return;
+    }
+    // ── edit: only what changed, in a safe order (a data owner before becoming
+    // superadmin; leave superadmin before clearing the data owner)
+    var u = EDIT, base = "/api/auth/users/" + u.id, steps = [];
+    var ownerChanged = dOwner !== (u.data_owner || ""), roleChanged = role !== u.role;
+    var dis = $u("cm-ns").value === "disabled";
+    if (ownerChanged && dOwner) steps.push(function () { return call(base + "/data-owner", { data_owner: dOwner }); });
+    if (roleChanged) steps.push(function () { return call(base + "/role", { role: role }); });
+    if (ownerChanged && !dOwner) steps.push(function () { return call(base + "/data-owner", { data_owner: "" }); });
+    if (dis !== !!u.disabled) steps.push(function () { return call(base + "/disable", { disabled: dis }); });
+    if (pw) {
+      if (pw.length < 8) { uSetMsg("Password must be at least 8 characters.", true); return; }
+      steps.push(function () { return call(base + "/password", { password: pw }); });
+    }
+    if (!steps.length) { closeEditor(); uSetMsg("Nothing changed."); return; }
+    steps.reduce(function (p, f) { return p.then(f); }, Promise.resolve())
+      .then(function () { closeEditor(); uSetMsg(u.username + " updated."); loadUsers(); })
+      .catch(function (err) { uSetMsg(err.message + " (the changes before it were saved)", true); loadUsers(); });
+  });
+  $u("cm-ed-delete").addEventListener("click", function () {
+    var u = EDIT;
+    if (!u || !confirm("Delete " + u.username + "? This cannot be undone.")) return;
+    call("/api/auth/users/" + u.id, null, "DELETE").then(function () {
+      closeEditor(); uSetMsg(u.username + " deleted."); loadUsers();
+    }).catch(function (err) { uSetMsg(err.message || "Delete failed", true); });
+  });
   function uPost(path, bodyObj, okMsg, onOk) {
     return api(path, { method: "POST", headers: { "Content-Type": "application/json" },
                 body: JSON.stringify(bodyObj) })
@@ -1484,23 +1594,6 @@
     uModal.classList.remove("show");
   });
   uModal.addEventListener("click", function (e) { if (e.target === uModal) uModal.classList.remove("show"); });
-  document.getElementById("cm-adduser").addEventListener("submit", function (e) {
-    e.preventDefault();
-    var role = document.getElementById("cm-nr").value;
-    var dOwner = document.getElementById("cm-nd").value.trim().toLowerCase();
-    if (role === "superadmin" && !dOwner) {               // the server enforces this too
-      uSetMsg("A superadmin needs a data owner ID.", true);
-      return;
-    }
-    var body = { username: document.getElementById("cm-nu").value,
-                 password: document.getElementById("cm-np").value, role: role };
-    if (dOwner) body.data_owner = dOwner;
-    uPost("/api/auth/users", body, "User created.", function () {   // clear the form ONLY on success
-      document.getElementById("cm-nu").value = "";
-      document.getElementById("cm-np").value = "";
-      document.getElementById("cm-nd").value = "";
-    });
-  });
 })();
 </script>
 <script>
