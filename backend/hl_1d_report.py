@@ -16,9 +16,10 @@ from datetime import datetime, timezone
 from typing import Dict, List
 
 
-def fetch(app_url: str, secret: str) -> Dict:
+def fetch(app_url: str, secret: str, net: str = "testnet") -> Dict:
     import requests
-    r = requests.get(f"{app_url.rstrip('/')}/api/hl/1d", headers={"x-cron-secret": secret}, timeout=60)
+    r = requests.get(f"{app_url.rstrip('/')}/api/hl/1d", params={"net": net}, headers={"x-cron-secret": secret},
+                     timeout=60)
     r.raise_for_status()
     return r.json()
 
@@ -41,7 +42,14 @@ def render_telegram(d: Dict) -> str:
     pending = [r for r in rows if r.get("state") == "pending"]
     unfilled = [r for r in rows if r.get("state") == "cancelled" and not r.get("filled_ms")]
     first = min((r.get("placed_ms") or 0 for r in rows), default=0)
-    L = [f"📒 1D book ({d.get('network')}) since {_d(first)}: gate {'on' if (d.get('gate') or {}).get('ok') else 'OFF: ' + '; '.join((d.get('gate') or {}).get('reasons') or [])}",
+    g, c = d.get("gate") or {}, d.get("config") or {}
+    L = [f"📒 1D book ({d.get('network')}) since {_d(first)}: gate {'on' if g.get('ok') else 'OFF: ' + '; '.join(g.get('reasons') or [])}",
+         f"Switch: {g.get('mode')} · account {d.get('account') or 'not set'} · trading "
+         f"{'OFF (dashboard)' if d.get('paused') else 'ON'}"
+         + (f" · new trades blocked: {d['blocked']}" if d.get("blocked") else ""),
+         f"Settings: risk ${c.get('risk_usd')} · {c.get('leverage')}x · max exposure ${c.get('max_exposure_usd')}"
+         + (f" · daily loss stop ${c['daily_loss_usd']} (lost ${d.get('loss_24h_usd')} in 24h)"
+            if c.get("daily_loss_usd") is not None else ""),
          f"Traded record: {rec.get('traded')} filled · {rec.get('closed')} closed · win {rec.get('win_pct')}% · "
          f"P&L ${float(rec.get('pnl_usd') or 0):+,.2f}"
          + (f" · avg {rec['avg_r']:+.2f}R" if rec.get("avg_r") is not None else "")
@@ -77,13 +85,14 @@ def main(argv=None) -> int:
     import argparse
     ap = argparse.ArgumentParser(prog="hl_1d_report", description=__doc__.split("\n\n")[0])
     ap.add_argument("--telegram", action="store_true")
+    ap.add_argument("--net", default="testnet", choices=("testnet", "mainnet"))
     args = ap.parse_args(argv)
     app_url, secret = os.getenv("APP_URL", ""), os.getenv("CRON_SECRET", "")
     if not app_url or not secret:
         print("error: APP_URL and CRON_SECRET are needed", file=sys.stderr)
         return 2
     try:
-        d = fetch(app_url, secret)
+        d = fetch(app_url, secret, args.net)
     except Exception as exc:                             # noqa: BLE001
         print(f"error reading the 1D book: {type(exc).__name__}", file=sys.stderr)
         return 2

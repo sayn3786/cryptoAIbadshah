@@ -126,8 +126,13 @@ def gate(net: Optional[str] = None) -> Dict[str, Any]:
         why.append("HL_KILL_SWITCH is on")
     if not _flag("LIVE_TRADING_ENABLED"):
         why.append("LIVE_TRADING_ENABLED is off")
+    # Never share an account with the main book ON THE SAME NETWORK. Testnet and
+    # mainnet are separate ledgers, so one address on both is two accounts: the
+    # main account (scalp / 4H) is on HYPERLIQUID_ENV (testnet unless set).
     a = address(n)
-    if a and a.lower() == os.getenv("HYPERLIQUID_ACCOUNT_ADDRESS", "").strip().lower():
+    main_net = MAINNET if os.getenv("HYPERLIQUID_ENV", "").strip().lower() == MAINNET else ENV
+    if (a and n in (ENV, main_net)
+            and a.lower() == os.getenv("HYPERLIQUID_ACCOUNT_ADDRESS", "").strip().lower()):
         why.append("the 1D account must not be the scalp's account")
     return {"ok": not why, "reasons": why, "env": n, "mode": mode(n)}
 

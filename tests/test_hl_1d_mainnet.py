@@ -14,7 +14,7 @@ import hl_1d as h  # noqa: E402
 H = 3_600_000
 MAIN_VARS = ("HL_1D_MAINNET_EXECUTE", "HYPERLIQUID_1D_MAINNET_ACCOUNT_ADDRESS", "HYPERLIQUID_1D_MAINNET_AGENT_KEY",
              "HL_ALLOW_MAINNET", "HL_1D_MAINNET_RISK_USD", "HL_1D_MAINNET_LEVERAGE", "HL_1D_MAINNET_MAX_EXPOSURE_USD",
-             "HL_1D_MAINNET_DAILY_LOSS_USD", "HL_KILL_SWITCH")
+             "HL_1D_MAINNET_DAILY_LOSS_USD", "HL_KILL_SWITCH", "HYPERLIQUID_ENV")
 
 
 @pytest.fixture
@@ -62,8 +62,12 @@ def test_mainnet_has_its_own_account_and_settings(env):
     env.setenv("HL_1D_MAINNET_DAILY_LOSS_USD", "25")
     assert h.cfg("mainnet")["risk_usd"] == 10.0 and h.cfg("mainnet")["daily_loss_usd"] == 25.0
     assert "daily_loss_usd" not in h.cfg() and h.cfg()["risk_usd"] == 30.0
+    # the same address as the scalp is fine on mainnet: testnet and mainnet are separate ledgers
     env.setenv("HYPERLIQUID_1D_MAINNET_ACCOUNT_ADDRESS", "0xSCALP")
+    assert h.gate("mainnet")["ok"]
+    env.setenv("HYPERLIQUID_ENV", "mainnet")                # ...unless the main book itself runs on mainnet
     assert "the 1D account must not be the scalp's account" in h.gate("mainnet")["reasons"]
+    env.delenv("HYPERLIQUID_ENV")
 
 
 def test_anything_but_mainnet_is_testnet():
