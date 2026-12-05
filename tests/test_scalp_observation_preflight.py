@@ -157,3 +157,51 @@ def test_storage_route_auth_status_and_redaction(client, monkeypatch):
     assert result.status_code == 503
     assert "private" not in result.get_data(as_text=True)
     assert result.headers["Cache-Control"] == "no-store"
+
+
+@pytest.mark.parametrize("mode", ["ok", "missing", "create_failed", "no_expiry", "nx_failed", "transport"])
+def test_claim_probe_uses_only_one_isolated_expiring_key(monkeypatch, mode):
+    import kv
+    monkeypatch.setattr(kv, "kv_enabled", lambda: mode != "missing")
+    command = Mock(side_effect=(RuntimeError("private credentials") if mode == "transport"
+        else ["NO" if mode == "create_failed" else "OK",
+              -1 if mode == "no_expiry" else 59,
+              "OK" if mode == "nx_failed" else None]))
+    monkeypatch.setattr(kv, "_kv_cmd", command)
+    fallback = Mock(side_effect=AssertionError("cohort claim/fallback attempted"))
+    monkeypatch.setattr(kv, "claim_durable", fallback)
+    monkeypatch.setattr(kv, "_file_claim", fallback)
+    result = pilot.claim_permission_probe()
+    assert result["ok"] is (mode == "ok")
+    assert result["claim_write_permissions_verified"] is (mode == "ok")
+    assert result["activates_collection"] is False
+    assert "private" not in str(result)
+    if mode == "missing": command.assert_not_called()
+    else:
+        key = command.call_args_list[0].args[1]
+        assert key.startswith("scalp-readiness-probe:")
+        assert not key.startswith("scalp-observation:")
+        assert command.call_args_list[0].args == ("SET", key, "1", "NX", "EX", 60)
+        assert len({call.args[1] for call in command.call_args_list}) == 1
+        if mode == "ok":
+            assert command.call_args_list[1].args == ("TTL", key)
+            assert command.call_args_list[2].args == ("SET", key, "1", "NX", "EX", 60)
+    fallback.assert_not_called()
+
+
+def test_claim_probe_requires_admin_and_explicit_json(client, monkeypatch):
+    path = "/api/hl/scalp/observation-claim-probe"
+    probe = Mock(return_value={"ok":True,"activates_collection":False})
+    monkeypatch.setattr(pilot,"claim_permission_probe",probe)
+    assert client.post(path,json={"probe":"temporary-60s-key"}).status_code == 401
+    headers = {"x-hl-token":"synthetic-admin-token"}
+    for payload in (None, [], {}, {"probe":"wrong"}):
+        assert client.post(path,json=payload,headers=headers).status_code == 400
+    probe.assert_not_called()
+    result = client.post(path,json={"probe":"temporary-60s-key"},headers=headers)
+    assert result.status_code == 200
+    assert result.headers["Cache-Control"] == "no-store"
+    probe.assert_called_once_with()
+    probe.side_effect = RuntimeError("private credentials")
+    result = client.post(path,json={"probe":"temporary-60s-key"},headers=headers)
+    assert result.status_code == 503 and "private" not in result.get_data(as_text=True)

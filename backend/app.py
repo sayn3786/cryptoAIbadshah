@@ -7009,6 +7009,28 @@ def api_scalp_observation_storage_preflight():
     return response, (200 if result["ok"] else 503)
 
 
+@app.post("/api/hl/scalp/observation-claim-probe")
+def api_scalp_observation_claim_probe():
+    """Explicit admin request to test an isolated expiring Redis key."""
+    guard = _require_hl_admin()
+    if guard:
+        return guard
+    body = request.get_json(silent=True)
+    if not request.is_json or not isinstance(body, dict) or body.get("probe") != "temporary-60s-key":
+        response = jsonify({"ok": False, "error_code": "EXPLICIT_PROBE_REQUIRED"})
+        response.headers["Cache-Control"] = "no-store"
+        return response, 400
+    from scalp_observation_pilot import claim_permission_probe
+    try:
+        result = claim_permission_probe()
+    except Exception:
+        result = {"ok": False, "activates_collection": False,
+                  "error_code": "CLAIM_PERMISSION_PROBE_FAILED"}
+    response = jsonify(result)
+    response.headers["Cache-Control"] = "no-store"
+    return response, (200 if result["ok"] else 503)
+
+
 @app.post("/api/hl/manage")
 def api_hl_manage():
     """Position manager pass: once TP1 has filled, move the remainder's stop to
