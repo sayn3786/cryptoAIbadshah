@@ -6961,12 +6961,18 @@ def _hl_1d_book(net=None) -> dict:
 
 
 def _hl_1d_paused(net=None) -> bool:
-    """The owner's pause (from the mainnet dashboard): no NEW trades."""
+    """The owner's on/off for NEW trades (the dashboard button). MAINNET starts
+    OFF: until the owner presses "Turn trading ON" (and whenever the KV cannot
+    be read) it opens nothing. Testnet starts on."""
+    main = str(net or "testnet") == "mainnet"
     try:
         import kv as _kv
-        return (_kv.get_value(_hl_1d_key(net) + ":paused") or "") == "1"
+        v = _kv.get_value(_hl_1d_key(net) + ":paused")
     except Exception:
-        return False
+        return main
+    if v in ("0", "1"):
+        return v == "1"
+    return main
 
 
 def _hl_1d_status_fn():
@@ -7149,8 +7155,8 @@ def api_hl_1d_pause():
         _kv.set_value(_hl_1d_key(net) + ":paused", "1" if paused else "0", ttl_seconds=365 * 86_400)
     except Exception:
         return jsonify({"ok": False, "error": "could not save"}), 503
-    _scalp_private(f"{'⏸' if paused else '▶️'} 1D {net} book: new trades {'PAUSED' if paused else 'resumed'} "
-                   f"from the dashboard")
+    _scalp_private(f"{'⏹' if paused else '▶️'} 1D {net} book: trading turned {'OFF' if paused else 'ON'} "
+                   f"from the dashboard (new trades {'stopped' if paused else 'allowed'}; open trades stay managed)")
     return jsonify({"ok": True, "net": net, "paused": paused})
 
 

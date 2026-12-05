@@ -136,19 +136,30 @@ def test_mainnet_book_is_separate_and_reports_its_state(client):
     assert app._hl_1d_key("mainnet") != app._hl_1d_key()
     j = c.get("/api/hl/1d?net=mainnet", headers=HDR).get_json()
     assert j["network"] == "mainnet" and j["trades"] == [] and not j["gate"]["ok"]
-    assert j["config"]["daily_loss_usd"] == 90.0 and j["paused"] is False and j["blocked"] is None
+    assert j["config"]["daily_loss_usd"] == 90.0 and j["paused"] is True and j["blocked"] == "PAUSED"  # starts OFF
     t = c.get("/api/hl/1d", headers=HDR).get_json()
     assert t["network"] == "testnet" and t["record"]["closed"] == 1 and t["stats"]["closed"] == 1
     assert c.get("/api/hl/1d/live?net=mainnet", headers=HDR).get_json() == {"configured": False, "network": "mainnet"}
 
 
-def test_pause_blocks_new_trades_on_that_book_only(client):
+def test_mainnet_trading_starts_off_and_the_button_turns_it_on(client):
     app, c, store = client
-    assert c.post("/api/hl/1d/pause", json={"net": "mainnet", "paused": True}, headers=HDR).get_json()["paused"]
-    assert app._hl_1d_paused("mainnet") and not app._hl_1d_paused()
-    assert c.get("/api/hl/1d?net=mainnet", headers=HDR).get_json()["blocked"] == "PAUSED"
-    c.post("/api/hl/1d/pause", json={"net": "mainnet", "paused": False}, headers=HDR)
+    assert app._hl_1d_paused("mainnet") and not app._hl_1d_paused()          # mainnet OFF, testnet on
+    assert c.post("/api/hl/1d/pause", json={"net": "mainnet", "paused": False}, headers=HDR).get_json()["paused"] is False
     assert not app._hl_1d_paused("mainnet")
+    assert c.get("/api/hl/1d?net=mainnet", headers=HDR).get_json()["blocked"] is None
+    c.post("/api/hl/1d/pause", json={"net": "mainnet", "paused": True}, headers=HDR)
+    assert app._hl_1d_paused("mainnet") and not app._hl_1d_paused()          # only that book
+
+
+def test_mainnet_stays_off_when_the_kv_cannot_be_read(client, env):
+    app, c, _ = client
+    import kv
+
+    def boom(k):
+        raise RuntimeError("kv down")
+    env.setattr(kv, "get_value", boom)
+    assert app._hl_1d_paused("mainnet") is True and app._hl_1d_paused() is False
 
 
 def test_close_needs_the_mainnet_lock_and_a_real_coin(client, env):
@@ -184,8 +195,7 @@ def test_mainnet_pass_uses_its_own_account_network_and_blocks(client, env):
     env.setattr(hl_1d, "real_io", fake_io)
     env.setattr(hl_manage, "run", lambda env=None, evidence=True: seen.update(mng_env=env) or {})
     env.setattr(app, "_close_load", lambda *a, **k: {"recs": []})
-    store[app._hl_1d_key("mainnet") + ":paused"] = "1"
-    out = app._hl_1d_pass(net="mainnet")
+    out = app._hl_1d_pass(net="mainnet")                    # never turned ON -> opens nothing
     assert out["ran"] and out["net"] == "mainnet" and out["blocked"] == "PAUSED"
     assert seen["max_new"] == 0 and seen["io_net"] == "mainnet" and seen["mng_env"] == "mainnet"
     assert seen["addr"] == "0xmain" and seen["key"] == "mainkey" and seen["conf"]["daily_loss_usd"] == 90.0

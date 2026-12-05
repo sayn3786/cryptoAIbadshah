@@ -146,10 +146,11 @@
         <h2>Controls &amp; settings <span class="sub" id="acct"></span></h2>
         <div class="kv" id="settings"></div>
         <div style="display:flex; gap:8px; margin-top:12px; flex-wrap:wrap">
-          <button class="btn" id="pauseBtn" type="button">Pause new trades</button>
+          <button class="btn" id="pauseBtn" type="button">Turn trading ON</button>
         </div>
-        <p class="muted small" style="margin:10px 0 0">Pause stops NEW trades only. Open trades keep their stop
-          and targets and are still managed. To turn the book fully off, set its switch off in Vercel.</p>
+        <p class="muted small" style="margin:10px 0 0">ON / OFF controls NEW trades. Turning it OFF never closes
+          anything: open trades keep their stop and targets and are still managed (use Close on a position to exit it).
+          Mainnet starts OFF.</p>
       </div>
       <div class="card">
         <h2>Total P&amp;L over time <span class="sub" id="curveNote"></span></h2>
@@ -193,6 +194,6 @@
   </div>
 </div>
 <div id="toast"></div>
-<script src="/dashboard/js/mainnet.js?v=1"></script>
+<script src="/dashboard/js/mainnet.js?v=2"></script>
 </body>
 </html>
