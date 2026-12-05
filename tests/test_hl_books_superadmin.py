@@ -323,3 +323,17 @@ def test_setup_migration_is_rerunnable_and_shipped():
     assert vj["functions"]["api/index.py"]["includeFiles"] == "database/migrations/**"
     html = open(os.path.join(root, "dashboard", "index.html")).read()
     assert "/api/auth/setup/mainnet-books" in html and "/api/auth/setup/mainnet-owner" in html
+
+
+def test_users_panel_is_search_list_and_one_editor():
+    root = os.path.join(os.path.dirname(__file__), "..", "dashboard")
+    html = open(os.path.join(root, "index.html")).read()
+    for k in ('id="cm-search"', 'id="cm-editor"', 'id="cm-u-add"', 'id="cm-ed-delete"', 'id="cm-ns"',
+              "function renderUsers", "function openEditor", "cm-edit"):
+        assert k in html
+    # the edit applies a data owner BEFORE switching to superadmin, and clears it only after
+    i_owner = html.index('if (ownerChanged && dOwner) steps.push')
+    i_role = html.index('if (roleChanged) steps.push')
+    i_clear = html.index('if (ownerChanged && !dOwner) steps.push')
+    assert i_owner < i_role < i_clear
+    assert 'id="cm-adduser"' not in html                       # the old row of inputs is gone
