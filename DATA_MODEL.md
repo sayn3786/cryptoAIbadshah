@@ -9,9 +9,11 @@ set by the account manager) and creates `hl_books`: one row per DATA OWNER, its
 `agent_key_enc` and `settings` (jsonb: risk, leverage, max exposure, daily loss
 stop, test / on). A superadmin sees only the book of their data owner; logins
 mapped to the same data owner share it; an unmapped superadmin sees none. The
-agent key is AES-256-GCM encrypted with `HL_BOOK_KEY_SECRET` (a Vercel env var,
-never in the database) and no endpoint returns it. The owner's Vercel-configured
-book belongs to the data owner named by `HL_1D_MAINNET_OWNER`. A book trades only
+agent key is AES-256-GCM encrypted with a key derived from `APP_SECRET_KEY` (or
+`HL_BOOK_KEY_SECRET` if set; never in the database) and no endpoint returns it. It also creates `app_settings` (key/value set from the UI); `mainnet_owner` there
+names the data owner of the owner's Vercel-configured book (the
+`HL_1D_MAINNET_OWNER` env var overrides it). The account manager applies this
+migration with the Users panel's "Set up mainnet books" button (idempotent). A book trades only
 while at least one enabled superadmin is mapped to it. Additive: no existing
 row is changed.
 

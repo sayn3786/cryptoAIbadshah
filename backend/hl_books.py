@@ -9,14 +9,15 @@ account: the wallet address, an API (agent) key that can trade but cannot
 withdraw, and the book's settings (risk, leverage, max exposure, daily loss
 stop, test / on). One row per data owner in hl_books (migration 028).
 
-The agent key is stored ENCRYPTED (AES-256-GCM); the encryption secret is the
-HL_BOOK_KEY_SECRET env var (Vercel), never the database. Without it, no key
-can be saved or used. The key is never returned by any function here except
+The agent key is stored ENCRYPTED (AES-256-GCM); the encryption key comes from
+HL_BOOK_KEY_SECRET if set, else from the app's APP_SECRET_KEY - never the
+database. Without either, no key can be saved or used. The key is never returned by any function here except
 `active_books` (the every-minute pass, server-side only), and never logged.
 
 The book the owner runs from Vercel env vars (hl_1d's mainnet book) belongs to
-the data owner named by HL_1D_MAINNET_OWNER; every other data owner's book is
-here.
+the data owner chosen in the Users panel (or HL_1D_MAINNET_OWNER); every
+other data owner's book is here. The account manager sets all of this up from
+the Users panel: "Set up mainnet books" runs migration 028.
 """
 from __future__ import annotations
 
@@ -42,18 +43,108 @@ class BooksUnavailable(RuntimeError):
     """The hl_books table is missing (migration 028 not run) or the DB is down."""
 
 
+_OWNER_CACHE = {"v": None, "t": 0.0}
+
+
 def owner_id() -> str:
-    """The data owner of the Vercel-configured mainnet book."""
-    return os.getenv("HL_1D_MAINNET_OWNER", "").strip().lower()
+    """The data owner of the Vercel-configured mainnet book: the
+    HL_1D_MAINNET_OWNER env var if set, else the one chosen in the Users panel
+    (app_settings 'mainnet_owner'). Cached for a minute; "" when unknown."""
+    env = os.getenv("HL_1D_MAINNET_OWNER", "").strip().lower()
+    if env:
+        return env
+    import time as _t
+    if _OWNER_CACHE["v"] is not None and _t.time() - _OWNER_CACHE["t"] < 60:
+        return _OWNER_CACHE["v"]
+    try:
+        v = _setting("mainnet_owner") or ""
+    except Exception:                                    # noqa: BLE001 - DB down / not set up
+        v = ""
+    _OWNER_CACHE.update(v=v, t=_t.time())
+    return v
+
+
+def owner_source() -> Optional[str]:
+    if os.getenv("HL_1D_MAINNET_OWNER", "").strip():
+        return "vercel"
+    return "app" if owner_id() else None
+
+
+def _setting(key: str) -> Optional[str]:
+    from sqlalchemy import text
+    from db import session_scope
+    with session_scope() as s:
+        if not s.execute(text("SELECT to_regclass('app_settings') IS NOT NULL")).scalar():
+            return None
+        return s.execute(text("SELECT value FROM app_settings WHERE key=:k"), {"k": key}).scalar()
+
+
+def set_owner(data_owner: Optional[str]) -> str:
+    """Choose (or clear with "") the data owner of the Vercel-configured book."""
+    import re as _re
+    v = (data_owner or "").strip().lower()
+    if v and not _re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,31}", v):
+        raise BookError("data owner must be 1-32 of a-z, 0-9, - or _")
+    from sqlalchemy import text
+    from db import session_scope
+    with session_scope() as s:
+        if not s.execute(text("SELECT to_regclass('app_settings') IS NOT NULL")).scalar():
+            raise BooksUnavailable("press Set up mainnet books first")
+        if v:
+            s.execute(text("""INSERT INTO app_settings (key, value, updated_at) VALUES ('mainnet_owner', :v, now())
+                              ON CONFLICT (key) DO UPDATE SET value=:v, updated_at=now()"""), {"v": v})
+        else:
+            s.execute(text("DELETE FROM app_settings WHERE key='mainnet_owner'"))
+    _OWNER_CACHE.update(v=None, t=0.0)
+    return v
+
+
+# ── one-click setup (the account manager's button) ───────────────────────────
+
+MIGRATION = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                         "database", "migrations", "028_superadmin_and_hl_books.sql")
+
+
+def setup_status() -> Dict[str, Any]:
+    from sqlalchemy import text
+    from db import session_scope
+    with session_scope() as s:
+        ok = all(s.execute(text(f"SELECT to_regclass('{t}') IS NOT NULL")).scalar()
+                 for t in ("hl_books", "app_settings"))
+        col = bool(s.execute(text(
+            "SELECT 1 FROM information_schema.columns WHERE table_name='app_users' AND column_name='data_owner'"
+        )).first())
+    return {"ready": ok and col, "owner": owner_id() or None, "owner_source": owner_source(),
+            "can_store_keys": can_store_keys()}
+
+
+def apply_setup() -> Dict[str, Any]:
+    """Run migration 028 (idempotent) exactly as database/migrate.py does: the
+    file is one script with its own BEGIN / COMMIT, sent to the driver as is."""
+    from db import get_engine
+    sql = open(MIGRATION, "r", encoding="utf-8").read()
+    with get_engine().connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+        cur = conn.connection.dbapi_connection.cursor()
+        try:
+            cur.execute(sql)
+        finally:
+            cur.close()
+    return setup_status()
 
 
 # ── encryption ───────────────────────────────────────────────────────────────
 
 def _aes_key() -> Optional[bytes]:
+    """HL_BOOK_KEY_SECRET if set, else derived from the app's own APP_SECRET_KEY
+    (already set for logins) - so nothing extra is needed in Vercel. Rotating
+    that secret means each data owner re-enters their agent key."""
     secret = os.getenv("HL_BOOK_KEY_SECRET", "")
-    if len(secret) < 16:
-        return None
-    return hashlib.sha256(secret.encode()).digest()
+    if len(secret) >= 16:
+        return hashlib.sha256(secret.encode()).digest()
+    app_secret = (os.getenv("APP_SECRET_KEY") or "").strip()
+    if len(app_secret) >= 16:
+        return hashlib.sha256(b"hl-books-v1:" + app_secret.encode()).digest()
+    return None
 
 
 def can_store_keys() -> bool:
@@ -65,7 +156,7 @@ def encrypt(key: str) -> str:
     nonce per key, authenticated, so a tampered or mis-keyed token never decrypts."""
     k = _aes_key()
     if k is None:
-        raise BookError("the server cannot store keys yet: HL_BOOK_KEY_SECRET is not set in Vercel")
+        raise BookError("the server cannot store keys: APP_SECRET_KEY is not set")
     from Crypto.Cipher import AES
     from Crypto.Random import get_random_bytes
     nonce = get_random_bytes(12)
