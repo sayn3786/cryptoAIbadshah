@@ -56,3 +56,12 @@ def test_short_run_renders():
     r = g.run(g.simulate(1, coins=8, days=1200), g.SHORT, g.SHORT)
     t = g.render_short(r)
     assert "next day" in t and "next weekly close" in t and "Verdict:" in t
+
+
+def test_the_morning_note_on_a_golden_cross_is_honest():
+    import telegram_digest as td
+    note = td.evidence({"timeframe": "1D", "kind": "indicator_flip", "type": "ma_cross", "direction": "bullish",
+                        "status": "active"})
+    assert note and "no edge" in note and "lagged the market" in note
+    assert td.evidence({"timeframe": "1D", "kind": "indicator_flip", "type": "ma_cross",
+                        "direction": "bearish", "status": "active"}) is None
