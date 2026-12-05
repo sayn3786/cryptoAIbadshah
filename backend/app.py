@@ -6911,6 +6911,28 @@ def api_hl_account():
                         "error": "Hyperliquid account read failed"}), 502
 
 
+@app.get("/api/hl/scalp/observation-preflight")
+def api_scalp_observation_preflight():
+    """Admin-only configuration comparison; never claims, connects or sends."""
+    guard = _require_hl_admin()
+    if guard:
+        return guard
+    from scalp_observation_pilot import account_preflight
+    try:
+        result = account_preflight(request.args.get("account_hash"))
+    except ValueError:
+        result = {"ok": False, "error_code": "INVALID_ACCOUNT_HASH"}
+        status = 400
+    except Exception:
+        result = {"ok": False, "error_code": "PREFLIGHT_UNAVAILABLE"}
+        status = 503
+    else:
+        status = 200  # Failed checks are diagnostic results, not an HTTP failure.
+    response = jsonify(result)
+    response.headers["Cache-Control"] = "no-store"
+    return response, status
+
+
 @app.post("/api/hl/manage")
 def api_hl_manage():
     """Position manager pass: once TP1 has filled, move the remainder's stop to
