@@ -6944,6 +6944,23 @@ def api_scalp_observation_preflight():
     return response, status
 
 
+@app.get("/api/hl/scalp/observation-storage-preflight")
+def api_scalp_observation_storage_preflight():
+    """Admin-only, direct read-only Redis connectivity diagnostic."""
+    guard = _require_hl_admin()
+    if guard:
+        return guard
+    from scalp_observation_pilot import storage_preflight
+    try:
+        result = storage_preflight()
+    except Exception:
+        result = {"ok": False, "read_only": True, "activates_collection": False,
+                  "error_code": "PREFLIGHT_UNAVAILABLE"}
+    response = jsonify(result)
+    response.headers["Cache-Control"] = "no-store"
+    return response, (200 if result["ok"] else 503)
+
+
 @app.post("/api/hl/manage")
 def api_hl_manage():
     """Position manager pass: once TP1 has filled, move the remainder's stop to

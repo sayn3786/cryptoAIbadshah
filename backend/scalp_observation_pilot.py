@@ -38,6 +38,25 @@ def account_preflight(expected_hash):
             "activates_collection": False, "checks": checks}
 
 
+def storage_preflight():
+    """Direct Redis PING only: no fallback, claims, writes or credential output."""
+    import kv
+    result = {"ok": False, "read_only": True, "activates_collection": False,
+              "kv_configured": kv.kv_enabled(), "redis_ping_ok": False,
+              "claim_write_permissions_verified": False}
+    if not result["kv_configured"]:
+        result["error_code"] = "DURABLE_STORE_NOT_CONFIGURED"
+        return result
+    try:
+        result["redis_ping_ok"] = kv._kv_cmd("PING") == "PONG"
+    except Exception:
+        pass  # Provider exceptions can contain credential-bearing URLs.
+    result["ok"] = result["redis_ping_ok"]
+    if not result["ok"]:
+        result["error_code"] = "DURABLE_STORE_UNAVAILABLE"
+    return result
+
+
 @dataclass(frozen=True)
 class PilotScope:
     environment: str

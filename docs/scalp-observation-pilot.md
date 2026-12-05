@@ -226,3 +226,44 @@ changes during admission, and unchanged market results or exceptions. All 180
 focused tests passed. Review and deployment of this guard remain pending; the
 preflight context check alone is not a substitute for the deployed per-call guard.
 No production claim, journal write, message or order was performed in this review.
+
+## Production readiness review — 2026-12-05
+
+PR #527 merged as `2f0682fe0aa39ea3609f729b2e4e72e1d52a5023` and its
+production deployment `dpl_6xjPXmXGKeE3Vjuo6g1r9TTHrhjf` reached READY.
+The site returned 200, anonymous preflight returned 401, and the initial runtime
+error/fatal query returned no groups. The per-call context guard is deployed.
+
+Authenticated read-only checks through the earlier production deployment
+`1c9a9ee` returned database health `ok`, reachable and migrated, with migration
+ledger 001–028 including 027, TLS and environment tagging enabled. This is a
+shared production database health result, not a fresh catalog verification of
+027 constraints/trigger or a result from the newest deployment. The prior
+catalog verification remains dated 2026-11-30.
+
+The same deployment's `/api/hl/auto-status` reported `durable_dedupe: true`.
+This establishes configured shared KV credentials only. `kv_enabled()` does not
+contact Redis; `get_value()` can silently fall back locally. Neither proves
+Redis connectivity, command permissions or successful NX admission. Add a
+sanitized, admin-only direct read-only Redis probe without fallback before
+claiming live storage readiness. A read-only probe still cannot prove write
+permissions; do not consume the cohort claim as a readiness test.
+
+The actual invocation remains unimplemented and unapproved: the cron route
+calls `_scalp_run()` without a pilot. A future reviewed integration must attach
+the exact immutable cohort to the normal scheduled pass, preserve all existing
+trading and notification gates, reject expired/unapproved configuration, and
+never manually replay the trading runner. An operator and explicit approval
+are required before activation. The manifest alone does not schedule anything.
+
+## Direct Redis diagnostic patch (not deployed)
+
+`GET /api/hl/scalp/observation-storage-preflight` uses the existing HL admin
+policy and returns no-store, sanitized results. It calls the configured Redis
+REST transport with exactly `PING` and requires `PONG`; it never uses local
+fallback, inspects a cohort key, claims admission or writes data. Missing config,
+unexpected responses and transport failures return 503. It does not verify
+SET/NX permissions, database schema or collection readiness. No live result is
+recorded until the reviewed patch is deployed and invoked by an authorized
+operator. All 185 focused tests passed, including direct-command, no-fallback,
+no-write, unauthorized-request and exception-redaction checks.
