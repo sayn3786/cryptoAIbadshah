@@ -1128,6 +1128,7 @@
       <strong>Users</strong>
       <span>
         <button type="button" id="cm-u-add" class="cm-primary">+ Add user</button>
+        <button type="button" id="cm-u-logout" class="cm-ghost">Log out</button>
         <button type="button" id="cm-users-close" class="x" aria-label="Close">✕</button>
       </span>
     </div>
@@ -1211,6 +1212,8 @@
   #cm-users-modal .cm-danger{background:transparent;border:1px solid rgba(239,68,68,.6);color:#fecaca;
     border-radius:8px;padding:7px 14px;cursor:pointer;margin-left:auto}
   #cm-users-modal .cm-link{background:none;border:0;color:#60a5fa;cursor:pointer;text-decoration:underline;padding:0}
+  #cm-users-modal .cm-ghost{background:transparent;border:1px solid #1e2d44;color:#cbd5e1;border-radius:8px;
+    padding:7px 12px;cursor:pointer}
   #cm-users-modal .cm-setup .cm-link{background:none;color:#60a5fa;padding:0;font-weight:400}
   #cm-users-modal .hd > span{display:flex;gap:10px;align-items:center}
   #cm-users-modal .cm-search{width:100%;padding:9px 12px;margin:0 0 8px;border-radius:8px;border:1px solid #1e2d44;
@@ -1358,9 +1361,15 @@
   });
 
   // ── admin toolbar ──────────────────────────────────────────────────────────
-  document.getElementById("cm-logout").addEventListener("click", function () {
-    api("/api/auth/logout", { method: "POST" }).then(function () { location.reload(); });
-  });
+  // Log out: from the top bar, or from inside the Users panel (which covers the
+  // top bar for an account manager). Reload whatever the request answers.
+  function logOut() {
+    api("/api/auth/logout", { method: "POST" })
+      .catch(function () {})
+      .then(function () { location.reload(); });
+  }
+  document.getElementById("cm-logout").addEventListener("click", logOut);
+  document.getElementById("cm-u-logout").addEventListener("click", logOut);
   document.getElementById("cm-hl-status").addEventListener("click", function () {
     api("/api/hl/auto-status").then(function (r) { return r.json(); })
       .then(function (j) { alert("HL auto-status\n\n" + JSON.stringify(j, null, 2)); })
