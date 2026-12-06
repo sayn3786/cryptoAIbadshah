@@ -11,7 +11,7 @@
 
    The old single stamp read the query string and called itself "the build",
    which is the shell's answer to a question about the code.                  */
-const CODE_BUILD = '301';                 // bump with index.html's ?v= — tested
+const CODE_BUILD = '302';                 // bump with index.html's ?v= — tested
 const SHELL_BUILD = (() => {
   try {
     const src = (document.currentScript && document.currentScript.src) || '';
@@ -1113,7 +1113,7 @@ async function renderHlLiq(sym) {
     const r = await fetch(`${API}/hl-liq?symbol=${sym}`);
     const d = r.ok ? await r.json() : {};
     const c = (d.coins || {})[sym];
-    const wh = ((d.whales || {})[sym] || []);
+    const wh = ((d.whales || {})[sym] || []).filter(w => (w.usd || 0) >= 20e6);
     if (!c || (!(c.above || []).length && !(c.below || []).length)) { el.style.display = 'none'; return; }
     const m = v => v >= 1e9 ? `$${(v / 1e9).toFixed(2)}B` : v >= 1e6 ? `$${(v / 1e6).toFixed(1)}M` : `$${Math.round(v / 1e3)}K`;
     const px = v => v >= 100 ? `$${Math.round(v).toLocaleString('en-US')}` : `$${(+v).toPrecision(4)}`;
@@ -1154,9 +1154,9 @@ async function renderHlLiq(sym) {
         `<span style="width:${pu}%;background:${G}"></span><span style="width:${100 - pu}%;background:${R}"></span></div></div>`;
     };
     const totals = split('within 5%', c.above_5pct_usd, c.below_5pct_usd) + split('within 10%', c.above_10pct_usd, c.below_10pct_usd);
-    // 🐋 Whale watch: $10M+ positions within 3% of liquidation, one card each.
+    // 🐋 Whale watch: $20M+ positions within 3% of liquidation, one card each.
     const whales = wh.length
-      ? `<div style="margin-top:12px;font-weight:600;font-size:13px">🐋 Whale watch <span style="font-weight:400;font-size:11px;opacity:.7">$10M+ within 3% of liquidation</span></div>` +
+      ? `<div style="margin-top:12px;font-weight:600;font-size:13px">🐋 Whale watch <span style="font-weight:400;font-size:11px;opacity:.7">$20M+ within 3% of liquidation</span></div>` +
         wh.map(w => {
           const col = w.side === 'long' ? G : R;
           return `<div style="margin-top:6px;padding:6px 8px;border-radius:8px;border-left:3px solid ${col};background:rgba(148,163,184,.08);${box}">` +

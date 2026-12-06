@@ -188,3 +188,40 @@ def test_whale_follow_tick_once_per_two_minute_slot(monkeypatch):
     assert app._whale_follow_tick(1_000_050, post=post)["reason"] == "SLOT_TAKEN"   # same 2-minute slot
     assert app._whale_follow_tick(1_000_140, post=post)["ran"]                      # the next slot
     assert calls[0]["BTC"] == 59400.0 and len(calls) == 2
+
+
+def test_whales_under_20m_logged_not_alerted(monkeypatch):
+    import app
+    import kv
+    keys = set()
+    monkeypatch.setattr(kv, "claim", lambda k, ttl_seconds=None: not (k in keys or keys.add(k)))
+    store = {}
+    monkeypatch.setattr(app, "_hlliq_get", lambda k, d: store.get(k, d))
+    monkeypatch.setattr(app, "_hlliq_set", lambda k, v, ttl=None: store.__setitem__(k, v))
+    sent = []
+    assert app._hlliq_whale_alerts({}, send=sent.append) == 0                          # first run seeds
+    small = {"side": "short", "usd": 15_000_000, "entry": 59000.0, "liq": 60500.0, "dist_pct": 1.7,
+             "wallet": "0xcccccccccccccccccccccccccccccccccccccccc"}
+    big = {**small, "usd": 25_000_000, "wallet": "0xdddddddddddddddddddddddddddddddddddddddd"}
+    assert app._hlliq_whale_alerts({"BTC": [small, big]}, send=sent.append) == 1
+    assert len(sent) == 1 and "$25.0M" in sent[0]
+    assert {e["usd"] for e in store["whale_events"]} == {15_000_000, 25_000_000}       # both kept for the test
+
+
+def test_follow_alerts_only_20m_moves(monkeypatch):
+    import app
+    a = "0x1f250df59a777d61cb8bd043c12970f3afe4f925"
+
+    def state(*pos):
+        return {"assetPositions": [{"position": {"coin": c, "szi": str(sz), "positionValue": str(v),
+                                                 "entryPx": "100", "liquidationPx": "50",
+                                                 "leverage": {"type": "cross", "value": 5}}} for c, sz, v in pos]}
+    reads = iter([state(), state(("SOL", 1, 12_000_000)), state(("SOL", 1, 12_000_000), ("BTC", 1, 30_000_000))])
+    store = {}
+    monkeypatch.setattr(app, "_hlliq_get", lambda k, d: store.get(k, d))
+    monkeypatch.setattr(app, "_hlliq_set", lambda k, v, ttl=None: store.__setitem__(k, v))
+    sent = []
+    for _ in range(3):
+        app._hlliq_whale_follow({}, {}, lambda b: next(reads), ["BTC", "SOL"], send=sent.append)
+    assert len(sent) == 1 and "OPENED BTC LONG $30.0M" in sent[0]
+    assert len(store["whale_follow_events"]) == 2 and a in store["whale_follow"]   # the $12M one is logged
