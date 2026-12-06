@@ -6068,7 +6068,21 @@ def api_cron_weekly_report():
                 d1 = store.attach_targets([r for r in rows if str(r.get("timeframe") or "").upper() == "1D"])
                 btc, why = _fetch_alert_candles("BTC", "1D", limit=400)
                 if not why:
-                    parts["shadow_tp1"] = _st.summary(d1, btc, int(now.timestamp() * 1000))
+                    alld = {"BTC": btc}
+                    try:                                 # relative strength across the scan coins (shadow T)
+                        from concurrent.futures import ThreadPoolExecutor
+
+                        def _one(sym):
+                            c, w = _fetch_alert_candles(sym, "1D", limit=150)
+                            return sym, (None if w else c)
+                        with ThreadPoolExecutor(max_workers=8) as pool:
+                            for sym, c in pool.map(_one, [x for x in SCAN_SYMBOLS if x != "BTC"]):
+                                if c:
+                                    alld[sym] = c
+                    except Exception:
+                        errors.append("shadow_rs")
+                    parts["shadow_tp1"] = _st.summary(d1, btc, int(now.timestamp() * 1000),
+                                                      alld if len(alld) > 1 else None)
             except Exception:
                 errors.append("shadow_tp1")
     except Exception:
