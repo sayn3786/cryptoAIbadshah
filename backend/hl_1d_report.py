@@ -118,6 +118,9 @@ def render_check(c: Dict) -> str:
               "  picks: " + (", ".join(dr.get("picks") or []) or "none today")]
         if dr.get("test_mode_cap") == 1:
             L.append("  (test mode: only the strongest one is placed)")
+        elif dr.get("test_mode_cap") == 0:
+            L.append("  test mode: the one test trade is used - nothing new is placed "
+                     "(set the switch to 1 to trade every pick)")
         if dr.get("blocked"):
             L.append(f"  new trades blocked: {dr['blocked']}")
         for w in dr.get("would_place") or []:

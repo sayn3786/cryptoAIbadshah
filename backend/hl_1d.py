@@ -238,6 +238,17 @@ def _active(rec: Dict[str, Any]) -> bool:
     return rec.get("state") in ("pending", "open")
 
 
+def test_cap(book: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
+    """"test" mode = ONE real trade, then only follow it. The trade is used up
+    once a pick is waiting / open or has FILLED; a pick cancelled before it
+    ever filled (e.g. KAS: the tracker ended it first) did not test anything,
+    so the next pick may take its place. {"cap": 0 | 1, "used_by": coin}."""
+    for r in sorted(book.values(), key=lambda x: -int(x.get("placed_ms") or 0)):
+        if _active(r) or r.get("filled_ms"):
+            return {"cap": 0, "used_by": r.get("coin")}
+    return {"cap": 1, "used_by": None}
+
+
 def step(book: Dict[str, Dict[str, Any]], picks: List[Dict[str, Any]], *, io: Any,
          now_ms: int, conf: Optional[Dict[str, float]] = None, max_new: Optional[int] = None) -> Dict[str, Any]:
     """One pass. `book` {signal_id: record} is updated in place. `io` supplies:
