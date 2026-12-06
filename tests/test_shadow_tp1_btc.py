@@ -23,7 +23,7 @@ def _iso(ms):
 
 
 def _row(direction="LONG", tp1_hit=True, real=2.0, gen=T0 + D + 60_000, tf="1D", status="CLOSED"):
-    return {"timeframe": tf, "status": status, "direction": direction, "entry_price": "100",
+    return {"symbol": "ETH", "timeframe": tf, "status": status, "direction": direction, "entry_price": "100",
             "stop_loss": "90" if direction == "LONG" else "110", "realized_return_pct": str(real),
             "generated_at": _iso(gen), "candle_close_time": _iso(T0 + D),
             "targets": [{"target_number": 1, "target_price": "106" if direction == "LONG" else "94",
@@ -73,3 +73,41 @@ def test_weekly_report_shows_the_shadow():
     text = wr.build_message(week_label="2026-W50", strategy_version="v", shadow_tp1=s)
     assert "Shadow test" in text and "Shadow B: avg +0.600R" in text
     assert "Shadow test" not in wr.build_message(week_label="w", strategy_version="v")
+
+
+def _daily(n_coins=12, strong="ETH"):
+    """daily candles closing up to T0 + D; `strong` rises fastest, BTC flat."""
+    out = {}
+    syms = ["BTC", "ETH"] + [f"C{k}" for k in range(n_coins - 2)]
+    for k, sym in enumerate(syms):
+        g = 0.03 if sym == strong else 0.001 * k
+        out[sym] = [{"timestamp": T0 - (40 - i) * D, "close": 100 * (1 + g) ** i} for i in range(41)]
+    return out
+
+
+def test_rs_ranks_and_t_rule():
+    rs = st.rs_by_close(_daily())
+    day = rs[T0 + D]
+    assert day["ETH"] == 1.0 and day["BTC"] == 0.0
+    assert st.t_keeps("ETH", "LONG", day) and not st.t_keeps("ETH", "SHORT", day)
+    assert st.t_keeps("BTC", "SHORT", day) and st.t_keeps("ZZZ", "LONG", day) and st.t_keeps("ETH", "SHORT", None)
+
+
+def test_summary_t_lines_and_verdict():
+    btc = _btc(60, 90.0)
+    daily = _daily()
+    rows = [_row()] * 20 + [_row(direction="SHORT", real=-10.0, tp1_hit=False)] * 20
+    s = st.summary(rows, btc, T0 + 61 * D, daily)
+    t = s["t"]
+    assert t["on"] and t["kept_n"] == 20 and t["read_n"] == 40 and t["avg_r"] == 0.2
+    assert "T HELD" in t["verdict"]                       # kept 50%, +0.2R vs all -0.4R
+    txt = "\n".join(st.lines(s))
+    assert "relative strength" in txt and "Kept 20 of 40" in txt
+    s = st.summary(rows, btc, T0 + 61 * D)                 # no candles: T off, B still judged
+    assert not s["t"]["on"] and "candles unavailable" in "\n".join(st.lines(s))
+
+
+def test_usdt_symbol_normalized():
+    rs = st.rs_by_close(_daily())
+    row = dict(_row(direction="SHORT"), symbol="ETHUSDT")
+    assert st.score(row, {}, rs)["t_keep"] is False
