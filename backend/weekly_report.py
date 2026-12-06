@@ -36,7 +36,8 @@ def build_message(*, week_label: str, strategy_version: str,
                   paper: Optional[Dict[str, Any]] = None,
                   cadence: Optional[Dict[str, Any]] = None,
                   hl_closed: Optional[List[Dict[str, Any]]] = None,
-                  hl_error: Optional[str] = None) -> str:
+                  hl_error: Optional[str] = None,
+                  shadow_tp1: Optional[Dict[str, Any]] = None) -> str:
     """The weekly summary text. Every section is optional, so one failed report
     still sends the rest."""
     lines = [f"📊 Weekly report · {week_label}", f"Strategy {strategy_version}", ""]
@@ -69,6 +70,10 @@ def build_message(*, week_label: str, strategy_version: str,
                   f"• Max drawdown: {_usd(-abs(s.get('max_drawdown_usd') or 0))}   "
                   f"Fees: {_usd(-abs(s.get('fees_paid_usd') or 0))}",
                   ""]
+
+    if shadow_tp1:
+        import shadow_tp1_btc
+        lines += shadow_tp1_btc.lines(shadow_tp1)
 
     if hl_closed is not None:
         wins = sum(1 for t in hl_closed if t.get("result") == "win")

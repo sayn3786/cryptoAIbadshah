@@ -5965,7 +5965,7 @@ def api_cron_weekly_report():
     week_key = f"{iso[0]}-W{iso[1]:02d}"
     sver = _strategy_version_for_reports()
     parts: Dict = {"analytics": None, "paper": None, "cadence": None,
-                   "hl_closed": None, "hl_error": None}
+                   "hl_closed": None, "hl_error": None, "shadow_tp1": None}
     errors = []
     try:
         import db as _db
@@ -5995,6 +5995,15 @@ def api_cron_weekly_report():
                 parts["cadence"] = _pm.cadence_report(page.get("items") or [], now=now)
             except Exception:
                 errors.append("cadence")
+            try:
+                # Shadow test only (shadow_tp1_btc, pre-registered): never changes a pick.
+                import shadow_tp1_btc as _st
+                d1 = store.attach_targets([r for r in rows if str(r.get("timeframe") or "").upper() == "1D"])
+                btc, why = _fetch_alert_candles("BTC", "1D", limit=400)
+                if not why:
+                    parts["shadow_tp1"] = _st.summary(d1, btc, int(now.timestamp() * 1000))
+            except Exception:
+                errors.append("shadow_tp1")
     except Exception:
         errors.append("signals")
     try:
