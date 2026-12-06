@@ -347,6 +347,8 @@ name: Strategy backtests (private Telegram)
 #            confirm on the hour's four 15m candles; 3 x 60-day periods (backend/scalp_1h_flip_test.py)
 #   scalp-1h-live  PRE-REGISTERED: the live scalp rules on 1H candles with the 15m read as the
 #            +/-5 check, vs the live 15m scalp (backend/scalp_1h_live_test.py; ~60-90 min)
+#   sl-tp1   PRE-REGISTERED: the 1D picks' stop 25% closer / wider and TP1 nearer / at
+#            least 1R vs the engine's, on tp-ladder's 1H trades (backend/sl_tp1_test.py)
 #   tp-levels  PRE-REGISTERED: TP2 / TP3 snapped to Fib levels and chart-pattern targets vs
 #            the engine's, on tp-ladder's 1H trades (backend/tp_levels_test.py)
 #   tp-ladder  PRE-REGISTERED: closer TP2 / TP3 on 1D picks (engine's vs half step,
@@ -441,7 +443,7 @@ on:
       study:
         description: "Which backtest"
         type: choice
-        options: [cadence, stops, entry-exit, combined, v54-oos, universe, rr, reads, read-filters, factors, strength, calibration, oneh, hourly, prejump, indicators, reweight, recent, market-lean, weekly-trend, recency, channel-exits, divergence, ema-flat, breakout-volume, vwap-whipsaw, combos, daily-setups, setup-exits, scalp, entry-15m, sweep-fvg, scalp-struct, scalp-chop, scalp-trend, scalp-sma, scalp-entry, scalp-reversal, scalp-smc, scalp-score, scalp-flow, scalp-amd, close-picks, close-picks-funding, close-record, confluence, rsi-retest, reversal-audit, reversal-tuning, close-picks-tuning, close-picks-d-check, close-picks-regime, close-picks-regime-2022, reversal-score, scalp-portfolio, scalp-vs-random, scalp-fade, htf-vs-random, htf-confirm, range-vs-random, pattern-outcomes, ipo-btc, radar-against, short-radar, trend-filter, reversal-1d, reversal-factors, tao-case, continuation-short, regime-switch, stoch-cross, target-hit, range-retest, pattern-agree, target-trend, funding-extreme, score-cleanup, hl-liq-check, scalp-div-gate, tp-reached, tp-reached-1w, strength-tier, order-blocks, volume-profile, volume-profile-4h, polymarket-check, macro-leans, risk-leans, scalp-lean-filter, weekly-leans, amdx, scalp-lean-threshold, exit-rules, exit-8h, scalp-exit-5m, divergence-playout, divergence-playout2, scalp-div-playout, scalp-asia, weekly-picks-record, reversal-timing, flip-regime, risk-shape, weekly-sfp, weekly-sfp-forward, size-cap, time-stop, lean-filter-1d, record-gap, be-rule, combo-exit, scalp-more-coins, amd-record, fib-075, hs-strict, entry-mode, weekend-1d, trail, vol-regime-1d, rsi-triple, pullback-level, flow-forward, stop-floor, rev-exhaustion, liq-forward, liq-feed-check, scalp-check, profile-shape, subnet-inflow, hl-1d-report, hl-1d-mainnet, hl-1d-check, create-manager, hl-1d-trace, golden-cross, golden-cross-short, tp-ladder, scalp-1h-flip, tp-levels, scalp-1h-live]
+        options: [cadence, stops, entry-exit, combined, v54-oos, universe, rr, reads, read-filters, factors, strength, calibration, oneh, hourly, prejump, indicators, reweight, recent, market-lean, weekly-trend, recency, channel-exits, divergence, ema-flat, breakout-volume, vwap-whipsaw, combos, daily-setups, setup-exits, scalp, entry-15m, sweep-fvg, scalp-struct, scalp-chop, scalp-trend, scalp-sma, scalp-entry, scalp-reversal, scalp-smc, scalp-score, scalp-flow, scalp-amd, close-picks, close-picks-funding, close-record, confluence, rsi-retest, reversal-audit, reversal-tuning, close-picks-tuning, close-picks-d-check, close-picks-regime, close-picks-regime-2022, reversal-score, scalp-portfolio, scalp-vs-random, scalp-fade, htf-vs-random, htf-confirm, range-vs-random, pattern-outcomes, ipo-btc, radar-against, short-radar, trend-filter, reversal-1d, reversal-factors, tao-case, continuation-short, regime-switch, stoch-cross, target-hit, range-retest, pattern-agree, target-trend, funding-extreme, score-cleanup, hl-liq-check, scalp-div-gate, tp-reached, tp-reached-1w, strength-tier, order-blocks, volume-profile, volume-profile-4h, polymarket-check, macro-leans, risk-leans, scalp-lean-filter, weekly-leans, amdx, scalp-lean-threshold, exit-rules, exit-8h, scalp-exit-5m, divergence-playout, divergence-playout2, scalp-div-playout, scalp-asia, weekly-picks-record, reversal-timing, flip-regime, risk-shape, weekly-sfp, weekly-sfp-forward, size-cap, time-stop, lean-filter-1d, record-gap, be-rule, combo-exit, scalp-more-coins, amd-record, fib-075, hs-strict, entry-mode, weekend-1d, trail, vol-regime-1d, rsi-triple, pullback-level, flow-forward, stop-floor, rev-exhaustion, liq-forward, liq-feed-check, scalp-check, profile-shape, subnet-inflow, hl-1d-report, hl-1d-mainnet, hl-1d-check, create-manager, hl-1d-trace, golden-cross, golden-cross-short, tp-ladder, scalp-1h-flip, tp-levels, scalp-1h-live, sl-tp1]
         default: cadence
       days:
         description: "Days of history to replay"
@@ -687,6 +689,8 @@ jobs:
             python -m scalp_1h_flip_test --telegram
           elif [ "$STUDY" = "scalp-1h-live" ]; then
             python -m scalp_1h_live_test --telegram
+          elif [ "$STUDY" = "sl-tp1" ]; then
+            python -m sl_tp1_test --telegram --h1-days 900
           elif [ "$STUDY" = "tp-levels" ]; then
             python -m tp_levels_test --telegram --h1-days 900
           elif [ "$STUDY" = "tp-ladder" ]; then
