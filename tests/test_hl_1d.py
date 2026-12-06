@@ -148,7 +148,8 @@ def test_seven_days_closes_and_hl_exit_marks_closed():
                   "filled_ms": 0}}
     io = FakeIO(positions=[{"coin": "SOL"}], status={"a": "OPEN", "b": "OPEN"})
     h.step(book, [], io=io, now_ms=7 * 24 * H, conf=CONF)
-    assert book["a"]["reason"] == "7 days" and book["b"]["reason"] == "stop or target on HL"
+    assert book["a"]["reason"] == "held 7 days (the time limit) - closed at market"
+    assert book["b"]["reason"] == "closed on Hyperliquid by its stop or a target (which one could not be read)"
 
 
 def test_exposure_cap():
@@ -229,7 +230,7 @@ def test_the_reason_says_what_the_published_pick_did():
     t = h.ended_text("SL_HIT", {"entry_price": 0.0219, "close_price": 0.0247, "targets": []}, filled=True)
     assert t == "the published pick hit its stop (0.0247) - ours was closed at market to match"
     assert "reached its final target" in h.ended_text("TP_HIT", {"close_price": 0.018}, filled=True)
-    assert h.ended_text("EXPIRED", None, filled=False).startswith("the published pick was expired")
+    assert h.ended_text("EXPIRED", None, filled=False).startswith("the published pick reached its time limit")
 
 
 def test_a_cancel_uses_the_tracker_row_when_the_io_has_it():
@@ -239,3 +240,37 @@ def test_a_cancel_uses_the_tracker_row_when_the_io_has_it():
                    "direction": "LONG"}}
     h.step(book, [], io=io, now_ms=H, conf=CONF)
     assert book["s1"]["state"] == "cancelled" and "break-even" in book["s1"]["reason"]
+
+
+# ── every close says how and why ──────────────────────────────────────────────
+def _gone(orders):
+    r = {"signal_id": "s", "coin": "SOL", "direction": "LONG", "state": "open", "placed_ms": 0, "filled_ms": 0,
+         "entry": 100.0, "sl": 90.0, "tps": [110.0, 120.0, 130.0]}
+    return h.hl_exit_text(r, FakeIO(orders=orders))
+
+
+def test_hl_exit_says_which_order_closed_it():
+    assert _gone({"s:tp1": {"status": "filled"}, "s:tp2": {"status": "filled"},
+                  "s:tp3": {"status": "filled"}}).startswith("final target hit on Hyperliquid (130) after TP1 and TP2")
+    assert _gone({"s:sl": {"status": "triggered"}}).startswith("stop hit on Hyperliquid (90)")
+    assert _gone({"s:tp1": {"status": "filled"}}).startswith(
+        "break-even stop hit on Hyperliquid at the entry (100) after TP1")
+    assert "could not be read" in _gone({})
+
+
+def test_tracker_8h_early_exit_is_named():
+    row = {"symbol": "ENJUSDT", "direction": "SHORT", "close_reason": "OPPOSITE_SIGNAL_8H", "close_price": 0.0151}
+    t = h.ended_text("CLOSED", row, filled=True)
+    assert t == ("the published pick was closed early at the 8H close (0.0151): ENJ's 8H signal turned LONG at 62+ "
+                 "(the tested early exit) - ours was closed at market to match")
+    t1 = h.ended_text("CLOSED", {**row, "close_reason": "OPPOSITE_SIGNAL"}, filled=True)
+    assert "at the 1D close" in t1 and "1D signal turned LONG" in t1
+    assert h.ended_text("EXPIRED", {}, filled=True).startswith("the published pick reached its time limit")
+    assert "(manual close)" in h.ended_text("CLOSED", {"close_reason": "MANUAL_CLOSE"}, filled=True)
+
+
+def test_unfilled_reason_reads_plainly():
+    book = {"s1": {"signal_id": "s1", "coin": "SOL", "direction": "LONG", "state": "pending",
+                   "placed_ms": 0, "cloid": "c", "oid": 9}}
+    h.step(book, [], io=FakeIO(orders={"c": {"status": "open"}}, status={"s1": "PENDING"}), now_ms=24 * H, conf=CONF)
+    assert book["s1"]["reason"] == "our limit order did not fill within 24 hours - cancelled"

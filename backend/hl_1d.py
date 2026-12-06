@@ -209,14 +209,22 @@ def _detail(io: Any, sid: str) -> Optional[Dict[str, Any]]:
         return None
 
 
+EARLY_EXIT = {"OPPOSITE_SIGNAL_8H": "8H", "OPPOSITE_SIGNAL": "1D"}
+
+
 def ended_text(st: str, row: Optional[Dict[str, Any]], *, filled: bool) -> str:
-    """Why the book let a trade go because the PUBLISHED pick ended - in words.
-    A stop at the entry price is the break-even stop (moved to entry after
+    """Why the book let a trade go because the PUBLISHED pick ended - in words,
+    with the tracker's own close reason (e.g. the tested 8H early exit). A
+    stop at the entry price is the break-even stop (moved to entry after
     TP1), not a loss; say so instead of a bare "tracker sl_hit"."""
     st = str(st or "").upper()
     row = row or {}
     entry, close = _f(row.get("entry_price")), _f(row.get("close_price"))
     px = f" ({_px(close)})" if close else ""
+    why = str(row.get("close_reason") or "").upper()
+    sym = str(row.get("symbol") or "").upper().replace("USDT", "") or "the coin"
+    d = str(row.get("direction") or "").upper()
+    opp = {"LONG": "SHORT", "SHORT": "LONG"}.get(d, "the other way")
     if st == "SL_HIT":
         hits = sum(1 for t in row.get("targets") or [] if t.get("hit_at"))
         if entry and close and abs(close / entry - 1) <= 0.002:
@@ -226,12 +234,48 @@ def ended_text(st: str, row: Optional[Dict[str, Any]], *, filled: bool) -> str:
             what = f"hit its stop{px}"
     elif st == "TP_HIT":
         what = f"reached its final target{px}"
-    elif st in ("CLOSED", "EXPIRED", "CANCELLED"):
-        what = f"was {st.lower()}{px}"
+    elif st == "CLOSED" and why in EARLY_EXIT:
+        tf = EARLY_EXIT[why]
+        what = (f"was closed early at the {tf} close{px}: {sym}'s {tf} signal turned {opp} at 62+ "
+                f"(the tested early exit)")
+    elif st == "EXPIRED":
+        what = f"reached its time limit{px}"
+    elif st in ("CLOSED", "CANCELLED"):
+        what = f"was {st.lower()}{px}" + (f" ({why.lower().replace('_', ' ')})"
+                                          if why and why != st else "")
     else:
         what = f"ended ({st.lower() or 'unknown'})"
     return (f"the published pick {what} - ours was closed at market to match" if filled
             else f"the published pick {what} before our order filled - cancelled to match")
+
+
+def _done(io: Any, cloid: str) -> bool:
+    try:
+        o = io.order(cloid)
+    except Exception:                                    # noqa: BLE001
+        return False
+    return bool(o) and str(o.get("status") or "").lower() in ("filled", "triggered")
+
+
+def hl_exit_text(r: Dict[str, Any], io: Any) -> str:
+    """How a trade ended ON Hyperliquid (the position is gone): which of our
+    own orders filled - the final target, the stop, or the break-even stop
+    after TP1. Read from the exchange's order records by client order id."""
+    sid = r.get("signal_id") or ""
+    tps = r.get("tps") or []
+    try:
+        tp_hit = [i for i in range(1, len(tps)) if _done(io, io.cloid(sid, f"tp{i}"))]
+        if _done(io, io.cloid(sid, "tp3")):
+            got = f" after TP{' and TP'.join(map(str, tp_hit))}" if tp_hit else ""
+            return f"final target hit on Hyperliquid ({_px(tps[-1] if tps else None)}){got} - fully closed"
+        if _done(io, io.cloid(sid, "sl")):
+            return f"stop hit on Hyperliquid ({_px(r.get('sl'))}) - a full loss of the risk"
+        if tp_hit:
+            return (f"break-even stop hit on Hyperliquid at the entry ({_px(r.get('entry'))}) after "
+                    f"TP{' and TP'.join(map(str, tp_hit))} - the rest closed at no loss")
+    except Exception:                                    # noqa: BLE001
+        pass
+    return "closed on Hyperliquid by its stop or a target (which one could not be read)"
 
 
 def _active(rec: Dict[str, Any]) -> bool:
@@ -284,7 +328,7 @@ def step(book: Dict[str, Dict[str, Any]], picks: List[Dict[str, Any]], *, io: An
                     if r.get("oid") is not None:
                         io.cancel(coin, r["oid"])
                     r.update(state="cancelled", closed_ms=now_ms,
-                             reason="not filled in 24h" if now_ms - r["placed_ms"] >= FILL_MS
+                             reason="our limit order did not fill within 24 hours - cancelled" if now_ms - r["placed_ms"] >= FILL_MS
                              else ended_text(st, _detail(io, sid), filled=False))
                     out["closed"].append(r)
                 except Exception as exc:                 # noqa: BLE001
@@ -292,13 +336,13 @@ def step(book: Dict[str, Dict[str, Any]], picks: List[Dict[str, Any]], *, io: An
             continue
         # open
         if coin not in positions:                        # the stop or the last target filled
-            r.update(state="closed", closed_ms=now_ms, reason="stop or target on HL")
+            r.update(state="closed", closed_ms=now_ms, reason=hl_exit_text(r, io))
             io.cancel_exits(coin)
             out["closed"].append(r)
             continue
         why = None
         if now_ms - (r.get("filled_ms") or r["placed_ms"]) >= HOLD_MS:
-            why = "7 days"
+            why = "held 7 days (the time limit) - closed at market"
         elif st and st not in WORKING:
             why = ended_text(st, _detail(io, sid), filled=True)
         if why:
