@@ -54,6 +54,33 @@ from twitter import post_daily_signals as _post_twitter_signals
 from video import create_talk, get_talk
 
 app = Flask(__name__)
+
+
+def _json_safe(o):
+    """NaN / Infinity -> null, recursively. Python writes them as bare NaN /
+    Infinity, which is not JSON: browsers refuse the whole reply (Safari:
+    "The string did not match the expected pattern")."""
+    if isinstance(o, float):
+        return o if math.isfinite(o) else None
+    if isinstance(o, dict):
+        return {k: _json_safe(v) for k, v in o.items()}
+    if isinstance(o, (list, tuple)):
+        return [_json_safe(v) for v in o]
+    return o
+
+
+from flask.json.provider import DefaultJSONProvider as _DJP          # noqa: E402
+
+
+class _SafeJSONProvider(_DJP):
+    def dumps(self, obj, **kwargs):
+        try:
+            return super().dumps(obj, allow_nan=False, **kwargs)
+        except ValueError:                               # a NaN / Infinity somewhere
+            return super().dumps(_json_safe(obj), **kwargs)
+
+
+app.json = _SafeJSONProvider(app)
 # Treat "/api/x" and "/api/x/" as the same route. A proxy or platform setting
 # that appends a trailing slash would otherwise fall through to the catch-all
 # and return {"error": "not found"} for every API call.

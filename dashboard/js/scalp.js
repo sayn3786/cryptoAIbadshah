@@ -69,7 +69,10 @@
       .then(function (r) {
         if (r.status === 401 || r.status === 403) { gate(); return null; }
         if (!r.ok) throw new Error("HTTP " + r.status);
-        return r.json();
+        return r.text().then(function (t) {
+          try { return JSON.parse(t); }
+          catch (e) { throw new Error("the server's reply could not be read (" + (e && e.message || "bad JSON") + ")"); }
+        });
       })
       .then(function (j) {
         if (!j) return;
