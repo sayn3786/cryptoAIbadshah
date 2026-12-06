@@ -3795,12 +3795,14 @@ def _hlliq_run(*, post=None, leaderboard=None, budget_s: float = HLLIQ_BUDGET_S)
         except Exception:
             pass
         summary = {"ts": now, "wallets_tracked": len(wallets), "wallets_with_positions": len(book),
-                   "coins": _hq.clusters(book, mids), "whales": _hq.whales(book, mids)}
+                   "coins": _hq.clusters(book, mids),
+                   "whales": _hq.whales(book, mids, min_usd=_hq.ALERT_MIN_USD),    # shown: $20M+
+                   "whales_all": _hq.whales(book, mids)}                          # recorded: $10M+
         _hlliq_set("wallets", {"wallets": wallets, "cursor": cursor, "leader_ts": lb_ts})
         _hlliq_set("positions", book)
         if mids:
             _hlliq_set("summary", summary)
-        whale_alerts = _hlliq_whale_alerts(summary.get("whales") or {}) if mids else 0
+        whale_alerts = _hlliq_whale_alerts(summary.get("whales_all") or {}) if mids else 0
         return {"ran": True, "whale_alerts": whale_alerts, "wallets": len(wallets),
                 "checked": checked,
                 "errors": errors,
@@ -3811,8 +3813,9 @@ def _hlliq_run(*, post=None, leaderboard=None, budget_s: float = HLLIQ_BUDGET_S)
 
 
 def _hlliq_whale_alerts(whale_map: dict, *, send=None) -> int:
-    """Private Telegram: each $10M+ position newly within 3% of liquidation,
-    once per wallet / coin / side a day. The first run after deploy only
+    """Private Telegram: each $20M+ position (ALERT_MIN_USD) newly within 3%
+    of liquidation, once per wallet / coin / side a day. Every $10M+ one is
+    still logged for liq_forward_test. The first run after deploy only
     records what is already there (no burst of old positions). Never raises."""
     try:
         import hl_liq_levels as _hq
@@ -3840,12 +3843,13 @@ def _hlliq_whale_alerts(whale_map: dict, *, send=None) -> int:
             except Exception:
                 pass
         send = send or _scalp_private
-        for sym, w in fresh[:_hq.WHALE_ALERT_MAX]:
+        big = [(sym, w) for sym, w in fresh if float(w.get("usd") or 0) >= _hq.ALERT_MIN_USD]
+        for sym, w in big[:_hq.WHALE_ALERT_MAX]:
             send(_hq.whale_note(sym, w))
-        if len(fresh) > _hq.WHALE_ALERT_MAX:
-            send(f"🐋 … and {len(fresh) - _hq.WHALE_ALERT_MAX} more whale positions near liquidation "
+        if len(big) > _hq.WHALE_ALERT_MAX:
+            send(f"🐋 … and {len(big) - _hq.WHALE_ALERT_MAX} more $20M+ whale positions near liquidation "
                  "(see Whale watch on each coin's page)")
-        return len(fresh)
+        return len(big)
     except Exception:
         return 0
 
@@ -3886,7 +3890,8 @@ def _hlliq_whale_follow(whale_map: dict, mids: dict, post, known, *, send=None) 
                 continue
             if a in state:
                 for e in _hq.follow_diff(state[a], cur, mids):
-                    send(_hq.follow_note(a, e))
+                    if _hq.follow_usd(e) >= _hq.ALERT_MIN_USD:     # $10M+ logged, $20M+ alerted
+                        send(_hq.follow_note(a, e))
                     events.append({"ts": now, "wallet": a, **{k: v for k, v in e.items()}})
             state[a] = cur
         state = {a: v for a, v in state.items() if a in fol}
@@ -3923,7 +3928,8 @@ def _whale_follow_tick(now_s=None, *, post=None) -> dict:
             m = _hq.hl_symbol(coin, known)
             if m:
                 mids[m[0]] = float(px) * m[1]
-        whales = (_hlliq_get("summary", None) or {}).get("whales") or {}
+        _sm = _hlliq_get("summary", None) or {}
+        whales = _sm.get("whales_all") or _sm.get("whales") or {}
         return {"ran": True, **_hlliq_whale_follow(whales, mids, post, known)}
     except Exception as exc:
         return {"ran": False, "error": type(exc).__name__}
@@ -4074,6 +4080,76 @@ def api_hl_liq():
                     "whales": ({sym: (s.get("whales") or {}).get(sym, [])} if sym else (s.get("whales") or {})),
                     "note": "Hyperliquid only: exact liquidation prices of its larger wallets' "
                             "positions. Information, not yet tested."})
+
+
+# ── GEX: BTC / ETH options dealers' gamma (gex.py; Dec 5 2026) ─────────────
+GEX_TTL = 400 * 86_400
+
+
+@app.post("/api/gex/log")
+def api_gex_log_add():
+    """gex_record posts a snapshot ({"snapshot": {coin: analysis}}): kept as the
+    latest (the dashboard card) and appended to the day's log (gex_test).
+    Server token only (fails closed)."""
+    if not _internal_auth_ok():
+        return jsonify({"ok": False, "error": "Unauthorized"}), 401
+    snap = (request.get_json(silent=True) or {}).get("snapshot")
+    if not isinstance(snap, dict):
+        return jsonify({"ok": False, "error": "bad payload"}), 400
+    import kv as _kv
+    env = _deploy_env()
+    day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    try:
+        for coin, v in snap.items():
+            if coin in ("BTC", "ETH") and isinstance(v, dict) and v.get("ok"):
+                _kv.set_value(f"gex:latest:{env}:{coin}", json.dumps(v), ttl_seconds=3 * 86_400)
+        key = f"gex:log:{env}:{day}"
+        log = json.loads(_kv.get_value(key) or "[]")
+        log = log if isinstance(log, list) else []
+        # the log keeps the levels, not the per-strike table
+        log.append({c: {k: x for k, x in v.items() if k != "strikes"} for c, v in snap.items()
+                    if isinstance(v, dict) and v.get("ok")})
+        if not _kv.set_value(key, json.dumps(log), ttl_seconds=GEX_TTL):
+            return jsonify({"ok": False, "error": "KV"}), 503
+    except Exception:
+        return jsonify({"ok": False, "error": "KV"}), 503
+    return jsonify({"ok": True, "day": day, "snapshots": len(log)})
+
+
+@app.get("/api/gex")
+def api_gex():
+    """The latest GEX snapshot for ?coin=BTC|ETH (the dashboard card)."""
+    coin = (request.args.get("coin") or "BTC").upper()
+    if coin not in ("BTC", "ETH"):
+        return jsonify({"ok": False, "reason": "GEX exists for BTC and ETH only"}), 404
+    import kv as _kv
+    try:
+        v = json.loads(_kv.get_value(f"gex:latest:{_deploy_env()}:{coin}") or "null")
+    except Exception:
+        v = None
+    if not v:
+        return jsonify({"ok": False, "reason": "no snapshot yet"}), 404
+    return jsonify({"coin": coin, **v})
+
+
+@app.get("/api/gex/log")
+def api_gex_log():
+    """The daily GEX log (?days=N, 1-400, default 200) for gex_test. Server token only."""
+    if not _internal_auth_ok():
+        return jsonify({"ok": False, "error": "Unauthorized"}), 401
+    days = _int_arg("days", 200, 1, 400)
+    import kv as _kv
+    end = datetime.now(timezone.utc).date()
+    out = []
+    for k in range(days):
+        day = (end - timedelta(days=k)).strftime("%Y-%m-%d")
+        try:
+            v = json.loads(_kv.get_value(f"gex:log:{_deploy_env()}:{day}") or "null")
+        except Exception:
+            v = None
+        if v:
+            out.append({"date": day, "snapshots": v})
+    return jsonify({"ok": True, "days": sorted(out, key=lambda d: d["date"])})
 
 
 # ── Iceberg recording (iceberg.py; rules fixed Dec 5 2026) ──────────────────
@@ -7253,8 +7329,9 @@ def _hl_1d_pass(now_ms=None, net=None, spec=None) -> dict:
         book = _kv_book(b["kv"])
         conf = b["conf"]
         with _hl_execute_lock, _ha.using(b["address"], b["key"], b["tag"]):
-            # "test": one trade ever (none while the book holds any), then only follow it
-            cap = (0 if book else 1) if g["mode"] == "test" else None
+            # "test": one real trade (waiting / open / filled), then only follow it
+            tc = _h1.test_cap(book) if g["mode"] == "test" else {"cap": None, "used_by": None}
+            cap = tc["cap"]
             block = _h1.new_trades_block(book, now_ms, net=net, paused=_book_paused(b), conf=conf)
             if block:
                 cap = 0                                  # paused / daily loss stop: follow, open nothing
@@ -7302,7 +7379,8 @@ def _hl_1d_pass(now_ms=None, net=None, spec=None) -> dict:
         last = {"at": datetime.fromtimestamp(now_ms / 1000, timezone.utc).isoformat(timespec="seconds"),
                 "picks_today": [f"{p.get('symbol')} {p.get('direction')}" for p in picks],
                 "placed": len(res["placed"]), "skipped": res["skipped"], "errors": res["errors"],
-                "blocked": block, "manager": {"actions": mng.get("actions"), "reason": mng.get("reason")}}
+                "blocked": block, "mode": g["mode"], "test_used_by": tc["used_by"],
+                "manager": {"actions": mng.get("actions"), "reason": mng.get("reason")}}
         try:
             import kv as _kv
             _kv.set_value(b["kv"] + ":last", json.dumps(last), ttl_seconds=2 * 86_400)
@@ -7516,7 +7594,7 @@ def api_hl_1d_check():
             io.tp = io.cancel = io.close = lambda *a, **k: {"status": "ok"}
             io.cancel_exits = lambda coin: None
             conf = b["conf"]
-            cap = (0 if book else 1) if g["mode"] == "test" else None
+            cap = _h1.test_cap(book)["cap"] if g["mode"] == "test" else None
             block = _h1.new_trades_block(book, now_ms, net=net, paused=False, conf=conf)
             res = _h1.step(book, picks, io=io, now_ms=now_ms, conf=conf, max_new=0 if block else cap)
             out["dry_run"] = {"picks": [f"{p.get('symbol')} {p.get('direction')}" for p in picks],

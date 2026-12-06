@@ -1,0 +1,54 @@
+name: GEX snapshots + test (private Telegram)
+
+# BTC / ETH options dealers' gamma (backend/gex.py, Deribit public data).
+# SNAPSHOT every 4 hours -> the app (the dashboard card + the daily log for
+# the pre-registered gex_test, rules fixed Dec 5 2026 before any data).
+# TEST on the 1st of each month (and on demand); with too little data it only
+# says so. This repo is public, so its Actions logs are too: counts only.
+
+on:
+  schedule:
+    - cron: "23 */4 * * *"        # a snapshot every 4 hours (00:23 is the test's daily one)
+    - cron: "33 7 1 * *"          # the test, the 1st of each month
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "snapshot or test"
+        required: true
+        default: snapshot
+        type: choice
+        options: [snapshot, test]
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Snapshot or test
+        working-directory: backend
+        env:
+          TELEGRAM_BOT_TOKEN:      ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_REPORT_CHAT_ID: ${{ secrets.TELEGRAM_REPORT_CHAT_ID }}
+          TELEGRAM_EXTRA_CHAT_IDS: ${{ secrets.TELEGRAM_EXTRA_CHAT_IDS }}
+          DISABLE_REC_SCHEDULER:   "1"
+          APP_URL:                 ${{ secrets.APP_URL }}
+          CRON_SECRET:             ${{ secrets.CRON_SECRET }}
+          MODE:                    ${{ inputs.mode }}
+          SCHEDULE:                ${{ github.event.schedule }}
+        run: |
+          if [ "$MODE" = "test" ] || [ "$SCHEDULE" = "33 7 1 * *" ]; then
+            python -m gex_test --telegram
+          else
+            python -m gex_record
+          fi

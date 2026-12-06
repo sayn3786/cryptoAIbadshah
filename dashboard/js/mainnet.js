@@ -342,6 +342,9 @@
       host.appendChild(chips);
       host.appendChild(el("div", "small", "Placed this run: " + (lp.placed || 0) + (lp.blocked ? " · new trades blocked: " +
         (lp.blocked === "PAUSED" ? "paused" : "daily loss stop") : "")));
+      if (!lp.blocked && lp.mode === "test" && lp.test_used_by && !(lp.placed || 0) && (lp.picks_today || []).length)
+        host.appendChild(el("div", "muted small", "Not placed: the switch is in TEST mode (one real trade, then only " +
+          "follow it) and that trade is " + lp.test_used_by + ". Set HL_1D_MAINNET_EXECUTE=1 in Vercel to trade every pick."));
       var sk = lp.skipped || {}, keys = Object.keys(sk);
       if (keys.length) {
         var rows = keys.map(function (sym) { return [sym, { v: skipTxt(sk[sym]), cls: "" }]; });

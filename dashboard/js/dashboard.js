@@ -11,7 +11,7 @@
 
    The old single stamp read the query string and called itself "the build",
    which is the shell's answer to a question about the code.                  */
-const CODE_BUILD = '300';                 // bump with index.html's ?v= — tested
+const CODE_BUILD = '302';                 // bump with index.html's ?v= — tested
 const SHELL_BUILD = (() => {
   try {
     const src = (document.currentScript && document.currentScript.src) || '';
@@ -466,6 +466,7 @@ function renderAll(a) {
   renderOiRotation(a.regime, a.symbol);
   renderLiquidations(a.liquidations);
   renderHlLiq(a.symbol);
+  renderGex(a.symbol);
   renderSwift(a.symbol);
   renderSwiftWidget(a.symbol);
   renderPolymarket();
@@ -1037,6 +1038,64 @@ function renderLiquidations(l) {
   }
 }
 
+/* GEX - BTC / ETH options dealers' gamma (gex.py, Deribit, a snapshot every
+   4 hours). Context only until gex_test passes. Also draws the call wall, put
+   wall and gamma flip on the main chart. */
+async function renderGex(sym) {
+  const sec = document.getElementById('gexSection');
+  const el = document.getElementById('gexCard');
+  (S.gexLines || []).forEach(l => { try { S.candleSeries.removePriceLine(l); } catch (_) {} });
+  S.gexLines = [];
+  if (!sec || !el) return;
+  if (sym !== 'BTC' && sym !== 'ETH') { sec.style.display = 'none'; return; }
+  let g = null;
+  try {
+    const r = await fetch(`${API}/gex?coin=${sym}`);
+    g = r.ok ? await r.json() : null;
+  } catch (_) { g = null; }
+  if (!g || !g.ok || !g.spot) { sec.style.display = 'none'; return; }
+  const usd = v => { const a = Math.abs(v); const s = v < 0 ? '−' : '';
+    return a >= 1e9 ? `${s}$${(a / 1e9).toFixed(2)}B` : a >= 1e6 ? `${s}$${(a / 1e6).toFixed(1)}M` : `${s}$${Math.round(a / 1e3)}K`; };
+  const px = v => v == null ? '—' : `$${Math.round(v).toLocaleString('en-US')}`;
+  const dist = v => v == null ? '' : ` <small>(${v >= g.spot ? '+' : ''}${((v / g.spot - 1) * 100).toFixed(1)}%)</small>`;
+  const neg = g.regime === 'negative';
+  const when = new Date(g.at_ms).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  const exp = new Date(g.next_expiry_ms).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  // the strike ladder: the 12 strikes within 10% with the most gamma, by strike
+  const near = (g.strikes || []).filter(k => Math.abs(k.strike / g.spot - 1) <= 0.10)
+    .sort((a, b) => (b.call_usd + b.put_usd) - (a.call_usd + a.put_usd)).slice(0, 12)
+    .sort((a, b) => b.strike - a.strike);
+  const top = Math.max(1, ...near.map(k => Math.max(k.call_usd, k.put_usd)));
+  const ladder = near.map(k => {
+    const here = Math.abs(k.strike - g.spot) === Math.min(...near.map(x => Math.abs(x.strike - g.spot)));
+    return `<div class="gex-row${here ? ' gex-spot' : ''}"><span class="gex-k">${px(k.strike)}</span>
+      <span class="gex-bar put" style="width:${(45 * k.put_usd / top).toFixed(1)}%"></span>
+      <span class="gex-bar call" style="width:${(45 * k.call_usd / top).toFixed(1)}%"></span></div>`;
+  }).join('');
+  el.innerHTML = `
+    <h3 class="card-title">GEX · options dealers' gamma <span class="card-sub">Deribit · ${when}</span></h3>
+    <div class="gex-regime ${neg ? 'neg' : 'pos'}">${neg
+      ? '⚡ NEGATIVE gamma - dealers chase moves: price tends to run and swing more'
+      : '🧲 POSITIVE gamma - dealers buy dips / sell rips: price tends to be pinned and calmer'}</div>
+    <div class="gex-grid">
+      <div><span class="gex-l">Spot</span><span>${px(g.spot)}</span></div>
+      <div><span class="gex-l">Gamma flip</span><span>${px(g.gamma_flip)}${dist(g.gamma_flip)}</span></div>
+      <div><span class="gex-l">Call wall</span><span class="bear">${px(g.call_wall)}${dist(g.call_wall)}</span></div>
+      <div><span class="gex-l">Put wall</span><span class="bull">${px(g.put_wall)}${dist(g.put_wall)}</span></div>
+      <div><span class="gex-l">Net GEX</span><span class="${neg ? 'bear' : 'bull'}">${usd(g.net_gex_usd)} per 1%</span></div>
+      <div><span class="gex-l">Next expiry</span><span>${exp} · ${(+g.next_expiry_oi).toLocaleString('en-US')} ${sym}</span></div>
+    </div>
+    ${ladder ? `<div class="gex-ladder"><div class="gex-legend"><span class="put">put gamma</span><span class="call">call gamma</span></div>${ladder}</div>` : ''}
+    <div class="gex-note">Context only - the pre-registered tests (does negative gamma bring bigger moves? do the walls hold?) decide after ~60 days of snapshots.</div>`;
+  sec.style.display = '';
+  if (S.candleSeries) {
+    const line = (price, color, title) => price ? S.candleSeries.createPriceLine(
+      { price: +price, color, lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title }) : null;
+    S.gexLines = [line(g.call_wall, '#ef4444', 'Call wall'), line(g.put_wall, '#22c55e', 'Put wall'),
+                  line(g.gamma_flip, '#eab308', 'γ flip')].filter(Boolean);
+  }
+}
+
 /* Show the Hyperliquid positioning card when either of its blocks has data. */
 function _hlPosSync() {
   const sec = document.getElementById('hlPosSection');
@@ -1054,7 +1113,7 @@ async function renderHlLiq(sym) {
     const r = await fetch(`${API}/hl-liq?symbol=${sym}`);
     const d = r.ok ? await r.json() : {};
     const c = (d.coins || {})[sym];
-    const wh = ((d.whales || {})[sym] || []);
+    const wh = ((d.whales || {})[sym] || []).filter(w => (w.usd || 0) >= 20e6);
     if (!c || (!(c.above || []).length && !(c.below || []).length)) { el.style.display = 'none'; return; }
     const m = v => v >= 1e9 ? `$${(v / 1e9).toFixed(2)}B` : v >= 1e6 ? `$${(v / 1e6).toFixed(1)}M` : `$${Math.round(v / 1e3)}K`;
     const px = v => v >= 100 ? `$${Math.round(v).toLocaleString('en-US')}` : `$${(+v).toPrecision(4)}`;
@@ -1095,9 +1154,9 @@ async function renderHlLiq(sym) {
         `<span style="width:${pu}%;background:${G}"></span><span style="width:${100 - pu}%;background:${R}"></span></div></div>`;
     };
     const totals = split('within 5%', c.above_5pct_usd, c.below_5pct_usd) + split('within 10%', c.above_10pct_usd, c.below_10pct_usd);
-    // 🐋 Whale watch: $10M+ positions within 3% of liquidation, one card each.
+    // 🐋 Whale watch: $20M+ positions within 3% of liquidation, one card each.
     const whales = wh.length
-      ? `<div style="margin-top:12px;font-weight:600;font-size:13px">🐋 Whale watch <span style="font-weight:400;font-size:11px;opacity:.7">$10M+ within 3% of liquidation</span></div>` +
+      ? `<div style="margin-top:12px;font-weight:600;font-size:13px">🐋 Whale watch <span style="font-weight:400;font-size:11px;opacity:.7">$20M+ within 3% of liquidation</span></div>` +
         wh.map(w => {
           const col = w.side === 'long' ? G : R;
           return `<div style="margin-top:6px;padding:6px 8px;border-radius:8px;border-left:3px solid ${col};background:rgba(148,163,184,.08);${box}">` +
