@@ -323,3 +323,28 @@ def test_preflight_report_renders():
                           "dry_run": {"picks": ["ETHUSDT LONG"], "would_place": [], "test_mode_cap": 1,
                                       "skipped": {"ETHUSDT": "INSUFFICIENT_MARGIN"}, "errors": []}})
     assert "NOT READY" in t and "✅ A - x" in t and "❌ B" in t and "skip ETHUSDT: INSUFFICIENT_MARGIN" in t
+
+
+# ── test mode: a pick cancelled before it filled does not use up the one test trade ──
+def test_test_cap_unfilled_cancel_does_not_use_the_test_trade():
+    import hl_1d as h
+    assert h.test_cap({}) == {"cap": 1, "used_by": None}
+    kas = {"coin": "KAS", "state": "cancelled", "placed_ms": 1, "reason": "tracker sl_hit"}
+    assert h.test_cap({"a": kas}) == {"cap": 1, "used_by": None}
+
+
+def test_test_cap_waiting_open_or_filled_uses_it():
+    import hl_1d as h
+    for rec in ({"coin": "ENJ", "state": "pending", "placed_ms": 2},
+                {"coin": "ENJ", "state": "open", "placed_ms": 2, "filled_ms": 3},
+                {"coin": "ENJ", "state": "closed", "placed_ms": 2, "filled_ms": 3}):
+        book = {"a": {"coin": "KAS", "state": "cancelled", "placed_ms": 1}, "b": rec}
+        assert h.test_cap(book) == {"cap": 0, "used_by": "ENJ"}
+
+
+def test_report_says_when_the_test_trade_is_used():
+    import hl_1d_report as r
+    txt = r.render_check({"network": "mainnet", "ready": True, "checks": [],
+                          "dry_run": {"picks": ["ENJ SHORT"], "would_place": [], "test_mode_cap": 0,
+                                      "skipped": {}, "errors": [], "blocked": None}})
+    assert "test trade is used" in txt and "switch to 1" in txt

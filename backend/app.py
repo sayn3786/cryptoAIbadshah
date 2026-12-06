@@ -7301,8 +7301,9 @@ def _hl_1d_pass(now_ms=None, net=None, spec=None) -> dict:
         book = _kv_book(b["kv"])
         conf = b["conf"]
         with _hl_execute_lock, _ha.using(b["address"], b["key"], b["tag"]):
-            # "test": one trade ever (none while the book holds any), then only follow it
-            cap = (0 if book else 1) if g["mode"] == "test" else None
+            # "test": one real trade (waiting / open / filled), then only follow it
+            tc = _h1.test_cap(book) if g["mode"] == "test" else {"cap": None, "used_by": None}
+            cap = tc["cap"]
             block = _h1.new_trades_block(book, now_ms, net=net, paused=_book_paused(b), conf=conf)
             if block:
                 cap = 0                                  # paused / daily loss stop: follow, open nothing
@@ -7350,7 +7351,8 @@ def _hl_1d_pass(now_ms=None, net=None, spec=None) -> dict:
         last = {"at": datetime.fromtimestamp(now_ms / 1000, timezone.utc).isoformat(timespec="seconds"),
                 "picks_today": [f"{p.get('symbol')} {p.get('direction')}" for p in picks],
                 "placed": len(res["placed"]), "skipped": res["skipped"], "errors": res["errors"],
-                "blocked": block, "manager": {"actions": mng.get("actions"), "reason": mng.get("reason")}}
+                "blocked": block, "mode": g["mode"], "test_used_by": tc["used_by"],
+                "manager": {"actions": mng.get("actions"), "reason": mng.get("reason")}}
         try:
             import kv as _kv
             _kv.set_value(b["kv"] + ":last", json.dumps(last), ttl_seconds=2 * 86_400)
@@ -7564,7 +7566,7 @@ def api_hl_1d_check():
             io.tp = io.cancel = io.close = lambda *a, **k: {"status": "ok"}
             io.cancel_exits = lambda coin: None
             conf = b["conf"]
-            cap = (0 if book else 1) if g["mode"] == "test" else None
+            cap = _h1.test_cap(book)["cap"] if g["mode"] == "test" else None
             block = _h1.new_trades_block(book, now_ms, net=net, paused=False, conf=conf)
             res = _h1.step(book, picks, io=io, now_ms=now_ms, conf=conf, max_new=0 if block else cap)
             out["dry_run"] = {"picks": [f"{p.get('symbol')} {p.get('direction')}" for p in picks],
