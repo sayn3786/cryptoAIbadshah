@@ -1,0 +1,75 @@
+import os
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "backend"))
+
+import shadow_tp1_btc as st                                           # noqa: E402
+import weekly_report as wr                                            # noqa: E402
+
+D = st.DAY_MS
+T0 = st.START_MS
+
+
+def _btc(n, last_close):
+    """n daily candles opening so that the last one closes at T0 + D."""
+    first_open = T0 - (n - 1) * D
+    return [{"timestamp": first_open + i * D, "close": 100.0} for i in range(n - 1)] + \
+           [{"timestamp": T0, "close": last_close}]
+
+
+def _iso(ms):
+    from datetime import datetime, timezone
+    return datetime.fromtimestamp(ms / 1000, tz=timezone.utc).isoformat()
+
+
+def _row(direction="LONG", tp1_hit=True, real=2.0, gen=T0 + D + 60_000, tf="1D", status="CLOSED"):
+    return {"timeframe": tf, "status": status, "direction": direction, "entry_price": "100",
+            "stop_loss": "90" if direction == "LONG" else "110", "realized_return_pct": str(real),
+            "generated_at": _iso(gen), "candle_close_time": _iso(T0 + D),
+            "targets": [{"target_number": 1, "target_price": "106" if direction == "LONG" else "94",
+                         "hit_at": _iso(gen + D) if tp1_hit else None},
+                        {"target_number": 2, "target_price": "120" if direction == "LONG" else "80",
+                         "hit_at": None}]}
+
+
+def test_btc_weak_keyed_by_candle_close():
+    w = st.btc_weak_by_close(_btc(60, 90.0))
+    assert w[T0 + D] is True and w[T0] is False
+    assert w[T0 - 58 * D] is None
+
+
+def test_switch_only_when_weak_and_tp1_hit():
+    weak = st.btc_weak_by_close(_btc(60, 90.0))
+    s = st.score(_row(real=2.0), weak)                  # thirds made +2% = 0.2R
+    assert s["switched"] and abs(s["real_r"] - 0.2) < 1e-9 and abs(s["shadow_r"] - 0.6) < 1e-9
+    s = st.score(_row(direction="SHORT", real=2.0), weak)
+    assert s["switched"] and abs(s["shadow_r"] - 0.6) < 1e-9
+    s = st.score(_row(tp1_hit=False, real=-10.0), weak)
+    assert not s["switched"] and s["shadow_r"] == s["real_r"] == -1.0
+    strong = st.btc_weak_by_close(_btc(60, 110.0))
+    s = st.score(_row(), strong)
+    assert not s["switched"] and s["shadow_r"] == s["real_r"]
+
+
+def test_only_closed_1d_picks_from_start():
+    weak = st.btc_weak_by_close(_btc(60, 90.0))
+    assert st.score(_row(tf="4H"), weak) is None
+    assert st.score(_row(status="CANCELLED"), weak) is None
+    assert st.score(_row(gen=T0 - 1), weak) is None
+
+
+def test_summary_verdict_waits_then_judges():
+    btc = _btc(60, 90.0)
+    s = st.summary([_row()] * 5, btc, T0 + 10 * D)
+    assert s["n"] == 5 and s["switched_n"] == 5 and s["verdict"].startswith("in progress")
+    s = st.summary([_row()] * 40, btc, T0 + 61 * D)
+    assert "HELD" in s["verdict"] and "✅" in s["verdict"]
+    s = st.summary([_row(tp1_hit=False)] * 40, btc, T0 + 61 * D)
+    assert "did not hold" in s["verdict"]
+
+
+def test_weekly_report_shows_the_shadow():
+    s = st.summary([_row()] * 3, _btc(60, 90.0), T0 + 5 * D)
+    text = wr.build_message(week_label="2026-W50", strategy_version="v", shadow_tp1=s)
+    assert "Shadow test" in text and "Shadow B: avg +0.600R" in text
+    assert "Shadow test" not in wr.build_message(week_label="w", strategy_version="v")
