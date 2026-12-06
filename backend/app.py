@@ -4227,6 +4227,73 @@ def api_iceberg_log():
     return jsonify({"ok": True, "days": sorted(out, key=lambda d: d["date"])})
 
 
+ORDERFLOW_TTL = 150 * 86_400
+
+
+@app.post("/api/orderflow/log")
+def api_orderflow_log_add():
+    """orderflow_record posts one recording session ({date, start, end, data}:
+    data = orderflow.pack({coin: minute rows})). Stored under its own key and
+    listed in the day's index. Server token only (fails closed)."""
+    if not _internal_auth_ok():
+        return jsonify({"ok": False, "error": "Unauthorized"}), 401
+    body = request.get_json(silent=True) or {}
+    date, data = str(body.get("date") or ""), body.get("data")
+    try:
+        start, end = int(body.get("start")), int(body.get("end"))
+    except (TypeError, ValueError):
+        return jsonify({"ok": False, "error": "bad payload"}), 400
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", date) or not isinstance(data, str) or end <= start:
+        return jsonify({"ok": False, "error": "bad payload"}), 400
+    import kv as _kv
+    env = _deploy_env()
+    try:
+        if not _kv.set_value(f"orderflow:log:{env}:{date}:{start}",
+                             json.dumps({"start": start, "end": end, "data": data}), ttl_seconds=ORDERFLOW_TTL):
+            return jsonify({"ok": False, "error": "KV"}), 503
+        ik = f"orderflow:idx:{env}:{date}"
+        idx = json.loads(_kv.get_value(ik) or "[]")
+        idx = sorted({int(x) for x in (idx if isinstance(idx, list) else [])} | {start})
+        if not _kv.set_value(ik, json.dumps(idx), ttl_seconds=ORDERFLOW_TTL):
+            return jsonify({"ok": False, "error": "KV"}), 503
+    except Exception:
+        return jsonify({"ok": False, "error": "KV"}), 503
+    return jsonify({"ok": True, "date": date, "sessions": len(idx)})
+
+
+@app.get("/api/orderflow/log")
+def api_orderflow_log():
+    """One day's recorded order-flow sessions (?date=YYYY-MM-DD; without it,
+    the list of days that have any in the last ?days=N, default 120). Server
+    token only. A day is a few hundred KB, so the test reads day by day."""
+    if not _internal_auth_ok():
+        return jsonify({"ok": False, "error": "Unauthorized"}), 401
+    import kv as _kv
+    env = _deploy_env()
+    date = request.args.get("date")
+    if date:
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", date):
+            return jsonify({"ok": False, "error": "bad date"}), 400
+        try:
+            idx = json.loads(_kv.get_value(f"orderflow:idx:{env}:{date}") or "[]")
+            out = [json.loads(_kv.get_value(f"orderflow:log:{env}:{date}:{int(st)}") or "null") for st in idx]
+        except Exception:
+            return jsonify({"ok": False, "error": "KV"}), 503
+        return jsonify({"ok": True, "date": date, "sessions": [x for x in out if x]})
+    days = _int_arg("days", 120, 1, 150)
+    end = datetime.now(timezone.utc).date()
+    have = []
+    for k in range(days):
+        day = (end - timedelta(days=k)).strftime("%Y-%m-%d")
+        try:
+            n = len(json.loads(_kv.get_value(f"orderflow:idx:{env}:{day}") or "[]"))
+        except Exception:
+            n = 0
+        if n:
+            have.append({"date": day, "sessions": n})
+    return jsonify({"ok": True, "days": sorted(have, key=lambda d: d["date"])})
+
+
 @app.get("/api/hl-liq/log")
 def api_hl_liq_log():
     """The pre-registered liquidation tests' data (liq_forward_test): the daily

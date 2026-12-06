@@ -1,0 +1,42 @@
+name: Order-flow recording (Hyperliquid, for the scalp test)
+
+# Order flow on Hyperliquid (backend/orderflow.py - the test's rules fixed
+# Dec 6 2026, before any data). RECORD: back-to-back ~5h45m sessions of the
+# public order book + trades for the live scalp coins, one row per coin per
+# minute; the data goes to the app's log, never this log. This repo is public,
+# so its Actions logs are too: the job prints counts only.
+
+on:
+  schedule:
+    - cron: "2 0,6,12,18 * * *"
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: "Session length in minutes"
+        required: true
+        default: "345"
+
+jobs:
+  record:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Record
+        working-directory: backend
+        env:
+          DISABLE_REC_SCHEDULER: "1"
+          APP_URL:               ${{ secrets.APP_URL }}
+          CRON_SECRET:           ${{ secrets.CRON_SECRET }}
+          MINUTES:               ${{ inputs.minutes }}
+        run: python -m orderflow_record --minutes "${MINUTES:-345}"
