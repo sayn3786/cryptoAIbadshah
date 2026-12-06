@@ -81,6 +81,13 @@ def render_telegram(d: Dict) -> str:
                          f"${float(lv.get('withdrawable_usd') or 0):,.2f} · open P&L "
                          f"${float(lv.get('unrealized_pnl_usd') or 0):+,.2f} · {len(lv.get('positions') or [])} positions"
                          + (f" · spot USDC ${float(lv['spot_usdc']):,.2f}" if lv.get("spot_usdc") is not None else ""))
+    fe = lv.get("fees") if isinstance(lv, dict) else None
+    if fe and fe.get("fills"):
+        m, t = fe["maker"], fe["taker"]
+        L.append(f"Fees ({lv.get('closed_days', 30):g} days): ${fe['fees_usd']:.2f} on ${fe['notional_usd']:,.0f} traded "
+                 f"({fe['fee_pct']}%) · maker {m['fills']} fills ${m['fees_usd']:.2f} · taker {t['fills']} fills "
+                 f"${t['fees_usd']:.2f} · entries crossing the book {fe['opens']['taker']}/{fe['opens']['fills']} · "
+                 f"exits at market / stop {fe['closes']['taker']}/{fe['closes']['fills']}")
     if closed:
         wins = [float(r["pnl_usd"]) for r in closed if float(r["pnl_usd"]) > 0]
         loss = [float(r["pnl_usd"]) for r in closed if float(r["pnl_usd"]) <= 0]

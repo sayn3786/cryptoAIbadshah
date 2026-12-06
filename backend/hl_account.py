@@ -355,6 +355,32 @@ def closed_trades(fills: Any, now_ms: int, days: float = DEFAULT_CLOSED_DAYS) ->
     return out
 
 
+def fee_split(fills: List[Dict[str, Any]], since_ms: int) -> Dict[str, Any]:
+    """Fees paid since `since_ms`, split by maker (rested in the book) vs taker
+    (crossed it: market closes, stop triggers, entries that crossed), and by
+    opening vs closing fills. Pure; reads Hyperliquid's own `crossed` / `fee`."""
+    out = {"fills": 0, "notional_usd": 0.0, "fees_usd": 0.0,
+           "maker": {"fills": 0, "notional_usd": 0.0, "fees_usd": 0.0},
+           "taker": {"fills": 0, "notional_usd": 0.0, "fees_usd": 0.0},
+           "opens": {"fills": 0, "taker": 0}, "closes": {"fills": 0, "taker": 0}}
+    for f in fills or []:
+        if int(f.get("time") or 0) < since_ms:
+            continue
+        px, sz, fee = _num(f.get("px")) or 0.0, _num(f.get("sz")) or 0.0, _num(f.get("fee")) or 0.0
+        k = "taker" if f.get("crossed") else "maker"
+        for b in (out, out[k]):
+            b["fills"] += 1
+            b["notional_usd"] += px * sz
+            b["fees_usd"] += fee
+        leg = "closes" if "close" in str(f.get("dir") or "").lower() else "opens"
+        out[leg]["fills"] += 1
+        out[leg]["taker"] += k == "taker"
+    for b in (out, out["maker"], out["taker"]):
+        b["notional_usd"], b["fees_usd"] = round(b["notional_usd"], 2), round(b["fees_usd"], 4)
+    out["fee_pct"] = round(100 * out["fees_usd"] / out["notional_usd"], 4) if out["notional_usd"] else None
+    return out
+
+
 def positions_detail(address: Optional[str] = None, *, env: Optional[str] = None,
                      session: Optional[Any] = None,
                      days: Optional[float] = None) -> Dict[str, Any]:
@@ -384,10 +410,12 @@ def positions_detail(address: Optional[str] = None, *, env: Optional[str] = None
     days = closed_trades_days() if days is None else min(max(float(days), 1.0),
                                                          float(MAX_CLOSED_DAYS))
     closed: List[Dict[str, Any]] = []
+    fees = None
     try:
         lookback = min(_CLOSED_LOOKBACK_DAYS, days + 14)
         fills = fills_paged(addr, now_ms - int(lookback * 86_400_000), env=env, session=session)
         closed = closed_trades(fills, now_ms, days)
+        fees = fee_split(fills, now_ms - int(days * 86_400_000))
     except Exception:                                    # noqa: BLE001
         partial.append("fills")
     return {
@@ -396,6 +424,7 @@ def positions_detail(address: Optional[str] = None, *, env: Optional[str] = None
         "address": _mask(addr),
         "closed_trades": closed,
         "closed_days": days,
+        "fees": fees,
         "account_value_usd": state["account_value_usd"],
         "total_notional_usd": state["total_notional_usd"],
         "withdrawable_usd": state["withdrawable_usd"],
