@@ -11,7 +11,7 @@
 
    The old single stamp read the query string and called itself "the build",
    which is the shell's answer to a question about the code.                  */
-const CODE_BUILD = '302';                 // bump with index.html's ?v= — tested
+const CODE_BUILD = '303';                 // bump with index.html's ?v= — tested
 const SHELL_BUILD = (() => {
   try {
     const src = (document.currentScript && document.currentScript.src) || '';
@@ -580,8 +580,16 @@ function renderPrice(a) {
       // daily+ candles open at 00:00 UTC - name their UTC day, not the local one
       const day = when.toLocaleDateString([], intraday ? { month: 'short', day: 'numeric' }
                                                        : { month: 'short', day: 'numeric', timeZone: 'UTC' });
+      // intraday: show the candle's whole window (open - close), local time - the
+      // open time alone read as "closed at 8 AM" for the 8 AM - 4 PM candle
+      const tfMin = { '1m': 1, '5m': 5, '15m': 15, '30m': 30, '1H': 60, '2H': 120, '4H': 240,
+                      '6H': 360, '8H': 480, '12H': 720 }[a.timeframe];
+      const hm = d => d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      const span = intraday
+        ? ' ' + hm(when) + (tfMin ? '–' + hm(new Date(+cc.timestamp + tfMin * 60000)) : '')
+        : '';
       document.getElementById('priceClosedHead').textContent =
-        `Last closed ${a.timeframe} · ${day}${intraday ? ' ' + when.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''}` +
+        `Last closed ${a.timeframe} · ${day}${span}` +
         (cChg != null ? ` · ${cChg >= 0 ? '▲' : '▼'} ${pct(cChg)}` : '');
       document.getElementById('pcO').textContent = `O: ${fmtPrice(cc.open)}`;
       document.getElementById('pcH').textContent = `H: ${fmtPrice(cc.high)}`;
