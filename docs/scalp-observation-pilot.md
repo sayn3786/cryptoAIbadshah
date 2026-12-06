@@ -292,3 +292,18 @@ until the exact cohort and operator have separate explicit owner approval.
 Redis PING was verified successfully on production after PR #528 deployed as
 `eca6ed24d6067434a95cf4c99747617baff41fef`; claim write permissions remain
 unverified. Review, deployment, schema readiness and final approval remain gates.
+
+## Temporary claim permission probe patch (not deployed)
+
+The owner approved the December 7 cohort on December 6 (Singapore), named
+Santosh and Onkar as operators, and authorized a separate temporary readiness
+key probe. Collection remains disabled pending final readiness.
+
+The prepared admin-only POST `/api/hl/scalp/observation-claim-probe` requires
+JSON `{"probe":"temporary-60s-key"}`. It creates one random
+`scalp-readiness-probe:<uuid>` key using SET/NX/EX 60, confirms TTL is positive
+and at most 60 seconds, then requires a repeated NX SET to be rejected. It
+never touches `scalp-observation:*`, retries, deletes, falls back locally,
+places orders, or enables collection. Redis removes the probe by expiry.
+Errors are sanitized and responses are no-store. This establishes permissions
+at the time of the probe only. No live probe result has been recorded yet.

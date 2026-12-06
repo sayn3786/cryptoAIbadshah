@@ -57,6 +57,30 @@ def storage_preflight():
     return result
 
 
+def claim_permission_probe():
+    """One disposable 60-second key, never an observation admission key."""
+    import uuid
+    import kv
+    result = {"ok": False, "read_only": False, "activates_collection": False,
+              "claim_write_permissions_verified": False}
+    if not kv.kv_enabled():
+        result["error_code"] = "DURABLE_STORE_NOT_CONFIGURED"
+        return result
+    key = "scalp-readiness-probe:" + uuid.uuid4().hex
+    try:
+        if kv._kv_cmd("SET", key, "1", "NX", "EX", 60) != "OK":
+            raise RuntimeError("PROBE_NOT_CREATED")
+        ttl = kv._kv_cmd("TTL", key)
+        if type(ttl) is not int or not 0 < ttl <= 60:
+            raise RuntimeError("PROBE_EXPIRY_UNVERIFIED")
+        if kv._kv_cmd("SET", key, "1", "NX", "EX", 60) is not None:
+            raise RuntimeError("PROBE_NX_UNVERIFIED")
+        result["ok"] = result["claim_write_permissions_verified"] = True
+    except Exception:
+        result["error_code"] = "CLAIM_PERMISSION_PROBE_FAILED"
+    return result  # No delete/retry; Redis expires the isolated probe key.
+
+
 @dataclass(frozen=True)
 class PilotScope:
     environment: str
