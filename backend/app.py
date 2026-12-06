@@ -7085,6 +7085,35 @@ def api_scalp_observation_storage_preflight():
     return response, (200 if result["ok"] else 503)
 
 
+@app.get("/api/hl/scalp/observation-claim-probe")
+def api_scalp_observation_claim_probe_form():
+    """Explicit operator control; opening this page never writes to Redis."""
+    guard = _require_hl_admin()
+    if guard:
+        return guard
+    response = app.response_class("""<!doctype html><html><head><meta charset="utf-8">
+<title>Temporary storage check</title></head><body>
+<h1>Temporary storage permission check</h1>
+<p>This creates one separate Redis key which expires after 60 seconds.
+It does not activate collection, consume the cohort claim, or place orders.</p>
+<button id="probe">Run temporary permission check</button><pre id="result"></pre>
+<script>
+document.getElementById('probe').onclick = async function () {
+  this.disabled = true;
+  try {
+    const r = await fetch(location.pathname, {method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({probe:'temporary-60s-key'})});
+    document.getElementById('result').textContent = JSON.stringify(await r.json(), null, 2);
+  } catch (_) {
+    document.getElementById('result').textContent = 'Result unavailable. Do not retry automatically.';
+  }
+};
+</script></body></html>""", mimetype="text/html")
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
 @app.post("/api/hl/scalp/observation-claim-probe")
 def api_scalp_observation_claim_probe():
     """Explicit admin request to test an isolated expiring Redis key."""

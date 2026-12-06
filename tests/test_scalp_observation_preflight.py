@@ -205,3 +205,15 @@ def test_claim_probe_requires_admin_and_explicit_json(client, monkeypatch):
     probe.side_effect = RuntimeError("private credentials")
     result = client.post(path,json={"probe":"temporary-60s-key"},headers=headers)
     assert result.status_code == 503 and "private" not in result.get_data(as_text=True)
+
+
+def test_probe_operator_page_never_runs_probe_on_get(client, monkeypatch):
+    probe = Mock(side_effect=AssertionError("GET must not write"))
+    monkeypatch.setattr(pilot, "claim_permission_probe", probe)
+    path = "/api/hl/scalp/observation-claim-probe"
+    assert client.get(path).status_code == 401
+    result = client.get(path,headers={"x-hl-token":"synthetic-admin-token"})
+    assert result.status_code == 200
+    assert result.headers["Cache-Control"] == "no-store"
+    assert 'Run temporary permission check' in result.get_data(as_text=True)
+    probe.assert_not_called()
