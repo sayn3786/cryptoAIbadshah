@@ -274,6 +274,10 @@ def clusters(book: Dict[str, list], prices: Dict[str, float]) -> Dict[str, Dict]
 WHALE_MIN_USD = 10_000_000.0  # positions at least this big (owner: the real whales are $10M+)
 WHALE_NEAR = 0.03             # liquidation within 3% of price (owner: whales sit 1-3% away)
 WHALE_TOP = 3                 # per coin
+# Shown and ALERTED only from $20M (owner, Dec 6 2026: $10M was too noisy).
+# The $10M+ events are still recorded quietly - liq_forward_test was
+# pre-registered on them - and their wallets still followed.
+ALERT_MIN_USD = 20_000_000.0
 
 
 def whales(book: Dict[str, list], prices: Dict[str, float], *, min_usd: float = WHALE_MIN_USD,
@@ -382,6 +386,11 @@ def follow_diff(prev: Dict[str, Dict], now: Dict[str, Dict], mids: Dict[str, flo
         if sym not in prev:
             ev.append({"kind": "opened", "sym": sym, "now": q})
     return ev
+
+
+def follow_usd(e: Dict) -> float:
+    """The size of the position a follow event is about (the bigger side of a flip)."""
+    return max(float((e.get(k) or {}).get("usd") or 0) for k in ("was", "now"))
 
 
 def follow_note(wallet: str, e: Dict) -> str:

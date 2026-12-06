@@ -3795,12 +3795,14 @@ def _hlliq_run(*, post=None, leaderboard=None, budget_s: float = HLLIQ_BUDGET_S)
         except Exception:
             pass
         summary = {"ts": now, "wallets_tracked": len(wallets), "wallets_with_positions": len(book),
-                   "coins": _hq.clusters(book, mids), "whales": _hq.whales(book, mids)}
+                   "coins": _hq.clusters(book, mids),
+                   "whales": _hq.whales(book, mids, min_usd=_hq.ALERT_MIN_USD),    # shown: $20M+
+                   "whales_all": _hq.whales(book, mids)}                          # recorded: $10M+
         _hlliq_set("wallets", {"wallets": wallets, "cursor": cursor, "leader_ts": lb_ts})
         _hlliq_set("positions", book)
         if mids:
             _hlliq_set("summary", summary)
-        whale_alerts = _hlliq_whale_alerts(summary.get("whales") or {}) if mids else 0
+        whale_alerts = _hlliq_whale_alerts(summary.get("whales_all") or {}) if mids else 0
         return {"ran": True, "whale_alerts": whale_alerts, "wallets": len(wallets),
                 "checked": checked,
                 "errors": errors,
@@ -3811,8 +3813,9 @@ def _hlliq_run(*, post=None, leaderboard=None, budget_s: float = HLLIQ_BUDGET_S)
 
 
 def _hlliq_whale_alerts(whale_map: dict, *, send=None) -> int:
-    """Private Telegram: each $10M+ position newly within 3% of liquidation,
-    once per wallet / coin / side a day. The first run after deploy only
+    """Private Telegram: each $20M+ position (ALERT_MIN_USD) newly within 3%
+    of liquidation, once per wallet / coin / side a day. Every $10M+ one is
+    still logged for liq_forward_test. The first run after deploy only
     records what is already there (no burst of old positions). Never raises."""
     try:
         import hl_liq_levels as _hq
@@ -3840,12 +3843,13 @@ def _hlliq_whale_alerts(whale_map: dict, *, send=None) -> int:
             except Exception:
                 pass
         send = send or _scalp_private
-        for sym, w in fresh[:_hq.WHALE_ALERT_MAX]:
+        big = [(sym, w) for sym, w in fresh if float(w.get("usd") or 0) >= _hq.ALERT_MIN_USD]
+        for sym, w in big[:_hq.WHALE_ALERT_MAX]:
             send(_hq.whale_note(sym, w))
-        if len(fresh) > _hq.WHALE_ALERT_MAX:
-            send(f"🐋 … and {len(fresh) - _hq.WHALE_ALERT_MAX} more whale positions near liquidation "
+        if len(big) > _hq.WHALE_ALERT_MAX:
+            send(f"🐋 … and {len(big) - _hq.WHALE_ALERT_MAX} more $20M+ whale positions near liquidation "
                  "(see Whale watch on each coin's page)")
-        return len(fresh)
+        return len(big)
     except Exception:
         return 0
 
@@ -3886,7 +3890,8 @@ def _hlliq_whale_follow(whale_map: dict, mids: dict, post, known, *, send=None) 
                 continue
             if a in state:
                 for e in _hq.follow_diff(state[a], cur, mids):
-                    send(_hq.follow_note(a, e))
+                    if _hq.follow_usd(e) >= _hq.ALERT_MIN_USD:     # $10M+ logged, $20M+ alerted
+                        send(_hq.follow_note(a, e))
                     events.append({"ts": now, "wallet": a, **{k: v for k, v in e.items()}})
             state[a] = cur
         state = {a: v for a, v in state.items() if a in fol}
@@ -3923,7 +3928,8 @@ def _whale_follow_tick(now_s=None, *, post=None) -> dict:
             m = _hq.hl_symbol(coin, known)
             if m:
                 mids[m[0]] = float(px) * m[1]
-        whales = (_hlliq_get("summary", None) or {}).get("whales") or {}
+        _sm = _hlliq_get("summary", None) or {}
+        whales = _sm.get("whales_all") or _sm.get("whales") or {}
         return {"ran": True, **_hlliq_whale_follow(whales, mids, post, known)}
     except Exception as exc:
         return {"ran": False, "error": type(exc).__name__}
