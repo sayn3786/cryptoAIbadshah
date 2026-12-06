@@ -14,6 +14,9 @@ Each trade takes A's or O's result, by a switch read at the signal's close:
   A   always thirds (as now)
   O   always everything at TP1 (context only, not a candidate)
   B   BTC: O when BTC's 1D close is below its 50-day EMA, else A
+  D   against BTC's trend: O for a LONG while BTC is below its 1D 50 EMA or
+      a SHORT while it is above, else A (trades WITH BTC's trend keep the
+      runners - a weak BTC is a tailwind for shorts; added before any result)
   K   the book itself: O when the last 30 trades that CLOSED before this one
       opened averaged below 0R (with A's rule), else A (A until 30 have closed)
 Hourly history reaches ~2.5 years: OLDER and RECENT halves of the signals
@@ -43,8 +46,8 @@ import tp1_only_test as to
 import tp_ladder_test as tl
 
 DAY_MS, HOUR_MS = bt.DAY_MS, bt.HOUR_MS
-SWITCHES = ("B", "K")
-SHOWN = ("A", "O", "B", "K")
+SWITCHES = ("B", "D", "K")
+SHOWN = ("A", "O", "B", "D", "K")
 GAP_R = 0.03
 EMA_N = 50
 BOOK_N = 30
@@ -77,11 +80,14 @@ def apply_switches(evs: List[Dict], weak: Dict[int, Optional[bool]]) -> List[Dic
     closed = sorted((_close_ms(e), e["A"]["r"]) for e in evs if "r" in e["A"])
     times = [t for t, _ in closed]
     for e in evs:
-        e["B"] = e["O"] if weak.get(e["ts"]) else e["A"]
+        w = weak.get(e["ts"])
+        e["B"] = e["O"] if w else e["A"]
+        against = w is not None and ((e["direction"] == "LONG") == bool(w))
+        e["D"] = e["O"] if against else e["A"]
         j = bisect.bisect_left(times, e["ts"] + DAY_MS)      # closed before this trade could open
         last = [r for _, r in closed[max(0, j - BOOK_N):j]]
         e["K"] = e["O"] if len(last) >= BOOK_N and sum(last) / len(last) < 0 else e["A"]
-        e["weak_b"], e["weak_k"] = e["B"] is e["O"], e["K"] is e["O"]
+        e["weak_b"], e["weak_d"], e["weak_k"] = e["B"] is e["O"], e["D"] is e["O"], e["K"] is e["O"]
     return evs
 
 
@@ -134,7 +140,8 @@ def dry_run(n: int = 20) -> Dict:
 
 
 NAMES = {"A": "A · thirds always (as now)", "O": "O · everything at TP1 always (context)",
-         "B": "B · TP1-only when BTC < 1D 50 EMA", "K": "K · TP1-only when the last 30 trades < 0R"}
+         "B": "B · TP1-only when BTC < 1D 50 EMA",
+         "D": "D · TP1-only when the trade goes against BTC's 50 EMA trend", "K": "K · TP1-only when the last 30 trades < 0R"}
 
 
 def render_telegram(res: Dict) -> str:
@@ -146,7 +153,7 @@ def render_telegram(res: Dict) -> str:
     L.append("")
     for h, nm in (("older", "older half"), ("recent", "recent half")):
         e = res["halves"][h]
-        L.append(f"━━ {nm} · TP1-only on: BTC switch {e['on_pct']['B']}% of trades, book switch {e['on_pct']['K']}%")
+        L.append(f"━━ {nm} · TP1-only on: BTC switch {e['on_pct']['B']}% of trades, against-BTC {e['on_pct']['D']}%, book switch {e['on_pct']['K']}%")
         for v in SHOWN:
             mark = (" ✅" if e["ok"][v] else " ❌") if v in SWITCHES else ""
             L.append(f"  {NAMES[v]}: {sp._s(e['stats'][v])}{mark}")

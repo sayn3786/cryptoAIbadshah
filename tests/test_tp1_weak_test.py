@@ -17,8 +17,8 @@ def test_ema_and_btc_weak():
     assert w[0] is None and w[49 * D] is False and w[50 * D] is True
 
 
-def _ev(ts, a_r, o_r, hours=24):
-    return {"symbol": "X", "ts": ts, "A": {"r": a_r, "hours": hours, "result": "stop"},
+def _ev(ts, a_r, o_r, hours=24, d="LONG"):
+    return {"symbol": "X", "ts": ts, "direction": d, "A": {"r": a_r, "hours": hours, "result": "stop"},
             "O": {"r": o_r, "hours": hours, "result": "target"}}
 
 
@@ -43,3 +43,13 @@ def test_small_run_renders():
     assert res["n"] > 0 and set(res["halves"]) == {"older", "recent"}
     txt = t.render_telegram(res)
     assert "whole period" in txt and "Verdict" in txt
+
+
+def test_direction_switch_keeps_runners_with_btc():
+    evs = [_ev(0, 1.0, 0.5, d="SHORT"), _ev(D, 1.0, 0.5, d="LONG"),
+           _ev(2 * D, 1.0, 0.5, d="SHORT"), _ev(3 * D, 1.0, 0.5, d="LONG")]
+    out = t.apply_switches(evs, {0: True, D: True, 2 * D: False, 3 * D: None})
+    assert out[0]["D"] is out[0]["A"]          # short, BTC weak: with the trend
+    assert out[1]["D"] is out[1]["O"]          # long, BTC weak: against
+    assert out[2]["D"] is out[2]["O"]          # short, BTC strong: against
+    assert out[3]["D"] is out[3]["A"]          # no read yet

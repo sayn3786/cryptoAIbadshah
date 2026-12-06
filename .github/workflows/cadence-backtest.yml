@@ -348,7 +348,7 @@ name: Strategy backtests (private Telegram)
 #   scalp-1h-live  PRE-REGISTERED: the live scalp rules on 1H candles with the 15m read as the
 #            +/-5 check, vs the live 15m scalp (backend/scalp_1h_live_test.py; ~60-90 min)
 #   tp1-weak  PRE-REGISTERED: the 1D picks closed fully at TP1 only in a weak market
-#            (BTC below its 1D 50 EMA, or the book's last 30 trades < 0R) (backend/tp1_weak_test.py)
+#            (BTC below its 1D 50 EMA, against BTC's trend, or the book's last 30 trades < 0R) (backend/tp1_weak_test.py)
 #   tp1-only  PRE-REGISTERED: the 1D picks closed fully at TP1, or half at TP1 / half at
 #            TP2, vs thirds at TP1 / 2 / 3 (backend/tp1_only_test.py)
 #   sl-tp1   PRE-REGISTERED: the 1D picks' stop 25% closer / wider and TP1 nearer / at
