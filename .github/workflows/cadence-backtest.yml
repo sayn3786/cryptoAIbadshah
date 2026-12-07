@@ -704,7 +704,7 @@ jobs:
           elif [ "$STUDY" = "scalp-1h-live" ]; then
             python -m scalp_1h_live_test --telegram
           elif [ "$STUDY" = "new-coin-candles" ]; then
-            python -m hl_universe_check --candles BTC,DOGE,SHIB,CC
+            python -m hl_universe_check --candles BTC,LTC,DOGE,SHIB,CC
           elif [ "$STUDY" = "hl-universe" ]; then
             python -m hl_universe_check --telegram --top 30
           elif [ "$STUDY" = "regime-combo" ]; then

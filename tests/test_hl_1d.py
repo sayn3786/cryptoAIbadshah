@@ -310,3 +310,36 @@ def test_scaled_coin_prefers_the_plain_listing():
 def test_other_paths_still_see_shib_as_unlisted():
     import hl_meta as hm
     assert hm.resolve_coin("SHIB", {"kSHIB": {}}) is None
+
+
+def test_tp_plan_respects_the_10_dollar_minimum():
+    rs = lambda sz, dec: round(sz, dec) or None                      # noqa: E731
+    # $200 of SOL at $100: thirds are worth ~$70 at their prices
+    assert h.tp_plan(2.0, [105, 110, 115], 2, rs) == [(1, 105, 0.67), (2, 110, 0.67)]
+    # LINK short, 5.2 LINK (~$39): a third (1.7) is under $10 at 5.9 -> halves
+    assert h.tp_plan(5.2, [6.96, 5.9, 4.55], 1, rs) == [(1, 6.96, 2.6)]
+    # even half under $10 -> no resting TP (the attached last target closes it all)
+    assert h.tp_plan(2.0, [4.0, 3.0, 2.0], 1, rs) == []
+
+
+def test_repair_places_a_tp1_hyperliquid_never_saw():
+    io = FakeIO(positions=[{"coin": "SOL"}], orders={"s1:tp1": {"known": False}})
+    book = {"s1": {"signal_id": "s1", "symbol": "SOL", "coin": "SOL", "direction": "LONG", "state": "open",
+                   "placed_ms": 0, "filled_ms": 0, "size": 2.0, "sz_decimals": 2, "tps": [105, 110, 115],
+                   "entry": 100, "sl": 95}}
+    out = h.step(book, [], io=io, now_ms=H, conf=CONF)
+    assert [c for c in io.calls if c[0] == "tp"] == [("tp", "SOL", False, 0.67, 105), ("tp", "SOL", False, 0.67, 110)]
+    assert out["repaired"] == ["SOL"] and book["s1"]["tps_ok"]
+    io.calls.clear()
+    h.step(book, [], io=io, now_ms=2 * H, conf=CONF)
+    assert not [c for c in io.calls if c[0] == "tp"]                 # done once
+
+
+def test_repair_never_resends_a_known_or_unreadable_tp1():
+    for o in ({"known": True, "status": "filled"}, None):
+        io = FakeIO(positions=[{"coin": "SOL"}], orders={"s1:tp1": o} if o else {})
+        book = {"s1": {"signal_id": "s1", "symbol": "SOL", "coin": "SOL", "direction": "LONG", "state": "open",
+                       "placed_ms": 0, "filled_ms": 0, "size": 2.0, "sz_decimals": 2, "tps": [105, 110, 115]}}
+        h.step(book, [], io=io, now_ms=H, conf=CONF)
+        assert not [c for c in io.calls if c[0] == "tp"]
+        assert book["s1"].get("tps_ok") is (True if o else None)

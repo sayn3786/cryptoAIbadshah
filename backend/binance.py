@@ -90,6 +90,9 @@ MCAP_FALLBACK = {
 
 # CoinGecko IDs
 CG_IDS = {
+    "DOGEUSDT": "dogecoin",
+    "SHIBUSDT": "shiba-inu",
+    "CCUSDT": "canton-network",
     "BTCUSDT":  "bitcoin",
     "ETHUSDT":  "ethereum",
     "LINKUSDT": "chainlink",
@@ -157,6 +160,9 @@ KRAKEN_PAIRS = {
 
 # Gate.io currency pairs
 GATE_PAIRS = {
+    "DOGEUSDT": "DOGE_USDT",   # Dec 7 2026
+    "SHIBUSDT": "SHIB_USDT",   # Dec 7 2026
+    "CCUSDT": "CC_USDT",   # Dec 7 2026
     "BTCUSDT":  "BTC_USDT",
     "ETHUSDT":  "ETH_USDT",
     "LINKUSDT": "LINK_USDT",
@@ -191,6 +197,9 @@ GATE_PAIRS = {
 }
 
 OKX_PAIRS = {
+    "DOGEUSDT": "DOGE-USDT",   # Dec 7 2026
+    "SHIBUSDT": "SHIB-USDT",   # Dec 7 2026
+    "CCUSDT": "CC-USDT",   # Dec 7 2026
     "BTCUSDT":  "BTC-USDT",
     "ETHUSDT":  "ETH-USDT",
     "LINKUSDT": "LINK-USDT",
@@ -224,6 +233,9 @@ OKX_PAIRS = {
 }
 
 BYBIT_PAIRS = {
+    "DOGEUSDT": "DOGEUSDT",   # Dec 7 2026
+    "SHIBUSDT": "SHIBUSDT",   # Dec 7 2026
+    "CCUSDT": "CCUSDT",   # Dec 7 2026
     "BTCUSDT":  "BTCUSDT",
     "ETHUSDT":  "ETHUSDT",
     "LINKUSDT": "LINKUSDT",
@@ -259,6 +271,9 @@ BYBIT_PAIRS = {
 
 # KuCoin trading pairs
 KUCOIN_PAIRS = {
+    "DOGEUSDT": "DOGE-USDT",   # Dec 7 2026
+    "SHIBUSDT": "SHIB-USDT",   # Dec 7 2026
+    "CCUSDT": "CC-USDT",   # Dec 7 2026
     "BTCUSDT":  "BTC-USDT",
     "ETHUSDT":  "ETH-USDT",
     "LINKUSDT": "LINK-USDT",
@@ -286,6 +301,9 @@ KUCOIN_PAIRS = {
 
 # MEXC uses Binance-style symbols (XXXUSDT) — same API format as Binance v3
 MEXC_PAIRS = {
+    "DOGEUSDT": "DOGEUSDT",   # Dec 7 2026
+    "SHIBUSDT": "SHIBUSDT",   # Dec 7 2026
+    "CCUSDT": "CCUSDT",   # Dec 7 2026
     "BTCUSDT": "BTCUSDT", "ETHUSDT": "ETHUSDT", "BNBUSDT": "BNBUSDT",
     "XRPUSDT": "XRPUSDT", "SOLUSDT": "SOLUSDT", "TRXUSDT": "TRXUSDT",
     "ADAUSDT": "ADAUSDT", "XLMUSDT": "XLMUSDT", "AVAXUSDT": "AVAXUSDT",

@@ -354,6 +354,7 @@ def step(book: Dict[str, Dict[str, Any]], picks: List[Dict[str, Any]], *, io: An
             io.cancel_exits(coin)
             out["closed"].append(r)
             continue
+        _repair_tps(r, io, table, out)
         why = None
         if now_ms - (r.get("filled_ms") or r["placed_ms"]) >= HOLD_MS:
             why = "held 7 days (the time limit) - closed at market"
@@ -448,24 +449,62 @@ def step(book: Dict[str, Dict[str, Any]], picks: List[Dict[str, Any]], *, io: An
     return out
 
 
+MIN_ORDER_USD = 10.5          # Hyperliquid rejects orders under $10 (valued at THEIR price)
+
+
+def tp_plan(size: float, tps: List[float], dec: int, round_sz) -> List[tuple]:
+    """[(i, px, size)] for the resting TP limits. Thirds when each third is worth
+    >= MIN_ORDER_USD at its own price; else halves (half at TP1, TP3 - attached at
+    the entry - closes the rest); else none (TP3 only). A small position (e.g. $5
+    risk) cannot be split into thirds: a short's lower targets value each third
+    under Hyperliquid's $10 minimum, which rejected LINK's TP1 / TP2 (Dec 7 2026)."""
+    n = len(tps)
+    for parts in range(n, 1, -1):
+        chunk = round_sz(size / parts, dec)
+        legs = list(enumerate(tps[:parts - 1], start=1))
+        if chunk and all(chunk * px >= MIN_ORDER_USD for _, px in legs):
+            return [(i, px, chunk) for i, px in legs]
+    return []
+
+
 def _add_tps(r: Dict[str, Any], io: Any, table: Dict[str, Any], out: Dict[str, Any]) -> None:
-    """TP1 and TP2 as reduce-only limits, a third each (TP3, attached at the
-    entry, closes what is left)."""
+    """TP1 (and TP2) as reduce-only limits, split by tp_plan (TP3, attached at
+    the entry, closes what is left)."""
     tps = r.get("tps") or []
     if len(tps) < 2:
+        r["tps_ok"] = True
         return
-    n = len(tps)
-    third = io.round_sz(r["size"] / n, int(r.get("sz_decimals") or 0))
-    if not third:
-        return
+    plan = tp_plan(r["size"], tps, int(r.get("sz_decimals") or 0), io.round_sz)
+    r["tp_split"] = len(plan) + 1
     exit_buy = r["direction"] != "LONG"
-    for i, px in enumerate(tps[:-1], start=1):
+    ok_all = True
+    for i, px, sz in plan:
         try:
-            ok, detail = io.accepted(io.tp(r["coin"], exit_buy, third, px, io.cloid(r["signal_id"], f"tp{i}")))
+            ok, detail = io.accepted(io.tp(r["coin"], exit_buy, sz, px, io.cloid(r["signal_id"], f"tp{i}")))
             if not ok:
+                ok_all = False
                 out["errors"].append({"coin": r["coin"], "step": f"tp{i}", "error": str(detail)[:120]})
         except Exception as exc:                         # noqa: BLE001
+            ok_all = False
             out["errors"].append({"coin": r["coin"], "step": f"tp{i}", "error": type(exc).__name__})
+    r["tps_ok"] = ok_all
+
+
+def _repair_tps(r: Dict[str, Any], io: Any, table: Dict[str, Any], out: Dict[str, Any]) -> None:
+    """An open trade whose TP1 Hyperliquid has never seen (rejected at the fill)
+    gets its targets placed again, split by tp_plan. A failed lookup waits for
+    the next pass; an order Hyperliquid knows (open / filled / cancelled) is
+    never re-sent."""
+    if r.get("tps_ok") or len(r.get("tps") or []) < 2:
+        return
+    o = io.order(io.cloid(r["signal_id"], "tp1"))
+    if o is None:
+        return
+    if o.get("known") is False:
+        _add_tps(r, io, table, out)
+        out.setdefault("repaired", []).append(r["coin"])
+    else:
+        r["tps_ok"] = True
 
 
 def _px(v) -> str:
@@ -481,7 +520,7 @@ def note(kind: str, r: Dict[str, Any], net: Optional[str] = None) -> str:
                 f"{' / '.join(_px(t) for t in r['tps'])}\n${r['notional_usd']:,.0f} at {r['leverage']}x = "
                 f"${r['risk_usd']:g} at the stop{cap} · cancelled if not filled in 24h")
     if kind == "filled":
-        return f"{head}: filled ~{_px(r.get('fill_px') or r['entry'])} · TP1/TP2 placed, a third each"
+        return f"{head}: filled ~{_px(r.get('fill_px') or r['entry'])} · " + {3: "TP1/TP2 placed, a third each", 2: "TP1 placed for half (thirds would be under Hyperliquid's $10 minimum)", 1: "only the final target (too small to split)"}.get(r.get("tp_split") or 3, "targets placed")
     if r.get("pnl_usd") is not None:
         rr = f" ({r['r_mult']:+.2f}R)" if r.get("r_mult") is not None else ""
         rec = record_line(r.get("_record"))
