@@ -33,3 +33,9 @@ def test_small_run_renders():
     assert res["n"] > 0 and set(res["halves"]) == {"older", "recent"}
     txt = t.render_telegram(res)
     assert "agreeing 4H pattern" in txt and "Verdict" in txt
+
+
+def test_paired_t():
+    evs = [{"A": {"r": 0.0}, "P": {"r": 0.1 + 0.01 * (k % 3)}} for k in range(30)]
+    assert t.paired_t(evs, "P") > 2
+    assert t.paired_t([{"A": {"r": 0.0}, "P": {"r": 0.1}}], "P") is None

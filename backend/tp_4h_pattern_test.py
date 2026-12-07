@@ -25,7 +25,9 @@ Hourly history reaches ~2.5 years: OLDER and RECENT halves of the signals.
 
 A VARIANT REPLACES A only if, in BOTH halves, on the picks that HAD an
 agreeing 4H pattern (30+ per half): its average R per trade is >= A's + 0.03
-AND its return / max drawdown is >= A's. Of those that pass, the one with the
+AND its return / max drawdown is >= A's AND the per-trade difference vs A
+(the same trades, paired) has t >= 2 (added after the first dry run passed 1
+of 5 noise runs, before any real data). Of those that pass, the one with the
 higher worse-half average R. Context: how many picks had one, and all picks.
 Coins move together, so treat a borderline pass with care.
 
@@ -52,7 +54,7 @@ DAY_MS, HOUR_MS = bt.DAY_MS, bt.HOUR_MS
 H4_MS = 4 * HOUR_MS
 FRESH_D = 3
 VARIANTS = ("A", "P", "K")
-GAP_R, MIN_N = 0.03, 30
+GAP_R, MIN_N, MIN_T = 0.03, 30, 2.0
 LOOKBACK_4H = 240
 
 
@@ -126,6 +128,16 @@ def scan(h1: Sequence[Dict], daily: Sequence[Dict], h4: Sequence[Dict], sym: str
     return out
 
 
+def paired_t(evs: Sequence[Dict], v: str) -> Optional[float]:
+    d = [e[v]["r"] - e["A"]["r"] for e in evs if "r" in e[v] and "r" in e["A"]]
+    n = len(d)
+    if n < 2:
+        return None
+    m = sum(d) / n
+    var = sum((x - m) ** 2 for x in d) / (n - 1)
+    return round(m / (var / n) ** 0.5, 2) if var > 0 else None
+
+
 def half_eval(evs: Sequence[Dict]) -> Dict:
     cov = [e for e in evs if e["has4h"]]
     st = {v: {**bt.stats(cov, v), **sp.wl(cov, v)} for v in VARIANTS}
@@ -134,7 +146,9 @@ def half_eval(evs: Sequence[Dict]) -> Dict:
     ok = {v: bool(len(cov) >= MIN_N and st[v]["avg_r"] is not None and a["avg_r"] is not None
                   and st[v]["avg_r"] >= a["avg_r"] + GAP_R and st[v]["ratio"] is not None
                   and (a["ratio"] is None or st[v]["ratio"] >= a["ratio"])) for v in VARIANTS[1:]}
-    return {"stats": st, "all": allst, "ok": ok, "covered": len(cov), "n": len(evs)}
+    tt = {v: paired_t(cov, v) for v in VARIANTS[1:]}
+    ok = {v: ok[v] and tt[v] is not None and tt[v] >= MIN_T for v in ok}
+    return {"stats": st, "all": allst, "ok": ok, "t": tt, "covered": len(cov), "n": len(evs)}
 
 
 def judge(evs: List[Dict]) -> Dict:
@@ -185,7 +199,7 @@ def render_telegram(res: Dict) -> str:
         e = res["halves"][h]
         L.append(f"━━ {nm} · picks with an agreeing 4H pattern: {e['covered']} of {e['n']}")
         for v in VARIANTS:
-            mark = "" if v == "A" else (" ✅" if e["ok"][v] else " ❌")
+            mark = "" if v == "A" else (f" · vs A t {e['t'][v]}" + (" ✅" if e["ok"][v] else " ❌"))
             L.append(f"  {NAMES[v]}: {sp._s(e['stats'][v])}{mark}")
         a = e["all"]
         L.append(f"  all picks: A {a['A']['avg_r']:+.3f}R · P {a['P']['avg_r']:+.3f}R · K {a['K']['avg_r']:+.3f}R")
@@ -193,7 +207,7 @@ def render_telegram(res: Dict) -> str:
     L.append("Verdict: " + (f"REPLACE A with {NAMES[res['adopt']]} on those picks ✅" if res["adopt"]
                             else "no variant beats A ❌ (keep the engine's TP2 / TP3)"))
     L.append(f"Rule fixed before the run: on picks with an agreeing 4H pattern (30+ per half), avg R ≥ A's + "
-             f"{GAP_R:g} AND return/DD ≥ A's, in BOTH halves. Coins move together.")
+             f"{GAP_R:g} AND return/DD ≥ A's AND paired t ≥ {MIN_T:g}, in BOTH halves. Coins move together.")
     return "\n".join(L)
 
 
