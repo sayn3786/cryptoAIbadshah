@@ -195,6 +195,11 @@ SYMBOLS = {
     "HNT":  "HNTUSDT",
     "ZEN":  "ZENUSDT",
     "WLFI": "WLFIUSDT",
+
+    # ── Added Dec 7 2026 (owner): top-30 coins listed on Hyperliquid ────────
+    "DOGE": "DOGEUSDT",
+    "SHIB": "SHIBUSDT",     # Hyperliquid lists it as kSHIB (1,000 SHIB); only the 1D book converts
+    "CC":   "CCUSDT",       # Canton Coin
 }
 
 # The symbols a RECOMMENDATION may be published for, and the ones the alert
@@ -216,6 +221,8 @@ SCAN_SYMBOLS = (
     # Nov 11 2026 (Vercel Pro, 300s functions): the browsable-only 19
     "LTC", "BCH", "ETC", "UNI", "NEAR", "FIL", "OP", "STX", "GRT", "CRV",
     "LDO", "APE", "MANA", "AXS", "BAT", "MINA", "HNT", "ZEN", "WLFI",
+    # Dec 7 2026 (owner): top-30 coins on Hyperliquid we did not scan
+    "DOGE", "SHIB", "CC",
 )
 # Removed from trading 2026-08-14: GOMINING went 0-for-6 in the v45 postmortem
 # (every closed trade a loss, -4.0% total) with no discriminator explaining it —

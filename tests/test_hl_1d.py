@@ -274,3 +274,39 @@ def test_unfilled_reason_reads_plainly():
                    "placed_ms": 0, "cloid": "c", "oid": 9}}
     h.step(book, [], io=FakeIO(orders={"c": {"status": "open"}}, status={"s1": "PENDING"}), now_ms=24 * H, conf=CONF)
     assert book["s1"]["reason"] == "our limit order did not fill within 24 hours - cancelled"
+
+
+class KIO(FakeIO):
+    def table(self):
+        return {**super().table(), "kSHIB": {"sz_decimals": 0, "max_leverage": 10}}
+
+    @staticmethod
+    def round_px(px, dec):
+        return round(px, 8)
+
+
+def test_kshib_prices_are_scaled_per_1000():
+    # SHIB at $0.000012 trades on Hyperliquid as kSHIB at $0.012 per 1,000
+    io = KIO(mids={"kSHIB": 0.0119})
+    book = {}
+    p = pick("SHIB", d="SHORT", entry=0.000012, sl=0.0000132, tps=(0.0000114, 0.0000108, 0.0000100))
+    out = h.step(book, [p], io=io, now_ms=0, conf=CONF)
+    assert len(out["placed"]) == 1
+    kind, coin, is_buy, size, px, sl, tp, lev = io.calls[0]
+    assert coin == "kSHIB" and not is_buy
+    assert (px, sl, tp) == (0.012, 0.0132, 0.01)
+    assert size == round(10 / 0.10 / 0.012)                     # $100 notional / $0.012 per kSHIB
+    r = book["s1"]
+    assert r["px_scale"] == 1000.0 and r["tps"] == [0.0114, 0.0108, 0.01]
+
+
+def test_scaled_coin_prefers_the_plain_listing():
+    io = KIO()
+    assert h.scaled_coin(io, "SOL", io.table()) == ("SOL", 1.0)
+    assert h.scaled_coin(io, "SHIB", io.table()) == ("kSHIB", 1000.0)
+    assert h.scaled_coin(io, "DOGE", io.table()) == (None, 1.0)
+
+
+def test_other_paths_still_see_shib_as_unlisted():
+    import hl_meta as hm
+    assert hm.resolve_coin("SHIB", {"kSHIB": {}}) is None

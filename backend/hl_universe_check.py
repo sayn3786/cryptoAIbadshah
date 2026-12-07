@@ -84,8 +84,18 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="hl_universe_check")
     ap.add_argument("--top", type=int, default=30)
     ap.add_argument("--telegram", action="store_true")
+    ap.add_argument("--candles", default="", help="comma list: print each symbol's 1D / 1H candle counts")
     args = ap.parse_args(argv)
     import app as appmod
+    if args.candles:
+        for sym in [s.strip().upper() for s in args.candles.split(",") if s.strip()]:
+            for tf in ("1D", "1H"):
+                try:
+                    c, why = appmod._fetch_alert_candles(sym, tf, limit=300)
+                    print(f"{sym} {tf}: {len(c)} closed candles{'' if not why else ' - ' + why}")
+                except Exception as exc:                 # noqa: BLE001
+                    print(f"{sym} {tf}: error {type(exc).__name__}")
+        return 0
     res = compare(top_coins(args.top), hl_perps(), appmod.SCAN_SYMBOLS)
     text = render(res, args.top)
     if args.telegram:

@@ -195,6 +195,20 @@ def pick_levels(p: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     return {"entry": e, "sl": sl, "tps": sorted(tps, key=lambda t: sgn * t), "direction": d}
 
 
+K_SCALE = 1000.0
+
+
+def scaled_coin(io: Any, sym: str, table: Dict[str, Any]):
+    """(Hyperliquid coin, price scale). A coin Hyperliquid lists only per 1,000
+    (kSHIB, kPEPE, kBONK...) trades at 1,000x our price; ONLY this book converts,
+    so every other path keeps treating the symbol as not listed."""
+    coin = io.resolve(sym, table)
+    if coin is not None:
+        return coin, 1.0
+    k = f"k{str(sym).upper()}"
+    return (k, K_SCALE) if k in (table or {}) else (None, 1.0)
+
+
 def size_for(levels: Dict[str, Any], risk_usd: float, factor: float) -> Dict[str, float]:
     """Notional that loses risk_usd x factor at the stop."""
     stop_pct = abs(levels["entry"] - levels["sl"]) / levels["entry"]
@@ -375,10 +389,13 @@ def step(book: Dict[str, Dict[str, Any]], picks: List[Dict[str, Any]], *, io: An
         if st is not None and st not in ("PENDING", "OPEN"):
             out["skipped"][sym] = f"TRACKER_{st}"
             continue
-        coin = io.resolve(sym, table)
+        coin, scale = scaled_coin(io, sym, table)
         if coin is None:
             out["skipped"][sym] = "NOT_ON_HYPERLIQUID"
             continue
+        if scale != 1.0:                                 # kSHIB etc.: prices per 1,000 coins
+            lv = {**lv, "entry": lv["entry"] * scale, "sl": lv["sl"] * scale,
+                  "tps": [t * scale for t in lv["tps"]]}
         if coin in busy:
             out["skipped"][sym] = "COIN_BUSY"
             continue
@@ -418,7 +435,8 @@ def step(book: Dict[str, Dict[str, Any]], picks: List[Dict[str, Any]], *, io: An
              "entry": px, "sl": sl, "tps": [io.round_px(t, dec) for t in lv["tps"]], "size": size,
              "sz_decimals": dec, "notional_usd": round(size * px, 2), "leverage": lev, "size_cap": factor,
              "risk_usd": round(conf["risk_usd"] * factor, 2), "cloid": cl["open"], "oid": res.get("oid"),
-             "placed_ms": now_ms, "state": "pending", "strength": p.get("strength")}
+             "placed_ms": now_ms, "state": "pending", "strength": p.get("strength"),
+             **({"px_scale": scale} if scale != 1.0 else {})}
         book[sid] = r
         busy.add(coin)
         exposure += r["notional_usd"]
