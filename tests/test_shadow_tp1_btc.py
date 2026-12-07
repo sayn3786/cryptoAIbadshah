@@ -111,3 +111,25 @@ def test_usdt_symbol_normalized():
     rs = st.rs_by_close(_daily())
     row = dict(_row(direction="SHORT"), symbol="ETHUSDT")
     assert st.score(row, {}, rs)["t_keep"] is False
+
+
+def test_week_ranks_and_r_rule():
+    wk = st.week_by_close(_daily())
+    day = wk[T0 + D]
+    assert day["ETH"] == 1.0 and day["BTC"] == 0.0
+    assert not st.r_keeps("ETH", "LONG", day) and st.r_keeps("ETH", "SHORT", day)
+    assert not st.r_keeps("BTC", "SHORT", day) and st.r_keeps("BTC", "LONG", day)
+    assert st.r_keeps("ZZZ", "LONG", day) and st.r_keeps("ETH", "LONG", None)
+
+
+def test_summary_r_line_and_verdict():
+    btc = _btc(60, 90.0)
+    rows = [_row(direction="SHORT")] * 20 + [_row(real=-10.0, tp1_hit=False)] * 20   # ETH: strongest week
+    s = st.summary(rows, btc, T0 + 61 * D, _daily())
+    r = s["r"]
+    assert r["on"] and r["kept_n"] == 20 and r["read_n"] == 40 and r["avg_r"] == 0.2
+    assert "R HELD" in r["verdict"]
+    txt = "\n".join(st.lines(s))
+    assert "extreme week" in txt and "Kept 20 of 40" in txt
+    s = st.summary(rows, btc, T0 + 10 * D, _daily())
+    assert s["r"]["verdict"].startswith("in progress")

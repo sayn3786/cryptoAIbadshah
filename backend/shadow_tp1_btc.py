@@ -32,6 +32,14 @@ third of the drawdown, recent half worse than A). Watched forward too:
   (no read: kept). Shadow T = the real results of the picks T keeps.
   "T HELD" (same 60 days / 40 closed picks) only if T keeps >= 30% of the
   picks AND their average R is >= the real's (all picks) + 0.03.
+
+SHADOW R (added Dec 7 2026, before any forward data): regime_combo_test's
+short-term reversal filter (recent half +0.152R vs +0.091R, older half no
+help). Each scan coin's 7-day return at the pick's signal-day close, ranked
+across coins (10+ needed): R drops a LONG on a top-20% week and a SHORT on a
+bottom-20% week (no read: kept). Shadow R = the real results of the picks it
+keeps. "R HELD" by the same rule as T (60 days / 40 closed picks; keeps >= 30%
+AND average R >= all picks' + 0.03).
 """
 from __future__ import annotations
 
@@ -43,6 +51,7 @@ DAY_MS = 86_400_000
 EMA_N = 50
 MIN_DAYS, MIN_PICKS, EDGE_R = 60, 40, 0.02
 RS_LOOK_D, RS_MIN_COINS, T_CUT, T_EDGE_R, T_MIN_KEEP = 30, 10, 1 / 3, 0.03, 0.30
+REV_D, REV_CUT = 7, 0.20
 SKIP = ("CANCELLED",)
 
 
@@ -66,6 +75,28 @@ def btc_weak_by_close(btc_daily: Sequence[Dict]) -> Dict[int, Optional[bool]]:
             e = sum(closes[:EMA_N]) / EMA_N if e is None else e + k * (closes[i] - e)
         out[int(c["timestamp"]) + DAY_MS] = None if e is None else closes[i] < e
     return out
+
+
+def week_by_close(daily: Dict[str, Sequence[Dict]]) -> Dict[int, Dict[str, float]]:
+    """candle CLOSE ms -> {symbol: percentile of its 7-day return} (0 = worst week; days with 10+ coins)."""
+    closes = {s: {int(c["timestamp"]) + DAY_MS: float(c["close"]) for c in v} for s, v in daily.items()}
+    out = {}
+    for t in sorted({t for c in closes.values() for t in c}):
+        ret = {s: c[t] / c[t - REV_D * DAY_MS] - 1 for s, c in closes.items()
+               if c.get(t) and c.get(t - REV_D * DAY_MS)}
+        if len(ret) < RS_MIN_COINS:
+            continue
+        order = sorted(ret, key=lambda s: ret[s])
+        n = len(order)
+        out[t] = {s: i / (n - 1) for i, s in enumerate(order)}
+    return out
+
+
+def r_keeps(symbol: str, direction: str, day: Optional[Dict[str, float]]) -> bool:
+    if not day or symbol not in day:
+        return True
+    p = day[symbol]
+    return p < 1 - REV_CUT if direction == "LONG" else p > REV_CUT
 
 
 def rs_by_close(daily: Dict[str, Sequence[Dict]], btc_key: str = "BTC") -> Dict[int, Dict[str, float]]:
@@ -94,7 +125,8 @@ def t_keeps(symbol: str, direction: str, day: Optional[Dict[str, float]]) -> boo
 
 
 def score(row: Dict, weak: Dict[int, Optional[bool]],
-          rs: Optional[Dict[int, Dict[str, float]]] = None) -> Optional[Dict]:
+          rs: Optional[Dict[int, Dict[str, float]]] = None,
+          wk: Optional[Dict[int, Dict[str, float]]] = None) -> Optional[Dict]:
     """One closed 1D pick -> {real_r, shadow_r, btc_weak, switched} (None: not counted)."""
     if str(row.get("timeframe") or "").upper() != "1D" or row.get("status") in SKIP:
         return None
@@ -119,16 +151,21 @@ def score(row: Dict, weak: Dict[int, Optional[bool]],
         switched = True
     sym = str(row.get("symbol") or "").upper().split("/")[0]
     sym = sym[:-4] if sym.endswith("USDT") and len(sym) > 4 else sym
-    day = (rs or {}).get(_ms(row.get("candle_close_time")) or -1)
+    cms = _ms(row.get("candle_close_time")) or -1
+    day = (rs or {}).get(cms)
+    wday = (wk or {}).get(cms)
+    d = str(row.get("direction") or "")
     return {"real_r": real_r, "shadow_r": shadow_r, "btc_weak": w, "switched": switched,
-            "t_keep": t_keeps(sym, str(row.get("direction") or ""), day), "t_read": bool(day and sym in day)}
+            "t_keep": t_keeps(sym, d, day), "t_read": bool(day and sym in day),
+            "r_keep": r_keeps(sym, d, wday), "r_read": bool(wday and sym in wday)}
 
 
 def summary(rows: Sequence[Dict], btc_daily: Sequence[Dict], now_ms: int,
             all_daily: Optional[Dict[str, Sequence[Dict]]] = None) -> Dict[str, Any]:
     weak = btc_weak_by_close(btc_daily)
     rs = rs_by_close(all_daily) if all_daily else {}
-    got = [s for s in (score(r, weak, rs) for r in rows) if s]
+    wk = week_by_close(all_daily) if all_daily else {}
+    got = [s for s in (score(r, weak, rs, wk) for r in rows) if s]
     n = len(got)
     days = max(0, (now_ms - START_MS) // DAY_MS)
     out: Dict[str, Any] = {"days": days, "n": n, "weak_n": sum(1 for s in got if s["btc_weak"]),
@@ -142,9 +179,13 @@ def summary(rows: Sequence[Dict], btc_daily: Sequence[Dict], now_ms: int,
     out["t"] = {"on": bool(rs), "kept_n": len(kept), "read_n": sum(1 for s in got if s["t_read"]),
                 "avg_r": round(sum(s["real_r"] for s in kept) / len(kept), 3) if kept else None,
                 "total_r": round(sum(s["real_r"] for s in kept), 1) if kept else None}
+    rk = [s for s in got if s["r_keep"]]
+    out["r"] = {"on": bool(wk), "kept_n": len(rk), "read_n": sum(1 for s in got if s["r_read"]),
+                "avg_r": round(sum(s["real_r"] for s in rk) / len(rk), 3) if rk else None,
+                "total_r": round(sum(s["real_r"] for s in rk), 1) if rk else None}
     if days < MIN_DAYS or n < MIN_PICKS:
         prog = f"in progress: day {days} of {MIN_DAYS}, {n} of {MIN_PICKS} closed picks"
-        out["verdict"] = out["t"]["verdict"] = prog
+        out["verdict"] = out["t"]["verdict"] = out["r"]["verdict"] = prog
     else:
         held = out["shadow_avg_r"] >= out["real_avg_r"] + EDGE_R
         out["verdict"] = ("B HELD ✅ (decide whether to switch)" if held
@@ -154,6 +195,11 @@ def summary(rows: Sequence[Dict], btc_daily: Sequence[Dict], now_ms: int,
                   and t["avg_r"] >= out["real_avg_r"] + T_EDGE_R)
         t["verdict"] = ("T HELD ✅ (decide whether to filter)" if t_held
                         else "T did not hold ❌ (keep every pick)")
+        r = out["r"]
+        r_held = (r["avg_r"] is not None and len(rk) >= T_MIN_KEEP * n
+                  and r["avg_r"] >= out["real_avg_r"] + T_EDGE_R)
+        r["verdict"] = ("R HELD ✅ (decide whether to filter)" if r_held
+                        else "R did not hold ❌ (keep every pick)")
     return out
 
 
@@ -175,4 +221,10 @@ def lines(s: Optional[Dict]) -> List[str]:
               f"• {t.get('verdict')}"]
     else:
         L.append("• relative strength: candles unavailable this week")
+    r = s.get("r") or {}
+    if r.get("on"):
+        L += ["Shadow test · 1D picks without chasing an extreme week (no LONG on a top-20% week, no SHORT on a bottom-20%)",
+              f"• Kept {r['kept_n']} of {s['n']} (week read on {r['read_n']})"
+              + (f" · avg {r['avg_r']:+.3f}R, total {r['total_r']:+.1f}R" if r.get("avg_r") is not None else ""),
+              f"• {r.get('verdict')}"]
     return L + [""]
