@@ -322,24 +322,44 @@ def test_tp_plan_respects_the_10_dollar_minimum():
     assert h.tp_plan(2.0, [4.0, 3.0, 2.0], 1, rs) == []
 
 
-def test_repair_places_a_tp1_hyperliquid_never_saw():
-    io = FakeIO(positions=[{"coin": "SOL"}], orders={"s1:tp1": {"known": False}})
-    book = {"s1": {"signal_id": "s1", "symbol": "SOL", "coin": "SOL", "direction": "LONG", "state": "open",
+def _open_rec(**kw):
+    return {"s1": {"signal_id": "s1", "symbol": "SOL", "coin": "SOL", "direction": "LONG", "state": "open",
                    "placed_ms": 0, "filled_ms": 0, "size": 2.0, "sz_decimals": 2, "tps": [105, 110, 115],
-                   "entry": 100, "sl": 95}}
+                   "entry": 100, "sl": 95, **kw}}
+
+
+def test_repair_replaces_rejected_or_unknown_targets_once_under_a_new_id():
+    io = FakeIO(positions=[{"coin": "SOL"}], orders={
+        "s1:tp1": {"known": True, "status": "open"},
+        "s1:tp1b": {"known": False},
+        "s1:tp2": {"known": True, "status": "minTradeNtlRejected"},
+        "s1:tp2b": {"known": False}})
+    book = _open_rec()
     out = h.step(book, [], io=io, now_ms=H, conf=CONF)
-    assert [c for c in io.calls if c[0] == "tp"] == [("tp", "SOL", False, 0.67, 105), ("tp", "SOL", False, 0.67, 110)]
-    assert out["repaired"] == ["SOL"] and book["s1"]["tps_ok"]
+    tps = [c for c in io.calls if c[0] == "tp"]
+    assert tps == [("tp", "SOL", False, 0.67, 110)]                   # only the rejected TP2
+    assert out["repaired"] == ["SOL TP2"] and book["s1"]["tps_ok"] and book["s1"]["tp_retry"] == [2]
     io.calls.clear()
     h.step(book, [], io=io, now_ms=2 * H, conf=CONF)
-    assert not [c for c in io.calls if c[0] == "tp"]                 # done once
+    assert not [c for c in io.calls if c[0] == "tp"]                  # done
 
 
-def test_repair_never_resends_a_known_or_unreadable_tp1():
-    for o in ({"known": True, "status": "filled"}, None):
-        io = FakeIO(positions=[{"coin": "SOL"}], orders={"s1:tp1": o} if o else {})
-        book = {"s1": {"signal_id": "s1", "symbol": "SOL", "coin": "SOL", "direction": "LONG", "state": "open",
-                       "placed_ms": 0, "filled_ms": 0, "size": 2.0, "sz_decimals": 2, "tps": [105, 110, 115]}}
-        h.step(book, [], io=io, now_ms=H, conf=CONF)
-        assert not [c for c in io.calls if c[0] == "tp"]
-        assert book["s1"].get("tps_ok") is (True if o else None)
+def test_repair_waits_on_a_failed_lookup_and_leaves_live_orders():
+    io = FakeIO(positions=[{"coin": "SOL"}])                          # every lookup None
+    book = _open_rec()
+    h.step(book, [], io=io, now_ms=H, conf=CONF)
+    assert not [c for c in io.calls if c[0] == "tp"] and not book["s1"].get("tps_ok")
+    io = FakeIO(positions=[{"coin": "SOL"}], orders={
+        "s1:tp1": {"known": True, "status": "filled"}, "s1:tp1b": {"known": False},
+        "s1:tp2": {"known": True, "status": "open"}, "s1:tp2b": {"known": False}})
+    h.step(book, [], io=io, now_ms=H, conf=CONF)
+    assert not [c for c in io.calls if c[0] == "tp"] and book["s1"]["tps_ok"]
+
+
+def test_records_marked_done_by_the_old_check_are_rechecked_once():
+    io = FakeIO(positions=[{"coin": "SOL"}], orders={
+        "s1:tp1": {"known": True, "status": "minTradeNtlRejected"}, "s1:tp1b": {"known": False},
+        "s1:tp2": {"known": True, "status": "open"}, "s1:tp2b": {"known": False}})
+    book = _open_rec(tps_ok=True)                                     # set by the Dec 7 first repair
+    h.step(book, [], io=io, now_ms=H, conf=CONF)
+    assert [c for c in io.calls if c[0] == "tp"] == [("tp", "SOL", False, 0.67, 105)]
