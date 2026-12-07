@@ -62,7 +62,9 @@ def test_the_publish_budget_is_not_quietly_widened():
     # Nov 11 2026: 30 -> 49 on the Pro plan (300s functions). The publish now
     # logs its own duration (timings:publish) and the Scalp Terminal shows it
     # against the limit - check it after the first few slots.
-    assert len(appmod.SCAN_SYMBOLS) == 49, (
+    # Dec 7 2026: 49 -> 52 (owner): DOGE, SHIB, CC - check timings:publish after
+    # the first few slots.
+    assert len(appmod.SCAN_SYMBOLS) == 52, (
         "the recommendation scan changed size — measure publish duration "
         "against the function limit (timings on the Scalp Terminal) before accepting this")
 
