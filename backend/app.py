@@ -2584,6 +2584,23 @@ def api_analysis(symbol):
         return jsonify({"error": str(e)}), 500
 
 
+@app.get("/api/pattern-align/<symbol>")
+def api_pattern_align(symbol):
+    """Confirmed / forming chart patterns on 1D, 4H and 1H and whether the
+    confirmed ones point the same way (pattern_align). Display only."""
+    symbol = symbol.upper()
+    if symbol not in SYMBOLS:
+        return jsonify({"error": f"Symbol {symbol} not supported"}), 404
+    import pattern_align as _pa
+    by_tf = {}
+    for tf in _pa.TFS:
+        try:
+            by_tf[tf] = _with_tracked_patterns(symbol, tf, get_analysis(symbol, tf))
+        except Exception:
+            by_tf[tf] = None
+    return jsonify({"symbol": symbol, **_pa.summarize(by_tf)})
+
+
 def _with_tracked_patterns(symbol: str, tf: str, data: dict) -> dict:
     """
     Merge persisted-but-still-live triangle/wedge patterns into the analysis for
