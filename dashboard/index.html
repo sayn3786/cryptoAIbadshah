@@ -16,7 +16,7 @@
 
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/dashboard/css/dashboard.css?v=151" />
+  <link rel="stylesheet" href="/dashboard/css/dashboard.css?v=152" />
 </head>
 <body>
 
@@ -633,6 +633,11 @@
           <tr><td colspan="6" class="empty">No FVGs detected</td></tr>
         </tbody>
       </table>
+    </div>
+
+    <div class="card flag-card">
+      <h3 class="card-title">Pattern Alignment <span class="badge">1D · 4H · 1H</span></h3>
+      <div id="patternAlign" class="flag-list"><p class="empty">Loading…</p></div>
     </div>
 
     <div class="card flag-card">
@@ -1274,7 +1279,7 @@
 
 <script>
 (function () {
-  var DJS = "/dashboard/js/dashboard.js?v=303";
+  var DJS = "/dashboard/js/dashboard.js?v=304";
   var overlay = document.getElementById("cm-auth");
   var admin = document.getElementById("cm-admin");
   var appLoaded = false;

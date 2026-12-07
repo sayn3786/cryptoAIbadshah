@@ -11,7 +11,7 @@
 
    The old single stamp read the query string and called itself "the build",
    which is the shell's answer to a question about the code.                  */
-const CODE_BUILD = '303';                 // bump with index.html's ?v= — tested
+const CODE_BUILD = '304';                 // bump with index.html's ?v= — tested
 const SHELL_BUILD = (() => {
   try {
     const src = (document.currentScript && document.currentScript.src) || '';
@@ -466,6 +466,7 @@ function renderAll(a) {
   renderOiRotation(a.regime, a.symbol);
   renderLiquidations(a.liquidations);
   renderHlLiq(a.symbol);
+  renderPatternAlign(a.symbol);
   renderGex(a.symbol);
   renderSwift(a.symbol);
   renderSwiftWidget(a.symbol);
@@ -1110,6 +1111,52 @@ function _hlPosSync() {
   if (!sec) return;
   const on = ['liqHl', 'liqSwift'].some(id => { const e = document.getElementById(id); return e && e.style.display !== 'none'; });
   sec.style.display = on ? '' : 'none';
+}
+
+/* Pattern alignment across 1D / 4H / 1H (pattern_align, display only): the
+   CONFIRMED patterns' directions, each with its own track record, and one
+   verdict. 1D sets the direction, 4H / 1H only time it. Fetched once per coin
+   per 10 minutes (the analyses behind it are cached server-side). */
+const _alignCache = {};
+async function renderPatternAlign(sym) {
+  const el = document.getElementById('patternAlign');
+  if (!el || !sym) return;
+  const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  let d = _alignCache[sym];
+  if (!d || Date.now() - d._at > 600000) {
+    try {
+      const r = await fetch(`${API}/pattern-align/${sym}`);
+      d = r.ok ? await r.json() : null;
+    } catch (_) { d = null; }
+    if (!d || d.error) { el.innerHTML = '<p class="empty">Pattern alignment unavailable right now</p>'; return; }
+    d._at = Date.now();
+    _alignCache[sym] = d;
+  }
+  if (S.symbol && S.symbol !== sym) return;             // the user moved on to another coin
+  const v = d.verdict || {};
+  const icon = { aligned: v.direction === 'up' ? '🟢' : '🔴', conflicting: '⚖️', lower_only: '⏱️', none: '·' }[v.state] || '·';
+  const arrow = dir => dir === 'up' ? '▲' : '▼';
+  const kindOf = p => p.kind === 'rev' ? 'rev' : p.kind === 'flag' ? 'flag' : 'tri';
+  const row = p => {
+    const rec = _patternRecord(p.type, p.tf);
+    const tag = !rec ? '' : { better: ' · <span class="rec-tag rec-better">▲ Beat chance</span>',
+      worse: ' · <span class="rec-tag rec-worse">⚠ Worse than random</span>',
+      chance: ' · <span class="rec-tag rec-chance">≈ About chance</span>',
+      few: ' · <span class="rec-tag rec-chance">Too few cases</span>' }[rec.verdict] || '';
+    const when = p.status === 'confirmed' ? 'confirmed'
+      : (p.level != null ? `forming · confirms on a ${p.tf} close ${p.direction === 'up' ? 'above' : 'below'} ${fmtPrice(p.level)}` : 'forming');
+    return `<li class="align-row ${p.status}"><b>${esc(p.tf)}</b> ${arrow(p.direction)} ${esc(p.name)} · ${esc(when)}${tag}</li>`;
+  };
+  const pats = d.patterns || [];
+  const sig = d.signals || {};
+  const sigLine = ['1D', '4H', '1H'].filter(t => sig[t] && sig[t].direction)
+    .map(t => `${t} ${esc(sig[t].direction)}${sig[t].strength != null ? ' ' + esc(Math.round(sig[t].strength)) : ''}`).join(' · ');
+  el.innerHTML =
+    `<div class="align-verdict align-${esc(v.state || 'none')}">${icon} ${esc(v.text || '')}</div>` +
+    (pats.length ? `<ul class="align-list">${pats.map(row).join('')}</ul>` : '<p class="empty">No patterns on 1D, 4H or 1H right now</p>') +
+    (sigLine ? `<div class="pattern-record">Engine signal: ${sigLine}</div>` : '') +
+    '<div class="pattern-record">Only CONFIRMED patterns count; 1D sets the direction, 4H / 1H only time it. ' +
+    'Chart reading only - whether agreement adds an edge is being tested (pre-registered); nothing here changes a trade.</div>';
 }
 
 /* Hyperliquid liquidation clusters: exact liquidation prices of its larger
