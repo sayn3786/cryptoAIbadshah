@@ -490,21 +490,47 @@ def _add_tps(r: Dict[str, Any], io: Any, table: Dict[str, Any], out: Dict[str, A
     r["tps_ok"] = ok_all
 
 
+LIVE_ORDER = ("open", "filled", "triggered")
+
+
 def _repair_tps(r: Dict[str, Any], io: Any, table: Dict[str, Any], out: Dict[str, Any]) -> None:
-    """An open trade whose TP1 Hyperliquid has never seen (rejected at the fill)
-    gets its targets placed again, split by tp_plan. A failed lookup waits for
-    the next pass; an order Hyperliquid knows (open / filled / cancelled) is
-    never re-sent."""
-    if r.get("tps_ok") or len(r.get("tps") or []) < 2:
-        return
-    o = io.order(io.cloid(r["signal_id"], "tp1"))
-    if o is None:
-        return
-    if o.get("known") is False:
-        _add_tps(r, io, table, out)
-        out.setdefault("repaired", []).append(r["coin"])
-    else:
-        r["tps_ok"] = True
+    """Each resting target the trade should have (tp_plan on its size) that
+    Hyperliquid never accepted - unknown, or kept as REJECTED / cancelled (e.g.
+    minTradeNtlRejected under the $10 minimum) - is placed once more under a
+    fresh order id (intent "tp<i>b"). An order that is open, filled or
+    triggered is left alone; a failed lookup waits for the next pass. The
+    break-even move goes by the position's partial fills, not by order ids."""
+    if (r.get("tps_ok") and "tp_retry" in r) or len(r.get("tps") or []) < 2:
+        return                                          # (no "tp_retry" yet: checked by this rule once)
+    plan = tp_plan(r["size"], r["tps"], int(r.get("sz_decimals") or 0), io.round_sz)
+    exit_buy = r["direction"] != "LONG"
+    tried = set(r.get("tp_retry") or [])
+    done = True
+    for i, px, sz in plan:
+        st = []
+        for intent in (f"tp{i}", f"tp{i}b"):
+            o = io.order(io.cloid(r["signal_id"], intent))
+            if o is None:
+                return                                  # lookup failed: next pass
+            st.append(o.get("status") if o.get("known") else None)
+        if any(x in LIVE_ORDER for x in st):
+            continue
+        if i in tried:
+            continue                                    # one retry per target, never a loop
+        tried.add(i)
+        try:
+            ok, detail = io.accepted(io.tp(r["coin"], exit_buy, sz, px, io.cloid(r["signal_id"], f"tp{i}b")))
+            if ok:
+                out.setdefault("repaired", []).append(f"{r['coin']} TP{i}")
+            else:
+                done = False
+                out["errors"].append({"coin": r["coin"], "step": f"tp{i} retry", "error": str(detail)[:120]})
+        except Exception as exc:                        # noqa: BLE001
+            done = False
+            out["errors"].append({"coin": r["coin"], "step": f"tp{i} retry", "error": type(exc).__name__})
+    r["tp_retry"] = sorted(tried)
+    r["tp_split"] = len(plan) + 1
+    r["tps_ok"] = done
 
 
 def _px(v) -> str:
