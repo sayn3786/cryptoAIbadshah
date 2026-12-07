@@ -1156,7 +1156,10 @@ async function renderPatternAlign(sym) {
     (pats.length ? `<ul class="align-list">${pats.map(row).join('')}</ul>` : '<p class="empty">No patterns on 1D, 4H or 1H right now</p>') +
     (sigLine ? `<div class="pattern-record">Engine signal: ${sigLine}</div>` : '') +
     '<div class="pattern-record">Only CONFIRMED patterns count; 1D sets the direction, 4H / 1H only time it. ' +
-    'Chart reading only - whether agreement adds an edge is being tested (pre-registered); nothing here changes a trade.</div>';
+    'Chart reading only; nothing here changes a trade.</div>' +
+    '<div class="pattern-record">📊 Tested on 4H (2 years, 45 coins, 20,932 breakouts, each to its own target): ' +
+    'breakouts <b>with</b> a confirmed 1D reversal averaged +0.06R, with none −0.01R, <b>against</b> it −0.11R ' +
+    '(−0.16R in the last year). Too small to trade on by itself, but avoid fighting the daily.</div>';
 }
 
 /* Hyperliquid liquidation clusters: exact liquidation prices of its larger
