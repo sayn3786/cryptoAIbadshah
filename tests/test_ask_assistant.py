@@ -85,3 +85,10 @@ def test_snapshot_shape(monkeypatch):
     assert snap["open_positions"][0]["coin"] == "LINK" and snap["open_positions"][0]["tp1_hit"] is False
     assert snap["last_run_skipped"] == {"QNT": "NOT_ON_HYPERLIQUID"}
     assert snap["coins_asked_about"]["LINK"] == {"error": "analysis unavailable"}
+
+
+def test_haiku_is_called_without_fallbacks(monkeypatch):
+    monkeypatch.setenv("ASK_MODEL", "claude-haiku-5-5")
+    c = FakeClient()
+    aa.answer("q", {}, client=c)
+    assert c.seen["model"] == "claude-haiku-5-5" and "fallbacks" not in c.seen and "betas" not in c.seen

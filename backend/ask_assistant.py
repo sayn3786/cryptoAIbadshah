@@ -11,7 +11,8 @@ answer. Read-only: it never places or changes a trade, and the data stays in
 the request (nothing is stored).
 
 Needs ANTHROPIC_API_KEY on the server (Vercel). Model: ASK_MODEL, default
-claude-opus-5-5 at low effort (quick answers); refusals fall back server-side.
+claude-opus-5-5 at low effort (quick answers; refusals fall back server-side);
+ASK_MODEL=claude-haiku-5-5 is ~40x cheaper (about 0.05 cents a question).
 """
 from __future__ import annotations
 
@@ -21,6 +22,9 @@ import re
 from typing import Any, Dict, List, Optional, Sequence
 
 DEFAULT_MODEL = "claude-opus-5-5"
+# models that take server-side refusal fallbacks; Haiku 5.5 (the cheap option,
+# ASK_MODEL=claude-haiku-5-5) does not, so it is called without them
+FALLBACK_MODELS = ("claude-opus-5-5", "claude-opus-5", "claude-fable-5-2", "claude-fable-5-1", "claude-sonnet-5-5")
 MAX_Q, MAX_HISTORY = 500, 3
 
 SYSTEM = """You are the voice of CryptoStarsSpace, the owner's private crypto trading assistant. \
@@ -83,15 +87,12 @@ def answer(question: str, snapshot: Dict[str, Any], history: Sequence[Dict[str, 
     """Claude's answer as plain text. Raises on API errors (the caller shows a message)."""
     import anthropic
     client = client or anthropic.Anthropic()
-    resp = client.beta.messages.create(
-        model=os.getenv("ASK_MODEL", DEFAULT_MODEL).strip() or DEFAULT_MODEL,
-        max_tokens=1024,
-        system=SYSTEM,
-        output_config={"effort": "low"},
-        betas=["server-side-fallback-2026-07-01"],
-        fallbacks="default",
-        messages=build_messages(question, snapshot, history),
-    )
+    model = os.getenv("ASK_MODEL", DEFAULT_MODEL).strip() or DEFAULT_MODEL
+    kw: Dict[str, Any] = dict(model=model, max_tokens=1024, system=SYSTEM, output_config={"effort": "low"},
+                              messages=build_messages(question, snapshot, history))
+    if model in FALLBACK_MODELS:                         # server-side refusal fallbacks (not on Haiku)
+        kw.update(betas=["server-side-fallback-2026-07-01"], fallbacks="default")
+    resp = client.beta.messages.create(**kw)
     if resp.stop_reason == "refusal":
         return "I can't answer that one. Try asking about your open trades, today's picks or a coin's signal."
     text = " ".join(b.text for b in resp.content if b.type == "text").strip()
