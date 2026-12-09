@@ -429,20 +429,30 @@ def step(book: Dict[str, Dict[str, Any]], picks: List[Dict[str, Any]], *, io: An
         px, sl, last = (io.round_px(v, dec) for v in (lv["entry"], lv["sl"], lv["tps"][-1]))
         cl = {k: io.cloid(sid, k) for k in ("open", "sl", "tp3")}
         claim = getattr(io, "claim", None)
-        if claim is not None and not claim(sid):
-            out["skipped"][sym] = "ALREADY_PLACED"           # another run is placing / placed it
-            continue
         release = getattr(io, "release", lambda _s: None)
-        try:
-            res = io.place(coin, lv["direction"] == "LONG", size, px, sl, last, cl, lev)
-        except Exception as exc:                         # noqa: BLE001
-            out["errors"].append({"coin": coin, "step": "place", "error": type(exc).__name__})
-            release(sid)
-            continue
-        if res.get("state") == "error":
-            out["errors"].append({"coin": coin, "step": "place", "error": str(res.get("error"))[:120]})
-            release(sid)
-            continue
+        res = None
+        if claim is not None and not claim(sid):
+            # Claimed already. If Hyperliquid HAS this entry but the book does not
+            # (the save after placing failed), take it into the book so it is
+            # managed; otherwise another run is placing it - skip.
+            o = io.order(cl["open"])
+            if o and o.get("known") and o.get("status") in ("open", "filled"):
+                res = {"state": "filled" if o.get("status") == "filled" else "resting", "oid": o.get("oid")}
+                out.setdefault("adopted", []).append(coin)
+            else:
+                out["skipped"][sym] = "ALREADY_PLACED"
+                continue
+        if res is None:
+            try:
+                res = io.place(coin, lv["direction"] == "LONG", size, px, sl, last, cl, lev)
+            except Exception as exc:                     # noqa: BLE001
+                out["errors"].append({"coin": coin, "step": "place", "error": type(exc).__name__})
+                release(sid)
+                continue
+            if res.get("state") == "error":
+                out["errors"].append({"coin": coin, "step": "place", "error": str(res.get("error"))[:120]})
+                release(sid)
+                continue
         r = {"signal_id": sid, "symbol": sym, "coin": coin, "direction": lv["direction"],
              "entry": px, "sl": sl, "tps": [io.round_px(t, dec) for t in lv["tps"]], "size": size,
              "sz_decimals": dec, "notional_usd": round(size * px, 2), "leverage": lev, "size_cap": factor,
@@ -786,18 +796,21 @@ def real_io(*, status_fn: Callable[[str], Optional[str]], net: Optional[str] = N
             return hx.client_order_id(f"{pre}:{sid}", intent, "")
 
         @staticmethod
-        def claim(sid):
+        def _claim_id(sid):
+            # per ACCOUNT: every book (the owner's, each data owner's) places its own entry
+            return f"{pre}:{ha.account_address().lower()}:{sid}"
+
+        def claim(self, sid):
             """Atomic once-only claim on a pick's entry across overlapping runs
             (KV SET-NX): Hyperliquid refuses a repeated client id only while the
             first order is still OPEN, so an entry that filled at once could be
             sent twice (ADA / BNB doubled, Dec 9 2026)."""
-            return hx.claim_order(f"{pre}:{sid}", "open1d", "")
+            return hx.claim_order(self._claim_id(sid), "open1d", "")
 
-        @staticmethod
-        def release(sid):
+        def release(self, sid):
             try:
                 import kv as _kv
-                _kv.release(hx.order_ledger_key(f"{pre}:{sid}", "open1d", ""))
+                _kv.release(hx.order_ledger_key(self._claim_id(sid), "open1d", ""))
             except Exception:                            # noqa: BLE001
                 pass
     return IO()
