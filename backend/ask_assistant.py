@@ -1,0 +1,102 @@
+"""
+Ask CryptoStarsSpace (owner, Dec 9 2026): type or say a question on the live
+book page and get a short, spoken answer built ONLY from the app's own data.
+
+The app gathers a snapshot (today's 1D picks, the live book's open positions
+with distances to target / stop, its records, recent closes, settings, and -
+for coins named in the question - the 1D signal and pattern alignment) and
+sends it with the question to Claude (official Anthropic SDK). The answer is
+plain, short and speech-friendly, and says so when the data does not hold the
+answer. Read-only: it never places or changes a trade, and the data stays in
+the request (nothing is stored).
+
+Needs ANTHROPIC_API_KEY on the server (Vercel). Model: ASK_MODEL, default
+claude-opus-5-5 at low effort (quick answers); refusals fall back server-side.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+from typing import Any, Dict, List, Optional, Sequence
+
+DEFAULT_MODEL = "claude-opus-5-5"
+MAX_Q, MAX_HISTORY = 500, 3
+
+SYSTEM = """You are the voice of CryptoStarsSpace, the owner's private crypto trading assistant. \
+The owner asks about their own live trading book and today's signals; the app gives you a JSON snapshot \
+of its data with every question.
+
+How the book works: each daily close (00:00 UTC) the engine publishes up to 5 one-day picks (LONG or SHORT, \
+strength 62-100). The live book on Hyperliquid places each pick as a limit order (cancelled if not filled in \
+24 hours) with its stop and final target attached. Targets: a third each at TP1, TP2, TP3 when the position is \
+big enough, otherwise half at TP1 and the rest at the final target (Hyperliquid's $10 minimum order). After TP1 \
+fills, the stop moves to the entry (no loss). An opposite signal at 62+ on the 1D or 8H close closes a trade \
+early; any trade still open after 7 days closes at market. One trade per coin. Risk per trade is fixed in \
+dollars at the stop; the 4th and later trades open the same way get smaller (size cap); a daily loss stop \
+pauses NEW trades after that much is lost in 24 hours.
+
+Answer rules:
+- Use ONLY the snapshot. If it does not contain the answer, say so plainly and say what you can see instead. \
+Never invent prices, levels, results or news.
+- Your answer is read aloud: 2 to 5 short sentences, plain words, no markdown, no lists, no emojis, no symbols \
+like % or $ - say "percent" and "dollars". Round prices sensibly.
+- Be direct: give the number or the status first, then one line of context.
+- You may explain what the data means (e.g. "TP1 is 1.3 percent away"), but do not give personal financial \
+advice or tell the owner to buy, sell or change settings. If asked "should I", lay out what the data shows \
+and the trade-off in one or two sentences."""
+
+
+def coins_in(question: str, symbols: Sequence[str], names: Dict[str, str]) -> List[str]:
+    """Symbols named in the question, by ticker or common name (at most 2)."""
+    q = " " + re.sub(r"[^a-z0-9 ]", " ", question.lower()) + " "
+    found = []
+    for sym in symbols:
+        words = {sym.lower()} | ({names[sym].lower()} if sym in names else set())
+        if any(f" {w} " in q for w in words) and sym not in found:
+            found.append(sym)
+    return found[:2]
+
+
+def clean_history(history: Any) -> List[Dict[str, str]]:
+    out = []
+    for h in (history or [])[-MAX_HISTORY:]:
+        if isinstance(h, dict) and isinstance(h.get("q"), str) and isinstance(h.get("a"), str):
+            out.append({"q": h["q"][:MAX_Q], "a": h["a"][:1500]})
+    return out
+
+
+def build_messages(question: str, snapshot: Dict[str, Any], history: Sequence[Dict[str, str]]) -> List[Dict]:
+    msgs: List[Dict] = []
+    for h in history:
+        msgs.append({"role": "user", "content": h["q"]})
+        msgs.append({"role": "assistant", "content": h["a"]})
+    msgs.append({"role": "user", "content": (
+        "Snapshot of the app's data right now (JSON):\n"
+        + json.dumps(snapshot, separators=(",", ":"), default=str)
+        + "\n\nQuestion: " + question[:MAX_Q])})
+    return msgs
+
+
+def answer(question: str, snapshot: Dict[str, Any], history: Sequence[Dict[str, str]] = (),
+           client: Any = None) -> str:
+    """Claude's answer as plain text. Raises on API errors (the caller shows a message)."""
+    import anthropic
+    client = client or anthropic.Anthropic()
+    resp = client.beta.messages.create(
+        model=os.getenv("ASK_MODEL", DEFAULT_MODEL).strip() or DEFAULT_MODEL,
+        max_tokens=1024,
+        system=SYSTEM,
+        output_config={"effort": "low"},
+        betas=["server-side-fallback-2026-07-01"],
+        fallbacks="default",
+        messages=build_messages(question, snapshot, history),
+    )
+    if resp.stop_reason == "refusal":
+        return "I can't answer that one. Try asking about your open trades, today's picks or a coin's signal."
+    text = " ".join(b.text for b in resp.content if b.type == "text").strip()
+    return text or "I couldn't put an answer together from the data just now. Please try again."
+
+
+def configured() -> bool:
+    return bool(os.getenv("ANTHROPIC_API_KEY", "").strip())

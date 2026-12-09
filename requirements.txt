@@ -1,5 +1,7 @@
 flask==3.1.0
 requests==2.32.3
+# Ask CryptoStarsSpace (ask_assistant.py): answers from the app's own data
+anthropic==2.18.0
 python-dotenv==1.0.1
 # Persistent signal tracking (Neon Postgres). psycopg 3 with the binary wheel
 # so no local libpq/compiler is needed on Vercel.

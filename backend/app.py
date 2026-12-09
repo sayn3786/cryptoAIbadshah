@@ -7650,6 +7650,41 @@ def api_hl_1d_account():
     return jsonify({"ok": True, "connection": {**row, "can_store_keys": _hb.can_store_keys()}})
 
 
+def _insight_data(b) -> Dict:
+    """What Listen and Ask read: today's 1D picks, BTC's last daily close, the
+    live book (records, positions, block state). Every part is best-effort."""
+    import hl_1d as _h1
+    import hl_account as _ha
+    now = datetime.now(timezone.utc)
+    now_ms = int(now.timestamp() * 1000)
+    d: Dict = {"now": now, "picks": [], "btc_chg": None, "positions": [], "book": {}, "blocked": None,
+               "last": None}
+    try:
+        d["picks"] = list((_close_load(close_publish.close_key(now), close_publish.DAILY) or {}).get("recs") or [])
+    except Exception:
+        pass
+    try:
+        c, why = _fetch_alert_candles("BTC", "1D", limit=3)
+        if c and not why:
+            last = c[-1]
+            d["btc_chg"] = (float(last["close"]) - float(last["open"])) / float(last["open"]) * 100
+    except Exception:
+        pass
+    try:
+        d["book"] = _kv_book(b["kv"])
+        d["blocked"] = _h1.new_trades_block(d["book"], now_ms, net=b["net"], paused=_book_paused(b), conf=b["conf"])
+        d["last"] = _hl_1d_last(spec=b)
+    except Exception:
+        pass
+    try:
+        if b["address"]:
+            with _ha.using(b["address"], b["key"] or "", b["tag"]):
+                d["positions"] = _ha.positions_detail(env=b["net"], days=1).get("positions") or []
+    except Exception:
+        pass
+    return d
+
+
 @app.get("/api/insight")
 def api_insight():
     """The Listen button (owner, Dec 9 2026): a spoken summary of the latest
@@ -7660,37 +7695,10 @@ def api_insight():
     b, err = _book_for_request("mainnet")
     if err:
         return err
-    import hl_1d as _h1
-    import hl_account as _ha
     import insight_voice as _iv
-    now = datetime.now(timezone.utc)
-    now_ms = int(now.timestamp() * 1000)
-    picks, btc_chg, positions, book, blocked = [], None, [], [], None
-    try:
-        picks = list((_close_load(close_publish.close_key(now), close_publish.DAILY) or {}).get("recs") or [])
-    except Exception:
-        pass
-    try:
-        c, why = _fetch_alert_candles("BTC", "1D", limit=3)
-        if c and not why:
-            last = c[-1]
-            btc_chg = (float(last["close"]) - float(last["open"])) / float(last["open"]) * 100
-    except Exception:
-        pass
-    try:
-        book_map = _kv_book(b["kv"])
-        book = list(book_map.values())
-        blocked = _h1.new_trades_block(book_map, now_ms, net=b["net"], paused=_book_paused(b), conf=b["conf"])
-    except Exception:
-        pass
-    try:
-        if b["address"]:
-            with _ha.using(b["address"], b["key"] or "", b["tag"]):
-                positions = _ha.positions_detail(env=b["net"], days=1).get("positions") or []
-    except Exception:
-        pass
-    text = _iv.script(_iv.close_text(picks, btc_chg, now.strftime("%-d %B")),
-                      _iv.book_text(positions, book, blocked))
+    d = _insight_data(b)
+    text = _iv.script(_iv.close_text(d["picks"], d["btc_chg"], d["now"].strftime("%-d %B")),
+                      _iv.book_text(d["positions"], list(d["book"].values()), d["blocked"]))
     if request.args.get("audio") in ("1", "true") and _iv.tts_configured():
         try:
             return Response(_iv.tts(text), mimetype="audio/mpeg",
@@ -7698,6 +7706,109 @@ def api_insight():
         except Exception:
             app.logger.warning("insight tts failed")
     return jsonify({"text": text, "tts": "elevenlabs" if _iv.tts_configured() else "phone"})
+
+
+def _ask_snapshot(b, question: str) -> Dict:
+    """The data Ask answers from (compact JSON for Claude)."""
+    import ask_assistant as _aa
+    import hl_1d as _h1
+    import insight_voice as _iv
+    d = _insight_data(b)
+    book = d["book"] or {}
+    by_coin = {str(r.get("coin") or "").upper(): r for r in book.values() if r.get("state") == "open"}
+
+    def iso(ms):
+        return datetime.fromtimestamp(int(ms) / 1000, timezone.utc).strftime("%Y-%m-%d %H:%M UTC") if ms else None
+    now_ms = int(d["now"].timestamp() * 1000)
+    pos = []
+    for p in d["positions"]:
+        r = by_coin.get(str(p.get("coin") or "").upper()) or {}
+        pos.append({"coin": p.get("coin"), "side": p.get("side"), "entry": p.get("entry_px"), "mark": p.get("mark_px"),
+                    "move_pct": p.get("move_pct"), "open_pnl_usd": p.get("unrealized_pnl_usd"),
+                    "size_usd": p.get("position_value_usd"), "stop": p.get("sl_px"),
+                    "targets_resting": p.get("tp_all_px"), "next_target_dist_pct": p.get("tp_dist_pct"),
+                    "stop_dist_pct": p.get("sl_dist_pct"), "tp1_hit": _iv.tp1_hit(p, r),
+                    "planned_targets": r.get("tps"), "risk_usd": r.get("risk_usd"), "target_split": r.get("tp_split"),
+                    "last_target_error": (r.get("tp_errors") or [{}])[-1].get("error") if r.get("tp_errors") else None,
+                    "opened": iso(r.get("filled_ms")),
+                    "held_hours": round((now_ms - int(r["filled_ms"])) / 3_600_000, 1) if r.get("filled_ms") else None})
+    pend = [{"coin": r.get("coin"), "direction": r.get("direction"), "limit": r.get("entry"), "stop": r.get("sl"),
+             "targets": r.get("tps"), "placed": iso(r.get("placed_ms"))}
+            for r in book.values() if r.get("state") == "pending"]
+    closed = sorted((r for r in book.values() if r.get("state") == "closed" and r.get("filled_ms")),
+                    key=lambda r: -int(r.get("closed_ms") or 0))[:10]
+    snap = {
+        "now": d["now"].strftime("%Y-%m-%d %H:%M UTC"),
+        "settings": {k: b["conf"].get(k) for k in ("risk_usd", "daily_loss_usd", "leverage", "max_exposure_usd")},
+        "switch_mode": (b.get("gate") or {}).get("mode"), "new_trades_blocked": d["blocked"],
+        "btc_last_daily_close_change_pct": None if d["btc_chg"] is None else round(d["btc_chg"], 2),
+        "today_1d_picks": [{"symbol": p.get("symbol"), "direction": p.get("direction"), "strength": p.get("strength"),
+                            "entry": p.get("entry"), "stop": p.get("sl"), "targets": p.get("tp_targets")}
+                           for p in d["picks"]],
+        "open_positions": pos, "waiting_to_fill": pend,
+        "recent_closed": [{"coin": r.get("coin"), "direction": r.get("direction"), "entry": r.get("fill_px") or r.get("entry"),
+                           "exit": r.get("exit_px"), "pnl_usd": r.get("pnl_usd"), "r": r.get("r_mult"),
+                           "reason": r.get("reason"), "closed": iso(r.get("closed_ms"))} for r in closed],
+        "record": _h1.record(book) if book else None,
+        "last_run_skipped": ((d["last"] or {}).get("skipped") if isinstance(d["last"], dict) else None),
+    }
+    coins = {}
+    for sym in _aa.coins_in(question, list(SYMBOLS), _iv.NAMES):
+        try:
+            a = get_analysis(sym, "1D")
+            sig = a.get("signal") or {}
+            import pattern_align as _pa
+            pa = _pa.summarize({tf: _with_tracked_patterns(sym, tf, get_analysis(sym, tf)) for tf in _pa.TFS})
+            coins[sym] = {"price": a.get("price") or a.get("live_price"),
+                          "signal_1d": {"direction": sig.get("direction"), "strength": sig.get("strength", sig.get("score"))},
+                          "pattern_alignment": pa["verdict"]["text"],
+                          "patterns": [f"{x['tf']} {x['name']} {x['direction']} {x['status']}" for x in pa["patterns"]][:6]}
+        except Exception:
+            coins[sym] = {"error": "analysis unavailable"}
+    if coins:
+        snap["coins_asked_about"] = coins
+    return snap
+
+
+@app.post("/api/ask")
+def api_ask():
+    """Ask CryptoStarsSpace (ask_assistant): {question, history?} -> {answer}.
+    Answers only from the app's own data. Same access as the live book."""
+    b, err = _book_for_request("mainnet")
+    if err:
+        return err
+    import ask_assistant as _aa
+    import insight_voice as _iv
+    body = request.get_json(silent=True) or {}
+    q = str(body.get("question") or "").strip()
+    if not q:
+        return jsonify({"error": "Ask a question"}), 400
+    if not _aa.configured():
+        return jsonify({"error": "ANTHROPIC_API_KEY is not set on the server", "error_code": "ASK_NOT_CONFIGURED"}), 503
+    try:
+        ans = _aa.answer(q[:_aa.MAX_Q], _ask_snapshot(b, q), _aa.clean_history(body.get("history")))
+    except Exception as exc:
+        app.logger.warning("ask failed: %s", type(exc).__name__)
+        return jsonify({"error": "The assistant could not answer right now - try again", "error_code": "ASK_FAILED"}), 502
+    return jsonify({"answer": ans, "tts": "elevenlabs" if _iv.tts_configured() else "phone"})
+
+
+@app.post("/api/speak")
+def api_speak():
+    """{text} -> MP3 from ElevenLabs (insight_voice.tts) for an Ask answer.
+    204 when no voice is configured (the page then uses the phone's voice)."""
+    b, err = _book_for_request("mainnet")
+    if err:
+        return err
+    import insight_voice as _iv
+    text = str((request.get_json(silent=True) or {}).get("text") or "").strip()[:_iv.MAX_CHARS]
+    if not text or not _iv.tts_configured():
+        return ("", 204)
+    try:
+        return Response(_iv.tts(text), mimetype="audio/mpeg", headers={"Cache-Control": "no-store"})
+    except Exception:
+        app.logger.warning("speak tts failed")
+        return ("", 204)
 
 
 @app.get("/api/hl/1d/live")

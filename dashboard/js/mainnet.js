@@ -128,6 +128,70 @@
       .finally(function () { btn.disabled = false; if (btn.textContent === "… preparing") btn.textContent = "🔊 Listen"; });
   }
 
+  // ── Ask (ask_assistant): type or say a question, the answer is shown and spoken ──
+  var _askHistory = [];
+  function playAnswer(text, tts) {
+    if (tts !== "elevenlabs") { speakPhone(text); return; }
+    fetch("/api/speak", { method: "POST", credentials: "same-origin",
+                          headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: text }) })
+      .then(function (r) {
+        var ct = r.headers.get("content-type") || "";
+        if (!r.ok || r.status === 204 || ct.indexOf("audio") !== 0) { speakPhone(text); return null; }
+        return r.blob().then(function (b) {
+          _audio.src = URL.createObjectURL(b);
+          return _audio.play().catch(function () { speakPhone(text); });
+        });
+      }).catch(function () { speakPhone(text); });
+  }
+  function ask(q) {
+    q = (q || "").trim();
+    if (!q) return;
+    var log = $("askLog"), send = $("askSend");
+    // unlock sound on the tap (phones)
+    _audio = new Audio(); _audio.play().catch(function () {});
+    if (window.speechSynthesis) { try { window.speechSynthesis.cancel(); window.speechSynthesis.speak(new SpeechSynthesisUtterance("")); } catch (e) {} }
+    var row = el("div", "", "");
+    row.style.marginBottom = "8px";
+    row.appendChild(el("div", "muted", "You: " + q));
+    var a = el("div", "", "… thinking");
+    row.appendChild(a);
+    log.insertBefore(row, log.firstChild);
+    send.disabled = true; $("askInput").value = "";
+    fetch("/api/ask", { method: "POST", credentials: "same-origin",
+                        headers: { "Content-Type": "application/json", Accept: "application/json" },
+                        body: JSON.stringify({ question: q, history: _askHistory.slice(-3) }) })
+      .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, j: j }; }); })
+      .then(function (res) {
+        if (!res.ok || !res.j.answer) { a.textContent = "⚠ " + ((res.j && res.j.error) || "No answer"); return; }
+        a.textContent = "🔊 " + res.j.answer;
+        _askHistory.push({ q: q, a: res.j.answer });
+        playAnswer(res.j.answer, res.j.tts);
+      })
+      .catch(function () { a.textContent = "⚠ Network error"; })
+      .finally(function () { send.disabled = false; });
+  }
+  function setupAsk() {
+    var f = $("askForm");
+    if (!f) return;
+    f.addEventListener("submit", function (ev) { ev.preventDefault(); ask($("askInput").value); });
+    var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) return;                                   // no voice input on this browser: typing only
+    var mic = $("askMic");
+    mic.style.display = "";
+    mic.addEventListener("click", function () {
+      var rec = new SR();
+      rec.lang = "en-US"; rec.interimResults = false; rec.maxAlternatives = 1;
+      mic.textContent = "🔴";
+      rec.onresult = function (e) {
+        var t = e.results && e.results[0] && e.results[0][0] && e.results[0][0].transcript;
+        if (t) { $("askInput").value = t; ask(t); }
+      };
+      rec.onerror = function () { toast("Didn't catch that - try again or type it."); };
+      rec.onend = function () { mic.textContent = "🎤"; };
+      try { rec.start(); } catch (e) { mic.textContent = "🎤"; }
+    });
+  }
+
   function table(host, cols, rows, emptyMsg) {
     clear(host);
     if (!rows.length) { host.appendChild(el("div", "empty", emptyMsg)); return; }
@@ -165,6 +229,7 @@
       }).catch(function () { show("login"); });
   }
   if ($("listen")) $("listen").addEventListener("click", listen);
+  setupAsk();
   $("loginForm").addEventListener("submit", function (ev) {
     ev.preventDefault();
     $("loginErr").textContent = "";
