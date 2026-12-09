@@ -422,3 +422,19 @@ def test_a_failed_placement_releases_the_claim():
     assert out["errors"] and not ClaimIO.claimed
     out = h.step({}, [pick()], io=ClaimIO(mids={"SOL": 100.5}), now_ms=60_000, conf=CONF)
     assert len(out["placed"]) == 1                                     # retried next pass
+
+
+def test_a_claimed_entry_hyperliquid_has_is_taken_into_the_book():
+    # the save after placing failed: claimed, on Hyperliquid, missing from the book
+    ClaimIO.claimed = {"s1"}
+    io = ClaimIO(mids={"SOL": 100.5}, orders={"s1:open": {"known": True, "status": "open", "oid": 42}})
+    book = {}
+    out = h.step(book, [pick()], io=io, now_ms=0, conf=CONF)
+    assert out["adopted"] == ["SOL"] and book["s1"]["state"] == "pending" and book["s1"]["oid"] == 42
+    assert not [c for c in io.calls if c[0] == "place"]                # never sent twice
+
+
+def test_a_claim_without_an_order_on_hyperliquid_is_skipped():
+    ClaimIO.claimed = {"s1"}
+    out = h.step({}, [pick()], io=ClaimIO(mids={"SOL": 100.5}), now_ms=0, conf=CONF)
+    assert out["skipped"]["SOL"] == "ALREADY_PLACED" and not out["placed"]
