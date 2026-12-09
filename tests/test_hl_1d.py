@@ -388,3 +388,37 @@ def test_records_checked_by_older_rules_are_rechecked_once():
     book = _open_rec(tps_ok=True, tp_retry=[1])                        # marked done by the Dec 7 rule
     h.step(book, [], io=io, now_ms=H, conf=CONF)
     assert [c for c in io.calls if c[0] == "tp"] == [("tp", "SOL", False, 0.67, 105)]
+
+
+class ClaimIO(FakeIO):
+    claimed = set()
+
+    def claim(self, sid):
+        if sid in self.claimed:
+            return False
+        self.claimed.add(sid)
+        return True
+
+    def release(self, sid):
+        self.claimed.discard(sid)
+
+
+def test_an_entry_is_placed_once_across_overlapping_runs():
+    ClaimIO.claimed = set()
+    a, b = ClaimIO(mids={"SOL": 100.5}), ClaimIO(mids={"SOL": 100.5})
+    out_a = h.step({}, [pick()], io=a, now_ms=0, conf=CONF)          # two runs, each with its own
+    out_b = h.step({}, [pick()], io=b, now_ms=0, conf=CONF)          # stale copy of the book
+    assert len(out_a["placed"]) == 1 and not out_b["placed"]
+    assert out_b["skipped"]["SOL"] == "ALREADY_PLACED"
+
+
+def test_a_failed_placement_releases_the_claim():
+    ClaimIO.claimed = set()
+
+    class Fail(ClaimIO):
+        def place(self, *a):
+            return {"state": "error", "error": "Insufficient margin"}
+    out = h.step({}, [pick()], io=Fail(mids={"SOL": 100.5}), now_ms=0, conf=CONF)
+    assert out["errors"] and not ClaimIO.claimed
+    out = h.step({}, [pick()], io=ClaimIO(mids={"SOL": 100.5}), now_ms=60_000, conf=CONF)
+    assert len(out["placed"]) == 1                                     # retried next pass

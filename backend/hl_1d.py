@@ -428,13 +428,20 @@ def step(book: Dict[str, Dict[str, Any]], picks: List[Dict[str, Any]], *, io: An
             continue
         px, sl, last = (io.round_px(v, dec) for v in (lv["entry"], lv["sl"], lv["tps"][-1]))
         cl = {k: io.cloid(sid, k) for k in ("open", "sl", "tp3")}
+        claim = getattr(io, "claim", None)
+        if claim is not None and not claim(sid):
+            out["skipped"][sym] = "ALREADY_PLACED"           # another run is placing / placed it
+            continue
+        release = getattr(io, "release", lambda _s: None)
         try:
             res = io.place(coin, lv["direction"] == "LONG", size, px, sl, last, cl, lev)
         except Exception as exc:                         # noqa: BLE001
             out["errors"].append({"coin": coin, "step": "place", "error": type(exc).__name__})
+            release(sid)
             continue
         if res.get("state") == "error":
             out["errors"].append({"coin": coin, "step": "place", "error": str(res.get("error"))[:120]})
+            release(sid)
             continue
         r = {"signal_id": sid, "symbol": sym, "coin": coin, "direction": lv["direction"],
              "entry": px, "sl": sl, "tps": [io.round_px(t, dec) for t in lv["tps"]], "size": size,
@@ -777,4 +784,20 @@ def real_io(*, status_fn: Callable[[str], Optional[str]], net: Optional[str] = N
         @staticmethod
         def cloid(sid, intent):
             return hx.client_order_id(f"{pre}:{sid}", intent, "")
+
+        @staticmethod
+        def claim(sid):
+            """Atomic once-only claim on a pick's entry across overlapping runs
+            (KV SET-NX): Hyperliquid refuses a repeated client id only while the
+            first order is still OPEN, so an entry that filled at once could be
+            sent twice (ADA / BNB doubled, Dec 9 2026)."""
+            return hx.claim_order(f"{pre}:{sid}", "open1d", "")
+
+        @staticmethod
+        def release(sid):
+            try:
+                import kv as _kv
+                _kv.release(hx.order_ledger_key(f"{pre}:{sid}", "open1d", ""))
+            except Exception:                            # noqa: BLE001
+                pass
     return IO()
