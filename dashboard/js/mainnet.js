@@ -63,9 +63,12 @@
     var isLong = String(p.side || r.direction || "").toLowerCase().indexOf("long") === 0;
     var away = function (t) { return mark && t != null ? (isLong ? (t - mark) : (mark - t)) / mark * 100 : null; };
     var size0 = num(r.size), sizeNow = num(p.size);
-    var tp1Hit = !!(size0 && sizeNow && sizeNow < size0 * 0.97);
     var book = (r.tps || []).map(num).filter(function (t) { return t; });
     var live = (p.tp_all_px || []).map(num).filter(function (t) { return t; });
+    // smaller than filled AND TP1's own order gone from Hyperliquid: a partly
+    // filled ENTRY is smaller too, but its TP1 is still resting (TAO, Dec 9)
+    var tp1Live = book.length && live.some(function (t) { return Math.abs(t - book[0]) / book[0] < 0.002; });
+    var tp1Hit = !!(size0 && sizeNow && sizeNow < size0 * 0.97 && !tp1Live);
     var ahead = (live.length ? live : book).filter(function (t) { return away(t) > 0; })
       .sort(function (a, b) { return away(a) - away(b); });
     var nxt = ahead[0], label = "TP";

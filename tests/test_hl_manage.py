@@ -259,3 +259,23 @@ def test_manage_endpoint_runs_with_cron_secret(monkeypatch):
     monkeypatch.setattr(hm, "run", lambda: {"ok": True, "ran": True, "actions": 0})
     r = app.app.test_client().post("/api/hl/manage", headers={"x-cron-secret": "s3cret"})
     assert r.status_code == 200 and r.get_json()["ran"] is True
+
+
+def _entry(sz, px, oid=9, coin="FET"):
+    return {"coin": coin, "isTrigger": False, "reduceOnly": False, "orderType": "Limit",
+            "sz": str(sz), "limitPx": str(px), "oid": oid}
+
+
+def test_a_partly_filled_entry_is_not_tp1():
+    # TAO, Dec 9 2026: the limit entry filled 20 of 40; the stop attached to the
+    # whole order is 40 - bigger than the position, but TP1 never filled.
+    orders = [_entry(20, 0.60), _stop(40, 0.55, oid=7), _tp(13, 0.66, 3)]
+    assert hm.plan([_pos(20)], orders, {"FET": "0.61"}, TABLE) == []
+
+
+def test_a_real_close_fill_still_counts_while_an_entry_rests():
+    orders = [_entry(10, 0.60), _stop(40, 0.55, oid=7), _tp(20, 0.72, 3)]
+    fills = [{"coin": "FET", "dir": "Open Long", "time": 1000},
+             {"coin": "FET", "dir": "Close Long", "time": 2000}]
+    [a] = hm.plan([_pos(20)], orders, {"FET": "0.67"}, TABLE, fills)
+    assert a["action"] == "move_stop"
