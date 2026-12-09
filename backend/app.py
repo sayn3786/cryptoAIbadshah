@@ -7793,6 +7793,19 @@ def api_ask():
     return jsonify({"answer": ans, "tts": "elevenlabs" if _iv.tts_configured() else "phone"})
 
 
+@app.get("/api/ask/context")
+def api_ask_context():
+    """Private mode: the data a question is answered from, as compact text for
+    the open model running in the owner's browser (ask_assistant.compact_context).
+    No AI service is called here. Same access as the live book."""
+    b, err = _book_for_request("mainnet")
+    if err:
+        return err
+    import ask_assistant as _aa
+    q = str(request.args.get("q") or "")[:_aa.MAX_Q]
+    return jsonify({"system": _aa.SYSTEM_SMALL, "context": _aa.compact_context(_ask_snapshot(b, q))})
+
+
 @app.post("/api/speak")
 def api_speak():
     """{text} -> MP3 from ElevenLabs (insight_voice.tts) for an Ask answer.

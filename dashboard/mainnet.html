@@ -151,6 +151,10 @@
         <button class="btn sm" id="askMic" type="button" title="Speak your question" style="display:none">🎤</button>
         <button class="btn sm" id="askSend" type="submit">Ask</button>
       </form>
+      <label class="small" style="display:flex;gap:6px;align-items:center;margin-top:6px">
+        <input type="checkbox" id="askPrivate" /> 🔒 Private mode: free open model running on this device (your data stays here)
+      </label>
+      <div id="askPrivStatus" class="small muted"></div>
       <div id="askLog" class="small" style="margin-top:8px"></div>
     </div>
     <div id="banner" class="banner off"></div>
@@ -236,6 +240,6 @@
   </div>
 </div>
 <div id="toast"></div>
-<script src="/dashboard/js/mainnet.js?v=16"></script>
+<script src="/dashboard/js/mainnet.js?v=17"></script>
 </body>
 </html>

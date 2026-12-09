@@ -143,9 +143,53 @@
         });
       }).catch(function () { speakPhone(text); });
   }
+  // ── Private mode: an open model (WebLLM) runs in this browser; data stays on the device ──
+  var WEBLLM_URL = "https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.89/+esm";
+  var _engine = null, _engineLoading = null;
+  function privateModel() {
+    // the 3B model needs ~2.5 GB of GPU memory; smaller devices get the 1.5B one
+    var mem = navigator.deviceMemory || 8;
+    return mem <= 4 ? "Qwen2.5-1.5B-Instruct-q4f16_1-MLC" : "Qwen2.5-3B-Instruct-q4f16_1-MLC";
+  }
+  function loadEngine() {
+    if (_engine) return Promise.resolve(_engine);
+    if (_engineLoading) return _engineLoading;
+    var st = $("askPrivStatus");
+    if (!navigator.gpu) return Promise.reject(new Error("This device or browser can't run Private mode (no WebGPU). Turn it off to use the cloud model."));
+    st.textContent = "Loading the on-device model (first time downloads ~1-2 GB, then it is cached)…";
+    _engineLoading = import(WEBLLM_URL).then(function (webllm) {
+      return webllm.CreateMLCEngine(privateModel(), {
+        initProgressCallback: function (r) {
+          st.textContent = "On-device model: " + (r && r.text ? r.text : "loading…");
+        }
+      });
+    }).then(function (eng) {
+      _engine = eng; st.textContent = "🔒 On-device model ready (" + privateModel().split("-Instruct")[0] + ").";
+      return eng;
+    }).catch(function (e) { _engineLoading = null; st.textContent = ""; throw e; });
+    return _engineLoading;
+  }
+  function askPrivate(q) {
+    return Promise.all([loadEngine(), get("/api/ask/context?q=" + encodeURIComponent(q))]).then(function (x) {
+      var eng = x[0], res = x[1];
+      if (!res.ok || !res.j || !res.j.context) throw new Error((res.j && res.j.error) || "data unavailable");
+      var msgs = [{ role: "system", content: res.j.system + "\n\nDATA:\n" + res.j.context }];
+      _askHistory.slice(-2).forEach(function (h) {
+        msgs.push({ role: "user", content: h.q }); msgs.push({ role: "assistant", content: h.a });
+      });
+      msgs.push({ role: "user", content: q });
+      return eng.chat.completions.create({ messages: msgs, temperature: 0.2, max_tokens: 220 });
+    }).then(function (reply) {
+      var t = reply && reply.choices && reply.choices[0] && reply.choices[0].message && reply.choices[0].message.content;
+      return (t || "").trim() || "I couldn't put an answer together from the data.";
+    });
+  }
+  function isPrivate() { var c = $("askPrivate"); return !!(c && c.checked); }
+
   function ask(q) {
     q = (q || "").trim();
     if (!q) return;
+    if (isPrivate()) return askOnDevice(q);
     var log = $("askLog"), send = $("askSend");
     // unlock sound on the tap (phones)
     _audio = new Audio(); _audio.play().catch(function () {});
@@ -170,9 +214,34 @@
       .catch(function () { a.textContent = "⚠ Network error"; })
       .finally(function () { send.disabled = false; });
   }
+  function askOnDevice(q) {
+    var log = $("askLog"), send = $("askSend");
+    if (window.speechSynthesis) { try { window.speechSynthesis.cancel(); window.speechSynthesis.speak(new SpeechSynthesisUtterance("")); } catch (e) {} }
+    var row = el("div", "", "");
+    row.style.marginBottom = "8px";
+    row.appendChild(el("div", "muted", "You (🔒 private): " + q));
+    var a = el("div", "", "… thinking on this device");
+    row.appendChild(a);
+    log.insertBefore(row, log.firstChild);
+    send.disabled = true; $("askInput").value = "";
+    askPrivate(q).then(function (ans) {
+      a.textContent = "🔒 " + ans;
+      _askHistory.push({ q: q, a: ans });
+      speakPhone(ans);                                // the phone's voice: the answer stays on the device too
+    }).catch(function (e) { a.textContent = "⚠ " + e.message; })
+      .finally(function () { send.disabled = false; });
+  }
+
   function setupAsk() {
     var f = $("askForm");
     if (!f) return;
+    var pc = $("askPrivate");
+    try { pc.checked = localStorage.getItem("ask_private") === "1"; } catch (e) {}
+    pc.addEventListener("change", function () {
+      try { localStorage.setItem("ask_private", pc.checked ? "1" : "0"); } catch (e) {}
+      if (pc.checked) loadEngine().catch(function (e) { toast(e.message); pc.checked = false; });
+      else $("askPrivStatus").textContent = "";
+    });
     f.addEventListener("submit", function (ev) { ev.preventDefault(); ask($("askInput").value); });
     var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SR) return;                                   // no voice input on this browser: typing only

@@ -101,3 +101,67 @@ def answer(question: str, snapshot: Dict[str, Any], history: Sequence[Dict[str, 
 
 def configured() -> bool:
     return bool(os.getenv("ANTHROPIC_API_KEY", "").strip())
+
+
+# ── Private mode: an open model running IN THE OWNER'S BROWSER (WebLLM) ──────
+# The small on-device models read only ~4,000 tokens, so they get a compact
+# plain-text context instead of the JSON snapshot, and a shorter instruction.
+SYSTEM_SMALL = """You are CryptoStarsSpace, the owner's trading assistant. Answer ONLY from the DATA below. \
+If the DATA does not say, reply that you do not see it in the data. Never invent numbers. \
+Reply in 1 to 3 short spoken sentences, no lists, no symbols: say percent and dollars. \
+Do not tell the owner to buy or sell. TP1 hit means the stop moved to entry (no loss). \
+Distances are how far price still has to move."""
+
+MAX_CONTEXT_CHARS = 6000
+
+
+def _f(v, nd=4):
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        return "?"
+    return f"{x:.{nd}g}"
+
+
+def compact_context(snap: Dict[str, Any]) -> str:
+    """The snapshot as short lines for a small model (capped at MAX_CONTEXT_CHARS)."""
+    L = [f"Now {snap.get('now')}."]
+    st = snap.get("settings") or {}
+    L.append(f"Settings: risk {_f(st.get('risk_usd'))} dollars per trade, daily loss stop {_f(st.get('daily_loss_usd'))} dollars."
+             + (f" New trades blocked: {snap['new_trades_blocked']}." if snap.get("new_trades_blocked") else ""))
+    if snap.get("btc_last_daily_close_change_pct") is not None:
+        L.append(f"Bitcoin last daily close: {_f(snap['btc_last_daily_close_change_pct'], 3)} percent.")
+    picks = snap.get("today_1d_picks") or []
+    if picks:
+        L.append("Today's 1D picks: " + "; ".join(
+            f"{p.get('symbol')} {p.get('direction')} strength {_f(p.get('strength'), 3)}" for p in picks) + ".")
+    pos = snap.get("open_positions") or []
+    L.append(f"Open positions: {len(pos)}.")
+    for p in pos:
+        L.append(f"- {p.get('coin')} {str(p.get('side') or '').upper()}: entry {_f(p.get('entry_px') or p.get('entry'))}, "
+                 f"price {_f(p.get('mark'))}, move {_f(p.get('move_pct'), 3)} percent, open P&L {_f(p.get('open_pnl_usd'), 3)} dollars, "
+                 f"stop {_f(p.get('stop'))} ({_f(abs(float(p['stop_dist_pct'])) if p.get('stop_dist_pct') is not None else None, 3)} percent away), "
+                 f"next target {_f(abs(float(p['next_target_dist_pct'])) if p.get('next_target_dist_pct') is not None else None, 3)} percent away, "
+                 f"TP1 hit {'yes' if p.get('tp1_hit') else 'no'}, held {_f(p.get('held_hours'), 3)} hours.")
+    wait = snap.get("waiting_to_fill") or []
+    if wait:
+        L.append("Waiting to fill: " + "; ".join(f"{w.get('coin')} {w.get('direction')} at {_f(w.get('limit'))}" for w in wait) + ".")
+    closed = (snap.get("recent_closed") or [])[:5]
+    if closed:
+        L.append("Recent closed: " + "; ".join(
+            f"{c.get('coin')} {c.get('direction')} {_f(c.get('pnl_usd'), 3)} dollars ({c.get('reason')})" for c in closed) + ".")
+    rec = snap.get("record") or {}
+    if rec:
+        L.append(f"Record: {rec.get('traded')} filled, {rec.get('closed')} closed, win {rec.get('win_pct')} percent, "
+                 f"P&L {_f(rec.get('pnl_usd'), 4)} dollars.")
+    sk = snap.get("last_run_skipped") or {}
+    if sk:
+        L.append("Last run skipped: " + "; ".join(f"{k} {v}" for k, v in list(sk.items())[:8]) + ".")
+    for sym, c in (snap.get("coins_asked_about") or {}).items():
+        if c.get("error"):
+            L.append(f"{sym}: analysis unavailable.")
+            continue
+        sig = c.get("signal_1d") or {}
+        L.append(f"{sym}: price {_f(c.get('price'))}, 1D signal {sig.get('direction')} strength {_f(sig.get('strength'), 3)}, "
+                 f"patterns: {c.get('pattern_alignment')}.")
+    return "\n".join(L)[:MAX_CONTEXT_CHARS]

@@ -92,3 +92,38 @@ def test_haiku_is_called_without_fallbacks(monkeypatch):
     c = FakeClient()
     aa.answer("q", {}, client=c)
     assert c.seen["model"] == "claude-haiku-5-5" and "fallbacks" not in c.seen and "betas" not in c.seen
+
+
+SNAP = {"now": "2026-12-09 10:00 UTC", "settings": {"risk_usd": 11, "daily_loss_usd": 33},
+        "btc_last_daily_close_change_pct": -1.23,
+        "today_1d_picks": [{"symbol": "LINK", "direction": "SHORT", "strength": 70}],
+        "open_positions": [{"coin": "TAO", "side": "short", "entry": 149.98, "mark": 148.1, "move_pct": 1.25,
+                            "open_pnl_usd": 0.15, "stop": 149.98, "stop_dist_pct": 1.24, "next_target_dist_pct": -10.8,
+                            "tp1_hit": False, "held_hours": 2.0}],
+        "recent_closed": [], "record": {"traded": 10, "closed": 0, "win_pct": None, "pnl_usd": 0},
+        "last_run_skipped": {"QNT": "NOT_ON_HYPERLIQUID"},
+        "coins_asked_about": {"TAO": {"price": 148.1, "signal_1d": {"direction": "SHORT", "strength": 66},
+                                      "pattern_alignment": "Lower timeframes only: down"}}}
+
+
+def test_compact_context_for_the_small_model():
+    t = aa.compact_context(SNAP)
+    assert "risk 11 dollars per trade" in t and "Bitcoin last daily close: -1.23 percent." in t
+    assert "LINK SHORT strength 70" in t
+    assert "- TAO SHORT: entry 150, price 148.1" in t and "(1.24 percent away)" in t and "next target 10.8 percent away" in t
+    assert "Last run skipped: QNT NOT_ON_HYPERLIQUID." in t
+    assert "TAO: price 148.1, 1D signal SHORT strength 66, patterns: Lower timeframes only: down." in t
+    big = dict(SNAP, open_positions=SNAP["open_positions"] * 200)
+    assert len(aa.compact_context(big)) == aa.MAX_CONTEXT_CHARS
+
+
+def test_context_endpoint_calls_no_ai(monkeypatch):
+    import app as appmod
+    c = appmod.app.test_client()
+    assert c.get("/api/ask/context?q=x").status_code in (401, 403)
+    book = {"net": "mainnet", "address": "", "key": "", "tag": "t", "kv": "k", "conf": {}, "gate": {}}
+    monkeypatch.setattr(appmod, "_book_for_request", lambda net: (book, None))
+    monkeypatch.setattr(appmod, "_ask_snapshot", lambda b, q: SNAP)
+    monkeypatch.setattr(aa, "answer", lambda *a, **k: (_ for _ in ()).throw(AssertionError("no cloud AI here")))
+    d = c.get("/api/ask/context?q=how%20is%20tao").json
+    assert d["system"] == aa.SYSTEM_SMALL and "TAO SHORT" in d["context"]
