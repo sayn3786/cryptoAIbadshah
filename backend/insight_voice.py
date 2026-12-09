@@ -65,6 +65,16 @@ def close_text(picks: Sequence[Dict], btc_change_pct: Optional[float], day_label
     return " ".join(parts)
 
 
+def tp1_hit(p: Dict, r: Dict) -> bool:
+    """The live position is smaller than what filled AND TP1's own order is gone
+    (a partly filled ENTRY is smaller too, but its TP1 still rests)."""
+    size0, now = float(r.get("size") or 0), abs(float(p.get("size") or 0))
+    tps = [float(t) for t in (r.get("tps") or []) if t]
+    live = [float(t) for t in (p.get("tp_all_px") or []) if t]
+    tp1_live = bool(tps) and any(abs(t - tps[0]) / tps[0] < 0.002 for t in live)
+    return bool(size0 and now and now < size0 * 0.97 and not tp1_live)
+
+
 def book_text(positions: Sequence[Dict], book: Sequence[Dict], blocked: Optional[str] = None) -> str:
     if not positions:
         return "Your live book has no open trades right now."
@@ -75,15 +85,8 @@ def book_text(positions: Sequence[Dict], book: Sequence[Dict], blocked: Optional
     pnl = sum(float(p.get("unrealized_pnl_usd") or 0) for p in positions)
     parts = [f"Your live book has {len(positions)} open trades, {desc}. Open profit and loss is {_usd(pnl)}."]
     by_coin = {str(r.get("coin") or "").upper(): r for r in book if r.get("state") == "open"}
-    hit = []
-    for p in positions:
-        r = by_coin.get(str(p.get("coin") or "").upper()) or {}
-        size0, now = float(r.get("size") or 0), abs(float(p.get("size") or 0))
-        tps = [float(t) for t in (r.get("tps") or []) if t]
-        live = [float(t) for t in (p.get("tp_all_px") or []) if t]
-        tp1_live = bool(tps) and any(abs(t - tps[0]) / tps[0] < 0.002 for t in live)
-        if size0 and now and now < size0 * 0.97 and not tp1_live:
-            hit.append(_n(p.get("coin")))
+    hit = [_n(p.get("coin")) for p in positions
+           if tp1_hit(p, by_coin.get(str(p.get("coin") or "").upper()) or {})]
     if hit:
         parts.append(f"T P 1 has been hit on {', '.join(hit)}, so those stops sit at entry.")
     near_tp = [p for p in positions if p.get("tp_dist_pct") is not None]

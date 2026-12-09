@@ -143,6 +143,20 @@
     </div>
 
     <div id="listenText" class="banner" style="display:none"></div>
+    <div class="card" id="askCard">
+      <div class="small muted" style="margin-bottom:6px">💬 Ask CryptoStarsSpace - answered from your live data, read aloud</div>
+      <form id="askForm" style="display:flex;gap:6px;align-items:center">
+        <input id="askInput" type="text" maxlength="500" autocomplete="off"
+               placeholder="e.g. How is my LINK trade doing?" style="flex:1;min-width:0" />
+        <button class="btn sm" id="askMic" type="button" title="Speak your question" style="display:none">🎤</button>
+        <button class="btn sm" id="askSend" type="submit">Ask</button>
+      </form>
+      <label class="small" style="display:flex;gap:6px;align-items:center;margin-top:6px">
+        <input type="checkbox" id="askPrivate" /> 🔒 Private mode: free open model running on this device (your data stays here)
+      </label>
+      <div id="askPrivStatus" class="small muted"></div>
+      <div id="askLog" class="small" style="margin-top:8px"></div>
+    </div>
     <div id="banner" class="banner off"></div>
     <div id="warn" class="banner stop"></div>
 
@@ -226,6 +240,6 @@
   </div>
 </div>
 <div id="toast"></div>
-<script src="/dashboard/js/mainnet.js?v=15"></script>
+<script src="/dashboard/js/mainnet.js?v=17"></script>
 </body>
 </html>
