@@ -7650,6 +7650,56 @@ def api_hl_1d_account():
     return jsonify({"ok": True, "connection": {**row, "can_store_keys": _hb.can_store_keys()}})
 
 
+@app.get("/api/insight")
+def api_insight():
+    """The Listen button (owner, Dec 9 2026): a spoken summary of the latest
+    daily close and the live 1D book, made when asked (insight_voice).
+    ?audio=1 returns MP3 from ElevenLabs when configured; otherwise JSON
+    {text, tts: "phone"} for the page to speak with the phone's own voice.
+    Same access as the live book. Read-only."""
+    b, err = _book_for_request("mainnet")
+    if err:
+        return err
+    import hl_1d as _h1
+    import hl_account as _ha
+    import insight_voice as _iv
+    now = datetime.now(timezone.utc)
+    now_ms = int(now.timestamp() * 1000)
+    picks, btc_chg, positions, book, blocked = [], None, [], [], None
+    try:
+        picks = list((_close_load(close_publish.close_key(now), close_publish.DAILY) or {}).get("recs") or [])
+    except Exception:
+        pass
+    try:
+        c, why = _fetch_alert_candles("BTC", "1D", limit=3)
+        if c and not why:
+            last = c[-1]
+            btc_chg = (float(last["close"]) - float(last["open"])) / float(last["open"]) * 100
+    except Exception:
+        pass
+    try:
+        book_map = _kv_book(b["kv"])
+        book = list(book_map.values())
+        blocked = _h1.new_trades_block(book_map, now_ms, net=b["net"], paused=_book_paused(b), conf=b["conf"])
+    except Exception:
+        pass
+    try:
+        if b["address"]:
+            with _ha.using(b["address"], b["key"] or "", b["tag"]):
+                positions = _ha.positions_detail(env=b["net"], days=1).get("positions") or []
+    except Exception:
+        pass
+    text = _iv.script(_iv.close_text(picks, btc_chg, now.strftime("%-d %B")),
+                      _iv.book_text(positions, book, blocked))
+    if request.args.get("audio") in ("1", "true") and _iv.tts_configured():
+        try:
+            return Response(_iv.tts(text), mimetype="audio/mpeg",
+                            headers={"Cache-Control": "no-store", "X-Insight-Text": "1"})
+        except Exception:
+            app.logger.warning("insight tts failed")
+    return jsonify({"text": text, "tts": "elevenlabs" if _iv.tts_configured() else "phone"})
+
+
 @app.get("/api/hl/1d/live")
 def api_hl_1d_live():
     """The book's account on Hyperliquid right now (?net=): balance, open
