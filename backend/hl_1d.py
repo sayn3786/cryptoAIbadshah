@@ -335,7 +335,7 @@ def step(book: Dict[str, Dict[str, Any]], picks: List[Dict[str, Any]], *, io: An
             o = io.order(r["cloid"])
             if o and o.get("status") == "filled" or coin in positions:
                 r.update(state="open", filled_ms=now_ms)
-                _add_tps(r, io, table, out)
+                _add_tps(r, io, table, out, _live_size(r, positions))
                 out["filled"].append(r)
             elif now_ms - r["placed_ms"] >= FILL_MS or (st and st not in WORKING):
                 try:
@@ -354,7 +354,11 @@ def step(book: Dict[str, Dict[str, Any]], picks: List[Dict[str, Any]], *, io: An
             io.cancel_exits(coin)
             out["closed"].append(r)
             continue
-        _repair_tps(r, io, table, out)
+        try:
+            if r.get("size"):
+                _repair_tps(r, io, table, out, _live_size(r, positions), now_ms)
+        except Exception as exc:                         # noqa: BLE001 - never blocks the exits below
+            out["errors"].append({"coin": coin, "step": "tp repair", "error": type(exc).__name__})
         why = None
         if now_ms - (r.get("filled_ms") or r["placed_ms"]) >= HOLD_MS:
             why = "held 7 days (the time limit) - closed at market"
@@ -467,14 +471,15 @@ def tp_plan(size: float, tps: List[float], dec: int, round_sz) -> List[tuple]:
     return []
 
 
-def _add_tps(r: Dict[str, Any], io: Any, table: Dict[str, Any], out: Dict[str, Any]) -> None:
-    """TP1 (and TP2) as reduce-only limits, split by tp_plan (TP3, attached at
-    the entry, closes what is left)."""
+def _add_tps(r: Dict[str, Any], io: Any, table: Dict[str, Any], out: Dict[str, Any],
+             size: Optional[float] = None) -> None:
+    """TP1 (and TP2) as reduce-only limits, split by tp_plan on the position
+    actually held (TP3, attached at the entry, closes what is left)."""
     tps = r.get("tps") or []
     if len(tps) < 2:
         r["tps_ok"] = True
         return
-    plan = tp_plan(r["size"], tps, int(r.get("sz_decimals") or 0), io.round_sz)
+    plan = tp_plan(size or r["size"], tps, int(r.get("sz_decimals") or 0), io.round_sz)
     r["tp_split"] = len(plan) + 1
     exit_buy = r["direction"] != "LONG"
     ok_all = True
@@ -484,52 +489,89 @@ def _add_tps(r: Dict[str, Any], io: Any, table: Dict[str, Any], out: Dict[str, A
             if not ok:
                 ok_all = False
                 out["errors"].append({"coin": r["coin"], "step": f"tp{i}", "error": str(detail)[:120]})
+                _note_err(r, f"tp{i}", detail)
         except Exception as exc:                         # noqa: BLE001
             ok_all = False
             out["errors"].append({"coin": r["coin"], "step": f"tp{i}", "error": type(exc).__name__})
+            _note_err(r, f"tp{i}", type(exc).__name__)
     r["tps_ok"] = ok_all
 
 
 LIVE_ORDER = ("open", "filled", "triggered")
+RETRY_MAX, RETRY_GAP_MS = 3, 30 * 60_000
 
 
-def _repair_tps(r: Dict[str, Any], io: Any, table: Dict[str, Any], out: Dict[str, Any]) -> None:
-    """Each resting target the trade should have (tp_plan on its size) that
-    Hyperliquid never accepted - unknown, or kept as REJECTED / cancelled (e.g.
-    minTradeNtlRejected under the $10 minimum) - is placed once more under a
-    fresh order id (intent "tp<i>b"). An order that is open, filled or
-    triggered is left alone; a failed lookup waits for the next pass. The
-    break-even move goes by the position's partial fills, not by order ids."""
-    if (r.get("tps_ok") and "tp_retry" in r) or len(r.get("tps") or []) < 2:
-        return                                          # (no "tp_retry" yet: checked by this rule once)
-    plan = tp_plan(r["size"], r["tps"], int(r.get("sz_decimals") or 0), io.round_sz)
+def _live_size(r: Dict[str, Any], positions: Optional[Dict[str, Any]]) -> float:
+    """The position Hyperliquid actually holds (a limit entry can fill only in
+    part); the book's planned size when unknown."""
+    p = (positions or {}).get(str(r.get("coin") or "").upper()) or {}
+    try:
+        live = abs(float(p.get("size") or p.get("szi") or 0))
+    except (TypeError, ValueError):
+        live = 0.0
+    planned = float(r.get("size") or 0)
+    if not planned:
+        return live
+    return min(planned, live) if live > 0 else planned
+
+
+def _note_err(r: Dict[str, Any], step: str, err: str, now_ms: Optional[int] = None) -> None:
+    errs = list(r.get("tp_errors") or [])[-2:]
+    errs.append({"step": step, "error": str(err)[:120], "ms": now_ms})
+    r["tp_errors"] = errs
+
+
+def _repair_tps(r: Dict[str, Any], io: Any, table: Dict[str, Any], out: Dict[str, Any],
+                size: Optional[float] = None, now_ms: Optional[int] = None) -> None:
+    """Each resting target the trade should have (tp_plan on the position
+    actually held) that Hyperliquid never accepted - unknown, or kept as
+    REJECTED / cancelled (e.g. under the $10 minimum, or sized for a fuller
+    entry than filled) - is placed again under a fresh order id ("tp<i>b",
+    "tp<i>c", "tp<i>d"): up to RETRY_MAX tries per target, RETRY_GAP_MS apart.
+    An order that is open, filled or triggered is left alone; a failed lookup
+    waits for the next pass. Each failure is kept on the record (tp_errors).
+    The break-even move goes by the position's fills, not by order ids."""
+    if (r.get("tps_ok") and "tp_tries" in r) or len(r.get("tps") or []) < 2:
+        return                                          # (no "tp_tries" yet: checked by this rule once)
+    now = int(now_ms or 0)
+    if r.get("tp_retry_ms") and now - int(r["tp_retry_ms"]) < RETRY_GAP_MS:
+        return
+    plan = tp_plan(size or r["size"], r["tps"], int(r.get("sz_decimals") or 0), io.round_sz)
     exit_buy = r["direction"] != "LONG"
-    tried = set(r.get("tp_retry") or [])
-    done = True
+    tries = {str(k): int(v) for k, v in (r.get("tp_tries") or {}).items()}
+    suffix = "bcd"
+    done, sent = True, False
     for i, px, sz in plan:
         st = []
-        for intent in (f"tp{i}", f"tp{i}b"):
+        for intent in [f"tp{i}"] + [f"tp{i}{c}" for c in suffix]:
             o = io.order(io.cloid(r["signal_id"], intent))
             if o is None:
                 return                                  # lookup failed: next pass
             st.append(o.get("status") if o.get("known") else None)
         if any(x in LIVE_ORDER for x in st):
             continue
-        if i in tried:
-            continue                                    # one retry per target, never a loop
-        tried.add(i)
+        n = tries.get(str(i), 0)
+        if n >= RETRY_MAX:
+            continue                                    # gave up on this one: it stays in tp_errors
+        done = False
+        tries[str(i)] = n + 1
+        sent = True
         try:
-            ok, detail = io.accepted(io.tp(r["coin"], exit_buy, sz, px, io.cloid(r["signal_id"], f"tp{i}b")))
+            ok, detail = io.accepted(io.tp(r["coin"], exit_buy, sz, px,
+                                           io.cloid(r["signal_id"], f"tp{i}{suffix[n]}")))
             if ok:
                 out.setdefault("repaired", []).append(f"{r['coin']} TP{i}")
             else:
-                done = False
                 out["errors"].append({"coin": r["coin"], "step": f"tp{i} retry", "error": str(detail)[:120]})
+                _note_err(r, f"tp{i} retry {n + 1}", detail, now_ms)
         except Exception as exc:                        # noqa: BLE001
-            done = False
             out["errors"].append({"coin": r["coin"], "step": f"tp{i} retry", "error": type(exc).__name__})
-    r["tp_retry"] = sorted(tried)
+            _note_err(r, f"tp{i} retry {n + 1}", type(exc).__name__, now_ms)
+    r["tp_tries"] = tries
+    r["tp_retry"] = sorted(int(k) for k in tries)
     r["tp_split"] = len(plan) + 1
+    if sent:
+        r["tp_retry_ms"] = now
     r["tps_ok"] = done
 
 

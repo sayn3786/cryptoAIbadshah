@@ -41,6 +41,17 @@ def _pf(rows: List[Dict]) -> str:
     return f"{w / l:.2f}" if l > 0 else ("∞" if w > 0 else "-")
 
 
+def _tp_note(r: Dict) -> str:
+    """How the targets were split, and the last target error Hyperliquid gave (if any)."""
+    split = {3: "thirds", 2: "half at TP1", 1: "final target only"}.get(r.get("tp_split"))
+    errs = r.get("tp_errors") or []
+    out = f" · targets: {split}" if split else ""
+    if errs:
+        e = errs[-1]
+        out += f" · TP error ({e.get('step')}): {e.get('error')}"
+    return out
+
+
 def render_telegram(d: Dict) -> str:
     rows = d.get("trades") or []
     rec, s = d.get("record") or {}, d.get("summary") or {}
@@ -104,7 +115,7 @@ def render_telegram(d: Dict) -> str:
     if opened:
         L += ["", "Open:"] + [f"  {r.get('coin')} {r.get('direction')} from {_d(r.get('filled_ms'))} · entry "
                               f"{r.get('fill_px') or r.get('entry')} · stop {r.get('sl')} · ${r.get('notional_usd')} "
-                              f"notional, risk ${r.get('risk_usd')}" for r in opened]
+                              f"notional, risk ${r.get('risk_usd')}" + _tp_note(r) for r in opened]
     if pending:
         L += ["", "Waiting to fill: " + ", ".join(f"{r.get('coin')} {r.get('direction')}" for r in pending)]
     if unfilled:

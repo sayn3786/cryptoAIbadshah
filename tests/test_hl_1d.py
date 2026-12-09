@@ -328,20 +328,46 @@ def _open_rec(**kw):
                    "entry": 100, "sl": 95, **kw}}
 
 
-def test_repair_replaces_rejected_or_unknown_targets_once_under_a_new_id():
-    io = FakeIO(positions=[{"coin": "SOL"}], orders={
-        "s1:tp1": {"known": True, "status": "open"},
-        "s1:tp1b": {"known": False},
-        "s1:tp2": {"known": True, "status": "minTradeNtlRejected"},
-        "s1:tp2b": {"known": False}})
+def _orders(**st):
+    """FakeIO order map: every tp id unknown unless given."""
+    out = {f"s1:tp{i}{c}": {"known": False} for i in (1, 2) for c in ("", "b", "c", "d")}
+    out.update({f"s1:{k}": v for k, v in st.items()})
+    return out
+
+
+def test_repair_replaces_a_rejected_target_under_a_new_id():
+    io = FakeIO(positions=[{"coin": "SOL", "size": 2.0}],
+                orders=_orders(tp1={"known": True, "status": "open"},
+                               tp2={"known": True, "status": "minTradeNtlRejected"}))
     book = _open_rec()
     out = h.step(book, [], io=io, now_ms=H, conf=CONF)
-    tps = [c for c in io.calls if c[0] == "tp"]
-    assert tps == [("tp", "SOL", False, 0.67, 110)]                   # only the rejected TP2
-    assert out["repaired"] == ["SOL TP2"] and book["s1"]["tps_ok"] and book["s1"]["tp_retry"] == [2]
-    io.calls.clear()
-    h.step(book, [], io=io, now_ms=2 * H, conf=CONF)
-    assert not [c for c in io.calls if c[0] == "tp"]                  # done
+    assert [c for c in io.calls if c[0] == "tp"] == [("tp", "SOL", False, 0.67, 110)]   # only TP2
+    assert out["repaired"] == ["SOL TP2"] and book["s1"]["tp_tries"] == {"2": 1}
+
+
+def test_repair_retries_up_to_three_times_30_minutes_apart_and_keeps_the_error():
+    class Rej(FakeIO):
+        @staticmethod
+        def accepted(resp):
+            return False, "Reduce only order would increase position"
+    io = Rej(positions=[{"coin": "SOL", "size": 2.0}], orders=_orders(tp1={"known": True, "status": "open"}))
+    book = _open_rec()
+    sent = []
+    for k, t in enumerate((H, H + 60_000, H + 31 * 60_000, H + 62 * 60_000, H + 93 * 60_000)):
+        io.calls.clear()
+        h.step(book, [], io=io, now_ms=t, conf=CONF)
+        sent.append(len([c for c in io.calls if c[0] == "tp"]))
+    assert sent == [1, 0, 1, 1, 0]                       # 3 tries, spaced, then it stops
+    r = book["s1"]
+    assert r["tp_tries"] == {"2": 3} and "would increase position" in r["tp_errors"][-1]["error"]
+
+
+def test_targets_are_sized_from_the_position_actually_held():
+    # the entry filled 1.2 of 2.0 (a partly filled limit): thirds of 1.2, not of 2.0
+    io = FakeIO(positions=[{"coin": "SOL", "size": 1.2}], orders=_orders())
+    book = _open_rec()
+    h.step(book, [], io=io, now_ms=H, conf=CONF)
+    assert [c[3] for c in io.calls if c[0] == "tp"] == [0.4, 0.4]
 
 
 def test_repair_waits_on_a_failed_lookup_and_leaves_live_orders():
@@ -349,17 +375,16 @@ def test_repair_waits_on_a_failed_lookup_and_leaves_live_orders():
     book = _open_rec()
     h.step(book, [], io=io, now_ms=H, conf=CONF)
     assert not [c for c in io.calls if c[0] == "tp"] and not book["s1"].get("tps_ok")
-    io = FakeIO(positions=[{"coin": "SOL"}], orders={
-        "s1:tp1": {"known": True, "status": "filled"}, "s1:tp1b": {"known": False},
-        "s1:tp2": {"known": True, "status": "open"}, "s1:tp2b": {"known": False}})
+    io = FakeIO(positions=[{"coin": "SOL"}], orders=_orders(tp1={"known": True, "status": "filled"},
+                                                         tp2={"known": True, "status": "open"}))
     h.step(book, [], io=io, now_ms=H, conf=CONF)
     assert not [c for c in io.calls if c[0] == "tp"] and book["s1"]["tps_ok"]
 
 
-def test_records_marked_done_by_the_old_check_are_rechecked_once():
-    io = FakeIO(positions=[{"coin": "SOL"}], orders={
-        "s1:tp1": {"known": True, "status": "minTradeNtlRejected"}, "s1:tp1b": {"known": False},
-        "s1:tp2": {"known": True, "status": "open"}, "s1:tp2b": {"known": False}})
-    book = _open_rec(tps_ok=True)                                     # set by the Dec 7 first repair
+def test_records_checked_by_older_rules_are_rechecked_once():
+    io = FakeIO(positions=[{"coin": "SOL", "size": 2.0}],
+                orders=_orders(tp1={"known": True, "status": "minTradeNtlRejected"},
+                               tp2={"known": True, "status": "open"}))
+    book = _open_rec(tps_ok=True, tp_retry=[1])                        # marked done by the Dec 7 rule
     h.step(book, [], io=io, now_ms=H, conf=CONF)
     assert [c for c in io.calls if c[0] == "tp"] == [("tp", "SOL", False, 0.67, 105)]
