@@ -7763,6 +7763,8 @@ def api_hl_1d_check():
             io.place = lambda coin, is_buy, size, px, sl, tp, cl, lev: sent.append(coin) or {"state": "resting"}
             io.tp = io.cancel = io.close = lambda *a, **k: {"status": "ok"}
             io.cancel_exits = lambda coin: None
+            io.claim = lambda sid: True                  # never take the real once-only claim in a dry run
+            io.release = lambda sid: None
             conf = b["conf"]
             cap = _h1.test_cap(book)["cap"] if g["mode"] == "test" else None
             block = _h1.new_trades_block(book, now_ms, net=net, paused=False, conf=conf)
