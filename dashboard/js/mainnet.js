@@ -86,6 +86,48 @@
              status: status, cls: tp1Hit ? "pos" : "muted" };
   }
 
+  // ── Listen (insight_voice): the latest close + the live book, spoken on demand ──
+  var _audio = null;
+  function speakPhone(text) {
+    if (!window.speechSynthesis) { toast("This browser cannot speak - the text is shown above."); return; }
+    window.speechSynthesis.cancel();
+    var u = new SpeechSynthesisUtterance(text);
+    u.lang = "en-US"; u.rate = 1.0;
+    var v = (window.speechSynthesis.getVoices() || []).filter(function (x) { return /^en/i.test(x.lang); });
+    if (v.length) u.voice = v[0];
+    window.speechSynthesis.speak(u);
+  }
+  function listen() {
+    var btn = $("listen"), cap = $("listenText");
+    if (_audio && !_audio.paused) { _audio.pause(); btn.textContent = "🔊 Listen"; return; }
+    if (window.speechSynthesis && window.speechSynthesis.speaking) {
+      window.speechSynthesis.cancel(); btn.textContent = "🔊 Listen"; return;
+    }
+    btn.disabled = true; btn.textContent = "… preparing";
+    // phones only allow sound started by a tap: unlock the player and the voice NOW
+    _audio = new Audio();
+    _audio.play().catch(function () {});
+    if (window.speechSynthesis) { try { window.speechSynthesis.speak(new SpeechSynthesisUtterance("")); } catch (e) {} }
+    // the words first (captions + the phone-voice fallback), then the natural voice if set up
+    get("/api/insight").then(function (res) {
+      var text = res.j && res.j.text;
+      if (!res.ok || !text) throw new Error((res.j && res.j.error) || "unavailable");
+      cap.textContent = "🔊 " + text; cap.style.display = "";
+      if (res.j.tts !== "elevenlabs") { speakPhone(text); return null; }
+      return fetch("/api/insight?audio=1", { credentials: "same-origin" }).then(function (r) {
+        var ct = r.headers.get("content-type") || "";
+        if (!r.ok || ct.indexOf("audio") !== 0) { speakPhone(text); return null; }
+        return r.blob().then(function (b) {
+          _audio.src = URL.createObjectURL(b);
+          _audio.onended = function () { btn.textContent = "🔊 Listen"; };
+          return _audio.play().then(function () { btn.textContent = "⏹ Stop"; })
+            .catch(function () { speakPhone(text); });
+        });
+      });
+    }).catch(function (e) { toast("Listen: " + e.message); })
+      .finally(function () { btn.disabled = false; if (btn.textContent === "… preparing") btn.textContent = "🔊 Listen"; });
+  }
+
   function table(host, cols, rows, emptyMsg) {
     clear(host);
     if (!rows.length) { host.appendChild(el("div", "empty", emptyMsg)); return; }
@@ -122,6 +164,7 @@
         show(u && u.username ? "gate" : "login");
       }).catch(function () { show("login"); });
   }
+  if ($("listen")) $("listen").addEventListener("click", listen);
   $("loginForm").addEventListener("submit", function (ev) {
     ev.preventDefault();
     $("loginErr").textContent = "";
