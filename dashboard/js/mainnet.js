@@ -55,6 +55,34 @@
   }
 
   // table(cols, rows): cols = [{h, r?, txt?}], rows = arrays of cells (string | Node | {v, cls})
+  // How far the next target and the stop are from the mark (in the trade's own
+  // direction), and whether TP1 has filled: the live position is smaller than
+  // the book's filled size (TP1 closed part of it). Display only.
+  function progress(p, r) {
+    var mark = num(p.mark_px), entry = num(p.entry_px), sl = num(p.sl_px);
+    var isLong = String(p.side || r.direction || "").toLowerCase().indexOf("long") === 0;
+    var away = function (t) { return mark && t != null ? (isLong ? (t - mark) : (mark - t)) / mark * 100 : null; };
+    var size0 = num(r.size), sizeNow = num(p.size);
+    var tp1Hit = !!(size0 && sizeNow && sizeNow < size0 * 0.97);
+    var book = (r.tps || []).map(num).filter(function (t) { return t; });
+    var live = (p.tp_all_px || []).map(num).filter(function (t) { return t; });
+    var ahead = (live.length ? live : book).filter(function (t) { return away(t) > 0; })
+      .sort(function (a, b) { return away(a) - away(b); });
+    var nxt = ahead[0], label = "TP";
+    if (nxt != null && book.length) {
+      var k = 0, best = Infinity;
+      book.forEach(function (t, i) { var d = Math.abs(t - nxt); if (d < best) { best = d; k = i; } });
+      label = "TP" + (k + 1);
+    }
+    var stopAway = sl != null && mark ? (isLong ? (mark - sl) : (sl - mark)) / mark * 100 : null;
+    var atEntry = sl != null && entry && Math.abs(sl - entry) / entry < 0.003;
+    var status = tp1Hit ? (atEntry ? "✅ TP1 hit · stop at entry (no loss)" : "✅ TP1 hit · stop moving to entry")
+                        : "working toward TP1";
+    return { next: nxt == null ? "—" : { v: label + " · " + away(nxt).toFixed(2) + "%", cls: "pos" },
+             stop: stopAway == null ? "—" : { v: stopAway.toFixed(2) + "%", cls: stopAway < 2 ? "neg" : "" },
+             status: status, cls: tp1Hit ? "pos" : "muted" };
+  }
+
   function table(host, cols, rows, emptyMsg) {
     clear(host);
     if (!rows.length) { host.appendChild(el("div", "empty", emptyMsg)); return; }
@@ -291,13 +319,16 @@
       btn.addEventListener("click", function () { closePos(p.coin); });
       var tps = (p.tp_all_px && p.tp_all_px.length ? p.tp_all_px : r.tps || []).map(px).join(" / ");
       var heldMs = r.filled_ms ? Date.now() - r.filled_ms : null;
+      var pr = progress(p, r);
       return [p.coin, side(p.side), px(p.entry_px), px(p.mark_px), { v: pct(p.move_pct, true), cls: sc(p.move_pct) },
         usd(p.position_value_usd), (p.leverage || "—") + "×", { v: usd(p.unrealized_pnl_usd, true), cls: sc(p.unrealized_pnl_usd) },
+        pr.next, pr.stop, { v: pr.status, cls: pr.cls },
         p.sl_px != null ? px(p.sl_px) : { v: "NO STOP", cls: "neg" }, tps || "—", px(p.liquidation_px),
         r.filled_ms ? when(r.filled_ms) : "—", dur(heldMs), btn];
     });
     table($("openTbl"), [{ h: "Coin" }, { h: "Side" }, { h: "Entry", r: 1 }, { h: "Mark", r: 1 }, { h: "Move", r: 1 },
-      { h: "Size", r: 1 }, { h: "Lev", r: 1 }, { h: "Open P&L", r: 1 }, { h: "Stop", r: 1 }, { h: "Targets" },
+      { h: "Size", r: 1 }, { h: "Lev", r: 1 }, { h: "Open P&L", r: 1 }, { h: "To target", r: 1 }, { h: "To stop", r: 1 },
+      { h: "Status", txt: 1 }, { h: "Stop", r: 1 }, { h: "Targets" },
       { h: "Liq.", r: 1 }, { h: "Opened" }, { h: "Held", r: 1 }, { h: "" }], openRows,
       live.configured === false ? "No account set for this book." : live.error ? live.error : "No open positions.");
 
