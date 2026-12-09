@@ -165,6 +165,13 @@ def plan(positions: List[Dict[str, Any]], orders: List[Dict[str, Any]],
             continue
         stops_by_coin.setdefault(str(o.get("coin")), []).append(o)
 
+    # Coins with a resting ENTRY (a limit open, neither trigger nor reduce-only):
+    # the position there may be a PARTIAL fill, smaller than the stop attached to
+    # the whole order - that is not TP1 (TAO, Dec 9 2026: a partly filled entry
+    # had its stop moved to entry).
+    entry_resting = {str(o.get("coin")) for o in orders or []
+                     if isinstance(o, dict) and not o.get("isTrigger") and not o.get("reduceOnly")}
+
     actions = []
     for p in positions or []:
         coin, side = p.get("coin"), p.get("side")
@@ -191,8 +198,8 @@ def plan(positions: List[Dict[str, Any]], orders: List[Dict[str, Any]],
         others = [o for o in stops if o not in at_entry]
         biggest = max((_num(o.get("sz")) or 0) for o in stops)
         step = 10 ** -max(0, sz_dec)
-        partial = (biggest > size + step / 2           # position shrank below its stop
-                   or partially_closed(coin, fills))
+        shrank = biggest > size + step / 2 and str(coin) not in entry_resting
+        partial = shrank or partially_closed(coin, fills)  # position shrank below its stop / a close fill
 
         if at_entry:
             if others:
