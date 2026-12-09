@@ -18,6 +18,8 @@ trade's favour (and TP1 not hit):
   M   then the stop moves to -0.5R (if price is already past -0.5R, the trade
       closes at that hour's close)
   C   then the trade closes at that hour's close
+  M72 / C72   the same at 72 hours (added Dec 9 2026 AFTER the 48h result -
+      a follow-up, so read a pass with extra care)
 Halves: OLDER / RECENT signals.
 
 A CUT IS ADOPTED only if, in BOTH halves: its average R per trade is >= A's
@@ -47,7 +49,7 @@ import tp_ladder_test as tl
 
 DAY_MS = bt.DAY_MS
 CHECK_H, PROGRESS_R, CUT_R = 48, 0.3, 0.5
-VARIANTS = ("A", "M", "C")
+VARIANTS = ("A", "M", "C", "M72", "C72")
 LOSS_GAP, MIN_T = 0.10, 2.0
 
 
@@ -85,9 +87,10 @@ def walk(direction: str, entry: float, stop: float, tps: Sequence[float], bars: 
             return done("target", k)
         if now and hits >= 1:
             cur = entry
-        if variant != "A" and k + 1 == CHECK_H and hits == 0 and best < PROGRESS_R:
+        check_h = 72 if variant.endswith("72") else CHECK_H
+        if variant != "A" and k + 1 == check_h and hits == 0 and best < PROGRESS_R:
             cut = True
-            if variant == "C":
+            if variant.startswith("C"):
                 banked += left * sgn * (cl - entry)
                 return done("cut", k)
             half = entry - sgn * CUT_R * risk
@@ -193,7 +196,8 @@ def dry_run(n: int = 20) -> Dict:
 
 
 NAMES = {"A": "A · as now", "M": "M · no +0.3R in 48h → stop to -0.5R",
-         "C": "C · no +0.3R in 48h → close"}
+         "C": "C · no +0.3R in 48h → close", "M72": "M72 · no +0.3R in 72h → stop to -0.5R",
+         "C72": "C72 · no +0.3R in 72h → close"}
 
 
 def _s(st: Dict) -> str:
@@ -205,10 +209,10 @@ def _s(st: Dict) -> str:
 
 
 def render_telegram(res: Dict) -> str:
-    L = ["✂️ Cut a 1D trade that has not worked after 48h? (pre-registered, 1H candles)",
+    L = ["✂️ Cut a 1D trade that has not worked after 48h / 72h? (pre-registered; 72h is a follow-up)",
          f"1D 62+ engine trades: {res['n']}, {len(res['coins'])} coins from {bt._d(res['from'])} · as live: engine "
          f"levels, thirds, stop to entry after TP1, 7 days max, costs · 'not worked' = no +{PROGRESS_R:g}R and no TP1 "
-         f"by {CHECK_H}h after the fill · halves split {bt._d(res['split'])}"]
+         f"by 48h / 72h after the fill · halves split {bt._d(res['split'])}"]
     if not res["halves"]:
         return "\n".join(L + ["no trades"])
     L.append("")

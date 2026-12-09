@@ -48,3 +48,9 @@ def test_small_run_renders():
     import tp_ladder_test as tl
     res = t.run(tl.simulate(1, coins=4, days=400), {}, log=lambda m: None, signal_fn=tl.random_signal(1))
     assert res["n"] > 0 and "full losses" in t.render_telegram(res)
+
+
+def test_72h_variant_waits_longer():
+    bars = _life([_b(97, 101, 98)] * 60 + [_b(97, 101, 98)] * 30)
+    assert t.walk("LONG", 100, 90, TPS, bars, "C")["hours"] == 48
+    assert t.walk("LONG", 100, 90, TPS, bars, "C72")["hours"] == 72
