@@ -279,3 +279,13 @@ def test_a_real_close_fill_still_counts_while_an_entry_rests():
              {"coin": "FET", "dir": "Close Long", "time": 2000}]
     [a] = hm.plan([_pos(20)], orders, {"FET": "0.67"}, TABLE, fills)
     assert a["action"] == "move_stop"
+
+
+def test_a_fast_drop_half_close_is_not_tp1():
+    # the 1D book halved FET on a fast drop at t=2000: smaller than its stop, a close fill - but not TP1
+    orders = [_stop(40, 0.55, oid=7), _tp(13, 0.66, 3)]
+    fills = [{"coin": "FET", "dir": "Open Long", "time": 1000}, {"coin": "FET", "dir": "Close Long", "time": 2000}]
+    assert hm.plan([_pos(20)], orders, {"FET": "0.58"}, TABLE, fills, shocks={"FET": 2000}) == []
+    later = fills + [{"coin": "FET", "dir": "Close Long", "time": 2000 + 120_000}]   # TP1 fills afterwards
+    [a] = hm.plan([_pos(13)], orders, {"FET": "0.67"}, TABLE, later, shocks={"FET": 2000})
+    assert a["action"] == "move_stop"

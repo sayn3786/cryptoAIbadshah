@@ -80,6 +80,7 @@
     var stopAway = sl != null && mark ? (isLong ? (mark - sl) : (sl - mark)) / mark * 100 : null;
     var atEntry = sl != null && entry && Math.abs(sl - entry) / entry < 0.003;
     var status = tp1Hit ? (atEntry ? "✅ TP1 hit · stop at entry (no loss)" : "✅ TP1 hit · stop moving to entry")
+                        : r.shock_ms ? "⚡ half closed on a fast drop · rest keeps its stop & targets"
                         : "working toward TP1";
     return { next: nxt == null ? "—" : { v: label + " · " + away(nxt).toFixed(2) + "%", cls: "pos" },
              stop: stopAway == null ? "—" : { v: stopAway.toFixed(2) + "%", cls: stopAway < 2 ? "neg" : "" },
