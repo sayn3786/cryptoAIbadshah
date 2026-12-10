@@ -1,0 +1,21 @@
+{
+  "status": "SUPERSEDED_BY_FRESH_EXTRACT_AND_COMPLETED_OFFLINE_REVIEW",
+  "query_read_only": true,
+  "observed_as_of": "2026-12-06T14:58:29.323562+00:00",
+  "observed_rows": 132,
+  "query_limit": 1000,
+  "query_timeout_ms": 5000,
+  "scope": {
+    "environment": "production",
+    "strategy_name": "close_top5",
+    "timeframe": "1D",
+    "lookback_days": 90
+  },
+  "local_extract_saved": false,
+  "offline_export_run": true,
+  "training_ready": false,
+  "blocker": "Desktop update removed CUA; replacement iab RPC reports browser unavailable and browser skill directory is empty",
+  "resume": "Restore browser access, recover existing extract result, save authorized local JSON, run ml_1d_review_export.py with the recorded as_of; do not infer counts from the earlier aggregate",
+  "recovery_note": "Original 132-row result was not recovered as a local file; a fresh Dec9 147-row extract was reviewed instead. No historical reconstruction claimed.",
+  "latest_manifest": "ml-1d-review-manifest-20261209.json"
+}

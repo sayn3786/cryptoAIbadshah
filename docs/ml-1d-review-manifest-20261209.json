@@ -1,0 +1,2028 @@
+{
+  "version": "daily_publication_review_v1",
+  "as_of": "2026-12-09T12:11:33.376180+00:00",
+  "training_ready": false,
+  "rows": [
+    {
+      "signal_id": "bcce90e7-4020-41fa-9fe9-24aef404c5ea",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-10-27",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "MISSING_OR_INVALID_RECEIPT_AT"
+      ],
+      "proposed_research_entry_not_before": null,
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "a85d46df-8986-4ce8-b281-78a766d55baa",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-10-27",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "MISSING_OR_INVALID_RECEIPT_AT",
+        "CLOSE_BEFORE_GENERATION"
+      ],
+      "proposed_research_entry_not_before": null,
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "f49de26c-26cb-4d88-b084-40f54542eccb",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-10-27",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "MISSING_OR_INVALID_RECEIPT_AT"
+      ],
+      "proposed_research_entry_not_before": null,
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "6ece5609-acdc-4316-b8d3-029105eedff7",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-10-29",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "MISSING_OR_INVALID_RECEIPT_AT"
+      ],
+      "proposed_research_entry_not_before": null,
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "d3e06b6c-9a61-4770-82ed-e5400468459e",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-10-30",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "MISSING_OR_INVALID_RECEIPT_AT"
+      ],
+      "proposed_research_entry_not_before": null,
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "c8ef3b60-9ba4-456c-8b46-2edc00e41d4b",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-10-30",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "MISSING_OR_INVALID_RECEIPT_AT"
+      ],
+      "proposed_research_entry_not_before": null,
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "5ef12639-592d-4fec-84a6-5af379f137f5",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-10-30",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "MISSING_OR_INVALID_RECEIPT_AT"
+      ],
+      "proposed_research_entry_not_before": null,
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "c3fa3738-7972-41c5-8379-8128e6d6975f",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-10-31",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "MISSING_OR_INVALID_RECEIPT_AT"
+      ],
+      "proposed_research_entry_not_before": null,
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "bba9fc68-3106-478b-bd0e-f90dbd9d17f9",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-10-31",
+      "category": "EXECUTION_EVIDENCE_UNVERIFIED",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "MISSING_OR_INVALID_RECEIPT_AT",
+        "NEVER_FILLED_NOT_RETURN_LABEL",
+        "ENTRY_TIME_UNVERIFIED",
+        "EXECUTION_EVIDENCE_UNVERIFIED"
+      ],
+      "proposed_research_entry_not_before": null,
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "132b4eb2-58af-420b-ab0d-345c07ea7320",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-01",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "MISSING_OR_INVALID_RECEIPT_AT"
+      ],
+      "proposed_research_entry_not_before": null,
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "1fe6efb6-8a0a-4724-8140-a9509beb9122",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-01",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "MISSING_OR_INVALID_RECEIPT_AT"
+      ],
+      "proposed_research_entry_not_before": null,
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "f2971bb6-02cf-49d9-9275-7c3c759bf6ba",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-01",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "MISSING_OR_INVALID_RECEIPT_AT"
+      ],
+      "proposed_research_entry_not_before": null,
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "436411a0-fbb3-461b-b6df-eef512378737",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-01",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "MISSING_OR_INVALID_RECEIPT_AT"
+      ],
+      "proposed_research_entry_not_before": null,
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "3febc26a-eb07-4b45-abfd-5d7fb1e8c279",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-02",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "MISSING_OR_INVALID_RECEIPT_AT"
+      ],
+      "proposed_research_entry_not_before": null,
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "b5917350-4a4c-420f-9e69-b79239666c87",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-02",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "MISSING_OR_INVALID_RECEIPT_AT"
+      ],
+      "proposed_research_entry_not_before": null,
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "fd03d8eb-b203-418e-8b85-e5ded42a162b",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-02",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "MISSING_OR_INVALID_RECEIPT_AT",
+        "CLOSE_BEFORE_GENERATION"
+      ],
+      "proposed_research_entry_not_before": null,
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "34901215-3270-47d9-a897-d2417709f37c",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-03",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "MISSING_OR_INVALID_RECEIPT_AT"
+      ],
+      "proposed_research_entry_not_before": null,
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "e72650c3-a750-4c5a-a803-9a41b23e1471",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-03",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "MISSING_OR_INVALID_RECEIPT_AT",
+        "CLOSE_BEFORE_GENERATION"
+      ],
+      "proposed_research_entry_not_before": null,
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "327b7c61-18c2-43e5-82dd-5ec3f4f50a24",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-04",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "MISSING_OR_INVALID_RECEIPT_AT",
+        "CLOSE_BEFORE_GENERATION"
+      ],
+      "proposed_research_entry_not_before": null,
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "036a9479-3a6f-4ef3-9d6c-963bab537b3c",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-06",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "MISSING_OR_INVALID_RECEIPT_AT"
+      ],
+      "proposed_research_entry_not_before": null,
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "e1347479-5560-4c75-9c3b-6db9b6ecca1a",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-06",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "MISSING_OR_INVALID_RECEIPT_AT"
+      ],
+      "proposed_research_entry_not_before": null,
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "fd67a57f-dfd1-4a79-a656-f8fba9358740",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-07",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "MISSING_OR_INVALID_RECEIPT_AT",
+        "CLOSE_BEFORE_GENERATION"
+      ],
+      "proposed_research_entry_not_before": null,
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "89ba8d50-935e-4294-8b1f-c81d736d3ad5",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-07",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "MISSING_OR_INVALID_RECEIPT_AT",
+        "CLOSE_BEFORE_GENERATION"
+      ],
+      "proposed_research_entry_not_before": null,
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "87b83907-19f3-470a-abcc-d028f75c9aa6",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-07",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "MISSING_OR_INVALID_RECEIPT_AT"
+      ],
+      "proposed_research_entry_not_before": null,
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "12fd9b0b-0175-4f33-b425-564fa9bf2e3d",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-07",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "MISSING_OR_INVALID_RECEIPT_AT"
+      ],
+      "proposed_research_entry_not_before": null,
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "d3e1c93b-75f8-46e1-a034-c559f95d314d",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-07",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "MISSING_OR_INVALID_RECEIPT_AT"
+      ],
+      "proposed_research_entry_not_before": null,
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "3f894640-2368-4649-9e96-5195e32b91d0",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-08",
+      "category": "EXECUTION_EVIDENCE_UNVERIFIED",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "MISSING_OR_INVALID_RECEIPT_AT",
+        "NEVER_FILLED_NOT_RETURN_LABEL",
+        "ENTRY_TIME_UNVERIFIED",
+        "EXECUTION_EVIDENCE_UNVERIFIED"
+      ],
+      "proposed_research_entry_not_before": null,
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "77a297bc-e999-4b59-bb69-f82213658e62",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-08",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "MISSING_OR_INVALID_RECEIPT_AT"
+      ],
+      "proposed_research_entry_not_before": null,
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "ca577dff-6e9a-4b32-b147-d0b82447962c",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-08",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "MISSING_OR_INVALID_RECEIPT_AT"
+      ],
+      "proposed_research_entry_not_before": null,
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "4a1b5ba0-5409-4d86-bafd-1c6a2adefcb8",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-08",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "MISSING_OR_INVALID_RECEIPT_AT"
+      ],
+      "proposed_research_entry_not_before": null,
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "fc8053b2-e30e-4e41-b197-9db7b3cfea9b",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-08",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "MISSING_OR_INVALID_RECEIPT_AT"
+      ],
+      "proposed_research_entry_not_before": null,
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "733a36ba-6586-4a91-b982-7aa966ebdc4f",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-09",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "MISSING_OR_INVALID_RECEIPT_AT"
+      ],
+      "proposed_research_entry_not_before": null,
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "43339810-41fc-471e-a937-1f2896761357",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-09",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "MISSING_OR_INVALID_RECEIPT_AT"
+      ],
+      "proposed_research_entry_not_before": null,
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "5b83d8cb-c0c4-4119-97c4-8969aff8bee0",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-09",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "MISSING_OR_INVALID_RECEIPT_AT",
+        "CLOSE_BEFORE_GENERATION"
+      ],
+      "proposed_research_entry_not_before": null,
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "778dab1c-d8a2-4aa8-85eb-94e9873397db",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-09",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "MISSING_OR_INVALID_RECEIPT_AT",
+        "CLOSE_BEFORE_GENERATION"
+      ],
+      "proposed_research_entry_not_before": null,
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "c0d41398-91ee-4be0-8a5b-cb2d6264d073",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-09",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "MISSING_OR_INVALID_RECEIPT_AT",
+        "CLOSE_BEFORE_GENERATION"
+      ],
+      "proposed_research_entry_not_before": null,
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "900284cf-5340-413f-adc3-ee0fe115ff2b",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-10",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "MISSING_OR_INVALID_RECEIPT_AT"
+      ],
+      "proposed_research_entry_not_before": null,
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "f1593615-0fd4-44d9-a1d7-0dd06cf3d4ed",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-10",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "MISSING_OR_INVALID_RECEIPT_AT"
+      ],
+      "proposed_research_entry_not_before": null,
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "b2b3b7d5-a054-41fe-ba7c-2c1cca253904",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-10",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "MISSING_OR_INVALID_RECEIPT_AT"
+      ],
+      "proposed_research_entry_not_before": null,
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "1ca2a8ca-0f40-4803-98b1-a3d0c80a02e2",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-10",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "MISSING_OR_INVALID_RECEIPT_AT",
+        "CLOSE_BEFORE_GENERATION"
+      ],
+      "proposed_research_entry_not_before": null,
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "8ca00317-98af-4b2f-a785-9b8de84dc9dd",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-11",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "MISSING_OR_INVALID_RECEIPT_AT",
+        "CLOSE_BEFORE_GENERATION"
+      ],
+      "proposed_research_entry_not_before": null,
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "5e11dfd2-6022-4b8d-b8aa-dfa2b52a3580",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-11",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "MISSING_OR_INVALID_RECEIPT_AT",
+        "CLOSE_BEFORE_GENERATION"
+      ],
+      "proposed_research_entry_not_before": null,
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "ba61edf5-d565-4d7e-ac2a-8a5e97547a34",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-11",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "MISSING_OR_INVALID_RECEIPT_AT",
+        "CLOSE_BEFORE_GENERATION"
+      ],
+      "proposed_research_entry_not_before": null,
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "e21177f3-6820-4aaf-9567-b975e2394a74",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-11",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "MISSING_OR_INVALID_RECEIPT_AT"
+      ],
+      "proposed_research_entry_not_before": null,
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "17fa74d0-0881-4cb4-af42-99768e5a23b4",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-11",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "MISSING_OR_INVALID_RECEIPT_AT",
+        "CLOSE_BEFORE_GENERATION"
+      ],
+      "proposed_research_entry_not_before": null,
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "2c404678-683a-47d2-ac36-f31886d0551d",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-12",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "MISSING_OR_INVALID_RECEIPT_AT",
+        "CLOSE_BEFORE_GENERATION"
+      ],
+      "proposed_research_entry_not_before": null,
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "58739113-04d5-44fc-9c65-0907fef72a0a",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-12",
+      "category": "EXECUTION_EVIDENCE_UNVERIFIED",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "MISSING_OR_INVALID_RECEIPT_AT",
+        "NEVER_FILLED_NOT_RETURN_LABEL",
+        "ENTRY_TIME_UNVERIFIED",
+        "EXECUTION_EVIDENCE_UNVERIFIED"
+      ],
+      "proposed_research_entry_not_before": null,
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "165b5041-58a2-4f85-b852-0b5d3dc398e2",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-13",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "MISSING_OR_INVALID_RECEIPT_AT",
+        "CLOSE_BEFORE_GENERATION"
+      ],
+      "proposed_research_entry_not_before": null,
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "be4744e6-a57a-41dc-bb0e-55847e00f6e2",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-13",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "MISSING_OR_INVALID_RECEIPT_AT"
+      ],
+      "proposed_research_entry_not_before": null,
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "9c4e5eeb-4bc7-4248-876d-ea01ac26847e",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-13",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "MISSING_OR_INVALID_RECEIPT_AT"
+      ],
+      "proposed_research_entry_not_before": null,
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "c2eb5a68-08df-44ac-8913-ba68eed5dff1",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-14",
+      "category": "EXECUTION_EVIDENCE_UNVERIFIED",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "MISSING_OR_INVALID_RECEIPT_AT",
+        "NEVER_FILLED_NOT_RETURN_LABEL",
+        "ENTRY_TIME_UNVERIFIED",
+        "EXECUTION_EVIDENCE_UNVERIFIED"
+      ],
+      "proposed_research_entry_not_before": null,
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "212543b9-2a91-46f4-a934-83b1dd8fb4a5",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-14",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "MISSING_OR_INVALID_RECEIPT_AT",
+        "CLOSE_BEFORE_GENERATION"
+      ],
+      "proposed_research_entry_not_before": null,
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "a9fca2db-f7fb-45ac-9136-a55a61c734a2",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-14",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "MISSING_OR_INVALID_RECEIPT_AT",
+        "CLOSE_BEFORE_GENERATION"
+      ],
+      "proposed_research_entry_not_before": null,
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "9eea289d-4117-4a15-92f1-4395fda067a0",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-14",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "MISSING_OR_INVALID_RECEIPT_AT"
+      ],
+      "proposed_research_entry_not_before": null,
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "e0fad2ae-59e9-426f-8173-00a0bd972b16",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-14",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "MISSING_OR_INVALID_RECEIPT_AT",
+        "CLOSE_BEFORE_GENERATION"
+      ],
+      "proposed_research_entry_not_before": null,
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "90c16d16-540c-45a8-84ae-873b228ad73c",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-15",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "MISSING_OR_INVALID_RECEIPT_AT",
+        "CLOSE_BEFORE_GENERATION"
+      ],
+      "proposed_research_entry_not_before": null,
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "581500ed-cfe2-48eb-85e4-652d47b9f692",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-15",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "MISSING_OR_INVALID_RECEIPT_AT"
+      ],
+      "proposed_research_entry_not_before": null,
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "59fb51e4-b7f3-44df-aea4-369e22038da7",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-15",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "MISSING_OR_INVALID_RECEIPT_AT",
+        "CLOSE_BEFORE_GENERATION"
+      ],
+      "proposed_research_entry_not_before": null,
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "0b31c5a4-55ec-48db-8f89-a9bc1238d5cc",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-15",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "MISSING_OR_INVALID_RECEIPT_AT"
+      ],
+      "proposed_research_entry_not_before": null,
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "396de666-264d-4626-bd22-b8fbdf5902a0",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-15",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "MISSING_OR_INVALID_RECEIPT_AT"
+      ],
+      "proposed_research_entry_not_before": null,
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "3b48f744-35ef-42d5-b3c5-79059e1a0b35",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-16",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "MISSING_OR_INVALID_RECEIPT_AT",
+        "CLOSE_BEFORE_GENERATION"
+      ],
+      "proposed_research_entry_not_before": null,
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "82822c37-807d-4e8a-8d70-01b3bc89a733",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-16",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "MISSING_OR_INVALID_RECEIPT_AT"
+      ],
+      "proposed_research_entry_not_before": null,
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "a687d2b9-7f37-4c27-b49c-0ab350cddf02",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-16",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "MISSING_OR_INVALID_RECEIPT_AT"
+      ],
+      "proposed_research_entry_not_before": null,
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "01608544-7231-4947-bd8c-82b14d58feef",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-16",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "MISSING_OR_INVALID_RECEIPT_AT"
+      ],
+      "proposed_research_entry_not_before": null,
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "e5ae9abd-64ff-43b4-acd6-e4a23ac042fa",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-16",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "MISSING_OR_INVALID_RECEIPT_AT"
+      ],
+      "proposed_research_entry_not_before": null,
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "aad8f503-ccc5-4529-8b21-d689d86323f8",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-17",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "MISSING_OR_INVALID_RECEIPT_AT"
+      ],
+      "proposed_research_entry_not_before": null,
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "985eb9ef-2f0b-443f-8274-be0b119ce078",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-17",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "MISSING_OR_INVALID_RECEIPT_AT"
+      ],
+      "proposed_research_entry_not_before": null,
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "425b2020-8765-4544-bca7-21358fb95524",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-17",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "MISSING_OR_INVALID_RECEIPT_AT"
+      ],
+      "proposed_research_entry_not_before": null,
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "58be2b14-a08f-4d72-a43e-1ed464231f43",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-17",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "MISSING_OR_INVALID_RECEIPT_AT"
+      ],
+      "proposed_research_entry_not_before": null,
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "dcfee3ce-9860-4a81-b4a0-8a66ff91b92f",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-17",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "MISSING_OR_INVALID_RECEIPT_AT"
+      ],
+      "proposed_research_entry_not_before": null,
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "49fd7f4e-8152-4023-aabd-67eaac2db475",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-18",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "MISSING_OR_INVALID_RECEIPT_AT"
+      ],
+      "proposed_research_entry_not_before": null,
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "f35ac8d3-9bbc-43f0-9362-896648c17302",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-18",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "MISSING_OR_INVALID_RECEIPT_AT",
+        "CLOSE_BEFORE_GENERATION"
+      ],
+      "proposed_research_entry_not_before": null,
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "b28e3022-e9d9-4ba3-a735-93fd0ad99334",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-18",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "MISSING_OR_INVALID_RECEIPT_AT",
+        "CLOSE_BEFORE_GENERATION",
+        "CLOSE_BEFORE_ENTRY"
+      ],
+      "proposed_research_entry_not_before": null,
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "146e85db-5ec2-4027-8404-d4fafc0ffb61",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-18",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "MISSING_OR_INVALID_RECEIPT_AT"
+      ],
+      "proposed_research_entry_not_before": null,
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "83ca50b4-b6d5-41b3-97ae-bfeab3132e72",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-18",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "MISSING_OR_INVALID_RECEIPT_AT",
+        "CLOSE_BEFORE_GENERATION"
+      ],
+      "proposed_research_entry_not_before": null,
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "a4182457-aa80-444d-bd35-a8394027ec6b",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-19",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "CLOSE_BEFORE_GENERATION",
+        "CLOSE_BEFORE_RECEIPT",
+        "ENTRY_BEFORE_PROPOSED_RESEARCH_START"
+      ],
+      "proposed_research_entry_not_before": "2026-11-19T01:00:00+00:00",
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "41f624a3-d282-4092-a050-37eb17f2af1e",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-20",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "ENTRY_BEFORE_PROPOSED_RESEARCH_START"
+      ],
+      "proposed_research_entry_not_before": "2026-11-20T01:00:00+00:00",
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "ef62438a-041d-40f6-a46e-dc4b6159b7bf",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-21",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": true,
+      "rejection_reasons": [],
+      "proposed_research_entry_not_before": "2026-11-21T01:00:00+00:00",
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "b6f695b6-ffc3-4a05-a6a9-82fc342f0bff",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-21",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "ENTRY_BEFORE_PROPOSED_RESEARCH_START"
+      ],
+      "proposed_research_entry_not_before": "2026-11-21T01:00:00+00:00",
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "cff3690a-9804-423e-b8e7-7a33960b239d",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-21",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": true,
+      "rejection_reasons": [],
+      "proposed_research_entry_not_before": "2026-11-21T01:00:00+00:00",
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "8e84ffc4-8fca-4971-8f81-27309d8be2bb",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-21",
+      "category": "EXECUTION_EVIDENCE_UNVERIFIED",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "NEVER_FILLED_NOT_RETURN_LABEL",
+        "ENTRY_TIME_UNVERIFIED",
+        "EXECUTION_EVIDENCE_UNVERIFIED"
+      ],
+      "proposed_research_entry_not_before": "2026-11-21T01:00:00+00:00",
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "ff0174e3-4f1e-4fa8-b7ef-1cb5a1e303bf",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-21",
+      "category": "EXECUTION_EVIDENCE_UNVERIFIED",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "NEVER_FILLED_NOT_RETURN_LABEL",
+        "ENTRY_TIME_UNVERIFIED",
+        "EXECUTION_EVIDENCE_UNVERIFIED"
+      ],
+      "proposed_research_entry_not_before": "2026-11-21T01:00:00+00:00",
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "a44c4871-b908-4da0-9429-6b1274a5fc76",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-22",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "ENTRY_BEFORE_PROPOSED_RESEARCH_START"
+      ],
+      "proposed_research_entry_not_before": "2026-11-22T01:00:00+00:00",
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "26e6cc85-2f04-4a08-8278-bcda4865376c",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-22",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": true,
+      "rejection_reasons": [],
+      "proposed_research_entry_not_before": "2026-11-22T01:00:00+00:00",
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "e3a71c80-cddf-4ee3-8349-8dad9e59a0e8",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-22",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "ENTRY_BEFORE_PROPOSED_RESEARCH_START"
+      ],
+      "proposed_research_entry_not_before": "2026-11-22T01:00:00+00:00",
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "58af3507-2aa1-414f-b1be-05d88fb0fcca",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-22",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "ENTRY_BEFORE_PROPOSED_RESEARCH_START"
+      ],
+      "proposed_research_entry_not_before": "2026-11-22T01:00:00+00:00",
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "5381ad82-a840-406e-b304-2d2cff04395c",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-22",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": true,
+      "rejection_reasons": [],
+      "proposed_research_entry_not_before": "2026-11-22T01:00:00+00:00",
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "7fe2a168-cc98-4541-9c93-424a8986c8ee",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-23",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": true,
+      "rejection_reasons": [],
+      "proposed_research_entry_not_before": "2026-11-23T01:00:00+00:00",
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "f07b23cd-3a96-4110-9e2e-a8cfe5c73084",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-23",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": true,
+      "rejection_reasons": [],
+      "proposed_research_entry_not_before": "2026-11-23T01:00:00+00:00",
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "1a77a2e1-404c-4ea2-886b-954196504c04",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-23",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": true,
+      "rejection_reasons": [],
+      "proposed_research_entry_not_before": "2026-11-23T01:00:00+00:00",
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "6c10e743-384a-4b78-9794-e9b47cd31423",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-23",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": true,
+      "rejection_reasons": [],
+      "proposed_research_entry_not_before": "2026-11-23T01:00:00+00:00",
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "7bf4b5c8-b3ac-4a16-812c-ca98d05fa072",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-23",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "ENTRY_BEFORE_PROPOSED_RESEARCH_START"
+      ],
+      "proposed_research_entry_not_before": "2026-11-23T01:00:00+00:00",
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "c790053c-932b-4cec-8af4-1974e38b0728",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-24",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "CLOSE_BEFORE_GENERATION",
+        "CLOSE_BEFORE_RECEIPT",
+        "CLOSE_BEFORE_ENTRY"
+      ],
+      "proposed_research_entry_not_before": "2026-11-24T01:00:00+00:00",
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "00fbfc66-2e6c-4fbd-9d87-ab0c5480d179",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-24",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "ENTRY_BEFORE_PROPOSED_RESEARCH_START"
+      ],
+      "proposed_research_entry_not_before": "2026-11-24T01:00:00+00:00",
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "99447c0f-7a5a-4c65-b3f9-7452d0f38fa6",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-24",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": true,
+      "rejection_reasons": [],
+      "proposed_research_entry_not_before": "2026-11-24T01:00:00+00:00",
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "0974319e-f79f-4792-95c0-ef3641d93d2d",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-24",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "CLOSE_BEFORE_GENERATION",
+        "CLOSE_BEFORE_RECEIPT",
+        "ENTRY_BEFORE_PROPOSED_RESEARCH_START"
+      ],
+      "proposed_research_entry_not_before": "2026-11-24T01:00:00+00:00",
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "f3ad0618-a897-4f50-b16b-0dbba5dce73f",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-24",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "CLOSE_BEFORE_GENERATION",
+        "CLOSE_BEFORE_RECEIPT",
+        "ENTRY_BEFORE_PROPOSED_RESEARCH_START"
+      ],
+      "proposed_research_entry_not_before": "2026-11-24T01:00:00+00:00",
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "1735711f-c186-45d0-8397-9c77d5d42924",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-25",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "ENTRY_BEFORE_PROPOSED_RESEARCH_START"
+      ],
+      "proposed_research_entry_not_before": "2026-11-25T01:00:00+00:00",
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "ed6a5345-1833-47cb-b054-c28a44d12afe",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-25",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": true,
+      "rejection_reasons": [],
+      "proposed_research_entry_not_before": "2026-11-25T01:00:00+00:00",
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "bbd64aa0-d2ad-4184-afaf-37726126e4fd",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-26",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "ENTRY_BEFORE_PROPOSED_RESEARCH_START"
+      ],
+      "proposed_research_entry_not_before": "2026-11-26T01:00:00+00:00",
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "69fa0836-a6fe-4915-a8ad-bc23d586597e",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-27",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "ENTRY_BEFORE_PROPOSED_RESEARCH_START"
+      ],
+      "proposed_research_entry_not_before": "2026-11-27T01:00:00+00:00",
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "d5cb4a5f-4e98-4294-8cb8-2d0659bd2863",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-27",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "CLOSE_BEFORE_GENERATION",
+        "CLOSE_BEFORE_RECEIPT",
+        "ENTRY_BEFORE_PROPOSED_RESEARCH_START"
+      ],
+      "proposed_research_entry_not_before": "2026-11-27T01:00:00+00:00",
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "f9a849e6-f82c-46d8-b0d1-9328d02a05b8",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-28",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "CLOSE_BEFORE_GENERATION",
+        "CLOSE_BEFORE_RECEIPT",
+        "ENTRY_BEFORE_PROPOSED_RESEARCH_START"
+      ],
+      "proposed_research_entry_not_before": "2026-11-28T01:00:00+00:00",
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "3fa6d5f8-9963-4a5f-9eb9-932dadaa87d4",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-28",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "ENTRY_BEFORE_PROPOSED_RESEARCH_START"
+      ],
+      "proposed_research_entry_not_before": "2026-11-28T01:00:00+00:00",
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "463d0840-c3fb-4ae6-806c-76103664981d",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-29",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "CLOSE_BEFORE_GENERATION",
+        "CLOSE_BEFORE_RECEIPT",
+        "ENTRY_BEFORE_PROPOSED_RESEARCH_START"
+      ],
+      "proposed_research_entry_not_before": "2026-11-29T01:00:00+00:00",
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "bf06c0e4-211d-441c-a99f-de3822d96b9d",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-30",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": true,
+      "rejection_reasons": [],
+      "proposed_research_entry_not_before": "2026-11-30T01:00:00+00:00",
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "55feebda-1a25-4713-9650-60cc7b18959a",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-30",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": true,
+      "rejection_reasons": [],
+      "proposed_research_entry_not_before": "2026-11-30T01:00:00+00:00",
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "54161b01-80d5-44b8-ba5b-e75de1d4aff4",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-30",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "CLOSE_BEFORE_GENERATION",
+        "CLOSE_BEFORE_RECEIPT",
+        "ENTRY_BEFORE_PROPOSED_RESEARCH_START"
+      ],
+      "proposed_research_entry_not_before": "2026-11-30T01:00:00+00:00",
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "116581b9-a762-463b-a6d0-35bd57e02e50",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-11-30",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "ENTRY_BEFORE_PROPOSED_RESEARCH_START"
+      ],
+      "proposed_research_entry_not_before": "2026-11-30T01:00:00+00:00",
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "1dc056a3-73e0-4fef-a924-53353f7d4daf",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-12-01",
+      "category": "EXECUTION_EVIDENCE_UNVERIFIED",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "NEVER_FILLED_NOT_RETURN_LABEL",
+        "ENTRY_TIME_UNVERIFIED",
+        "EXECUTION_EVIDENCE_UNVERIFIED"
+      ],
+      "proposed_research_entry_not_before": "2026-12-01T01:00:00+00:00",
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "c107f1db-f62b-42a8-8c12-0bce68ef9574",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-12-01",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": true,
+      "rejection_reasons": [],
+      "proposed_research_entry_not_before": "2026-12-01T01:00:00+00:00",
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "7e34f7be-488d-4922-9e50-516603ccae0f",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-12-02",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": true,
+      "rejection_reasons": [],
+      "proposed_research_entry_not_before": "2026-12-02T01:00:00+00:00",
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "4677aa14-3088-460f-815c-4292fc491c65",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-12-02",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "CLOSE_BEFORE_GENERATION",
+        "CLOSE_BEFORE_RECEIPT",
+        "ENTRY_BEFORE_PROPOSED_RESEARCH_START"
+      ],
+      "proposed_research_entry_not_before": "2026-12-02T01:00:00+00:00",
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "9a07afc6-2566-4ffd-975e-c9cfc274ea00",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-12-02",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "CLOSE_BEFORE_GENERATION",
+        "CLOSE_BEFORE_RECEIPT",
+        "ENTRY_BEFORE_PROPOSED_RESEARCH_START"
+      ],
+      "proposed_research_entry_not_before": "2026-12-02T01:00:00+00:00",
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "2aa7e415-4340-409f-be44-42b893ba5a9d",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-12-03",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "CLOSE_BEFORE_GENERATION",
+        "CLOSE_BEFORE_RECEIPT",
+        "ENTRY_BEFORE_PROPOSED_RESEARCH_START"
+      ],
+      "proposed_research_entry_not_before": "2026-12-03T01:00:00+00:00",
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "952ffbf6-e235-450f-a361-e45042c72519",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-12-03",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "CLOSE_BEFORE_GENERATION",
+        "CLOSE_BEFORE_RECEIPT",
+        "ENTRY_BEFORE_PROPOSED_RESEARCH_START"
+      ],
+      "proposed_research_entry_not_before": "2026-12-03T01:00:00+00:00",
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "6f45b1ad-170f-4397-a886-87ad00c8e802",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-12-03",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "CLOSE_BEFORE_GENERATION",
+        "CLOSE_BEFORE_RECEIPT",
+        "ENTRY_BEFORE_PROPOSED_RESEARCH_START"
+      ],
+      "proposed_research_entry_not_before": "2026-12-03T01:00:00+00:00",
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "baaef9dd-2dae-4b9c-a2b7-471982961198",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-12-03",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "CLOSE_BEFORE_GENERATION",
+        "CLOSE_BEFORE_RECEIPT",
+        "ENTRY_BEFORE_PROPOSED_RESEARCH_START"
+      ],
+      "proposed_research_entry_not_before": "2026-12-03T01:00:00+00:00",
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "b0638d01-3edf-473d-afbd-cfd477e8a7e7",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-12-03",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": true,
+      "rejection_reasons": [],
+      "proposed_research_entry_not_before": "2026-12-03T01:00:00+00:00",
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "24ec12ba-9cb5-4fce-ae75-d1843704bb8d",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-12-04",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "CLOSE_BEFORE_GENERATION",
+        "CLOSE_BEFORE_RECEIPT",
+        "ENTRY_BEFORE_PROPOSED_RESEARCH_START"
+      ],
+      "proposed_research_entry_not_before": "2026-12-04T01:00:00+00:00",
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "5309c925-0a54-4a57-9cfa-2b7fed154ed9",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-12-04",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "CLOSE_BEFORE_GENERATION",
+        "CLOSE_BEFORE_RECEIPT",
+        "ENTRY_BEFORE_PROPOSED_RESEARCH_START"
+      ],
+      "proposed_research_entry_not_before": "2026-12-04T01:00:00+00:00",
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "f496b309-6655-4750-bcf4-d1fb633a30b7",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-12-04",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "CLOSE_BEFORE_GENERATION",
+        "CLOSE_BEFORE_RECEIPT",
+        "ENTRY_BEFORE_PROPOSED_RESEARCH_START"
+      ],
+      "proposed_research_entry_not_before": "2026-12-04T01:00:00+00:00",
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "29673b5b-c0f0-4fce-a51f-76d3987c5d7b",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-12-05",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "CLOSE_BEFORE_GENERATION",
+        "CLOSE_BEFORE_RECEIPT",
+        "ENTRY_BEFORE_PROPOSED_RESEARCH_START"
+      ],
+      "proposed_research_entry_not_before": "2026-12-05T01:00:00+00:00",
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "2f437cae-8039-45c3-9eff-99e0c1282503",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-12-05",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": true,
+      "rejection_reasons": [],
+      "proposed_research_entry_not_before": "2026-12-05T01:00:00+00:00",
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "c846cf0c-73ab-4774-8d3f-ec9a79f99d15",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-12-05",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "OUTCOME_NOT_TERMINAL",
+        "CLOSE_TIME_UNVERIFIED",
+        "ENTRY_BEFORE_PROPOSED_RESEARCH_START"
+      ],
+      "proposed_research_entry_not_before": "2026-12-05T01:00:00+00:00",
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "00b06c46-ae88-4bac-880c-7d0a1b36eb6e",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-12-05",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "OUTCOME_NOT_TERMINAL",
+        "CLOSE_TIME_UNVERIFIED",
+        "ENTRY_BEFORE_PROPOSED_RESEARCH_START"
+      ],
+      "proposed_research_entry_not_before": "2026-12-05T01:00:00+00:00",
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "62a9c16d-4f32-4cb8-8a7c-0d76cf650e8b",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-12-05",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "OUTCOME_NOT_TERMINAL",
+        "CLOSE_TIME_UNVERIFIED",
+        "ENTRY_BEFORE_PROPOSED_RESEARCH_START"
+      ],
+      "proposed_research_entry_not_before": "2026-12-05T01:00:00+00:00",
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "dfdb955c-410d-4aef-8759-99a73fc68b45",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-12-06",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "OUTCOME_NOT_TERMINAL",
+        "CLOSE_TIME_UNVERIFIED",
+        "ENTRY_BEFORE_PROPOSED_RESEARCH_START"
+      ],
+      "proposed_research_entry_not_before": "2026-12-06T01:00:00+00:00",
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "8f1edda2-2aac-49f6-8a4b-8dd64cbde421",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-12-06",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "OUTCOME_NOT_TERMINAL",
+        "CLOSE_TIME_UNVERIFIED",
+        "ENTRY_BEFORE_PROPOSED_RESEARCH_START"
+      ],
+      "proposed_research_entry_not_before": "2026-12-06T01:00:00+00:00",
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "585980c1-67b6-411b-9eba-1b403d584c7f",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-12-06",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "OUTCOME_NOT_TERMINAL",
+        "CLOSE_TIME_UNVERIFIED",
+        "ENTRY_BEFORE_PROPOSED_RESEARCH_START"
+      ],
+      "proposed_research_entry_not_before": "2026-12-06T01:00:00+00:00",
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "d2db0b92-a566-431a-83c4-b1e859f1a280",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-12-06",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "OUTCOME_NOT_TERMINAL",
+        "CLOSE_TIME_UNVERIFIED",
+        "ENTRY_BEFORE_PROPOSED_RESEARCH_START"
+      ],
+      "proposed_research_entry_not_before": "2026-12-06T01:00:00+00:00",
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "6725dc66-799a-436e-8bb5-71bae9426554",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-12-06",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "OUTCOME_NOT_TERMINAL",
+        "CLOSE_TIME_UNVERIFIED",
+        "ENTRY_BEFORE_PROPOSED_RESEARCH_START"
+      ],
+      "proposed_research_entry_not_before": "2026-12-06T01:00:00+00:00",
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "75afb854-6110-43b1-8ef3-077c1d5e94d3",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-12-07",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "OUTCOME_NOT_TERMINAL",
+        "CLOSE_TIME_UNVERIFIED",
+        "ENTRY_BEFORE_PROPOSED_RESEARCH_START"
+      ],
+      "proposed_research_entry_not_before": "2026-12-07T01:00:00+00:00",
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "47b8439a-afcd-488a-9465-35a011a3f5a3",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-12-07",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "OUTCOME_NOT_TERMINAL",
+        "CLOSE_TIME_UNVERIFIED"
+      ],
+      "proposed_research_entry_not_before": "2026-12-07T01:00:00+00:00",
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "cc9d7967-6130-472e-9d9e-3c7893329a2e",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-12-07",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "OUTCOME_NOT_TERMINAL",
+        "CLOSE_TIME_UNVERIFIED"
+      ],
+      "proposed_research_entry_not_before": "2026-12-07T01:00:00+00:00",
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "5398f3dd-5828-4671-8313-da13a0a0f64f",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-12-07",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "OUTCOME_NOT_TERMINAL",
+        "CLOSE_TIME_UNVERIFIED",
+        "ENTRY_BEFORE_PROPOSED_RESEARCH_START"
+      ],
+      "proposed_research_entry_not_before": "2026-12-07T01:00:00+00:00",
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "597d9372-6295-47ff-969e-f99bc9d4efad",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-12-07",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "OUTCOME_NOT_TERMINAL",
+        "CLOSE_TIME_UNVERIFIED",
+        "ENTRY_BEFORE_PROPOSED_RESEARCH_START"
+      ],
+      "proposed_research_entry_not_before": "2026-12-07T01:00:00+00:00",
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "3973991f-4173-42f1-8019-927b305910fa",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-12-08",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "OUTCOME_NOT_TERMINAL",
+        "CLOSE_TIME_UNVERIFIED",
+        "ENTRY_BEFORE_PROPOSED_RESEARCH_START"
+      ],
+      "proposed_research_entry_not_before": "2026-12-08T01:00:00+00:00",
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "974aa1c9-6131-4085-ad43-0e36b467baee",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-12-08",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "OUTCOME_NOT_TERMINAL",
+        "CLOSE_TIME_UNVERIFIED",
+        "ENTRY_BEFORE_PROPOSED_RESEARCH_START"
+      ],
+      "proposed_research_entry_not_before": "2026-12-08T01:00:00+00:00",
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "34e7ebd8-5c4d-4e7c-921c-5596795be5d8",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-12-08",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "OUTCOME_NOT_TERMINAL",
+        "CLOSE_TIME_UNVERIFIED",
+        "ENTRY_BEFORE_PROPOSED_RESEARCH_START"
+      ],
+      "proposed_research_entry_not_before": "2026-12-08T01:00:00+00:00",
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "ddfa369d-b304-410a-a84b-c412e92bd138",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-12-08",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "OUTCOME_NOT_TERMINAL",
+        "CLOSE_TIME_UNVERIFIED",
+        "ENTRY_BEFORE_PROPOSED_RESEARCH_START"
+      ],
+      "proposed_research_entry_not_before": "2026-12-08T01:00:00+00:00",
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "e41f4c0c-c875-4e48-8128-71d8bb0ac9bb",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-12-08",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "OUTCOME_NOT_TERMINAL",
+        "CLOSE_TIME_UNVERIFIED",
+        "ENTRY_BEFORE_PROPOSED_RESEARCH_START"
+      ],
+      "proposed_research_entry_not_before": "2026-12-08T01:00:00+00:00",
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "e09cfc0a-bf64-4fd8-8154-a994bf9fdf28",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-12-09",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "OUTCOME_NOT_TERMINAL",
+        "CLOSE_TIME_UNVERIFIED"
+      ],
+      "proposed_research_entry_not_before": "2026-12-09T01:00:00+00:00",
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "ee8cd7c4-b4a4-454f-9898-83085f7acf0f",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-12-09",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "OUTCOME_NOT_TERMINAL",
+        "CLOSE_TIME_UNVERIFIED",
+        "ENTRY_BEFORE_PROPOSED_RESEARCH_START"
+      ],
+      "proposed_research_entry_not_before": "2026-12-09T01:00:00+00:00",
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "bb878d96-0ea7-4bc3-98c3-c1bdf4b109e4",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-12-09",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "OUTCOME_NOT_TERMINAL",
+        "CLOSE_TIME_UNVERIFIED",
+        "ENTRY_BEFORE_PROPOSED_RESEARCH_START"
+      ],
+      "proposed_research_entry_not_before": "2026-12-09T01:00:00+00:00",
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "e9f0772c-1c88-473e-bdd9-3749c0a25e69",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-12-09",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "OUTCOME_NOT_TERMINAL",
+        "CLOSE_TIME_UNVERIFIED",
+        "ENTRY_BEFORE_PROPOSED_RESEARCH_START"
+      ],
+      "proposed_research_entry_not_before": "2026-12-09T01:00:00+00:00",
+      "training_eligible": false,
+      "label": null
+    },
+    {
+      "signal_id": "0d4b117a-cbe0-47c7-a09a-4f604bb38807",
+      "strategy_version": "v60_close_top5",
+      "generation_day_utc": "2026-12-09",
+      "category": "SIMULATED_TRACKER_OUTCOME",
+      "review_candidate": false,
+      "rejection_reasons": [
+        "OUTCOME_NOT_TERMINAL",
+        "CLOSE_TIME_UNVERIFIED",
+        "ENTRY_BEFORE_PROPOSED_RESEARCH_START"
+      ],
+      "proposed_research_entry_not_before": "2026-12-09T01:00:00+00:00",
+      "training_eligible": false,
+      "label": null
+    }
+  ],
+  "counts": {
+    "total": 147,
+    "review_candidates": 16,
+    "rejection_reasons": {
+      "MISSING_OR_INVALID_RECEIPT_AT": 75,
+      "CLOSE_BEFORE_GENERATION": 43,
+      "NEVER_FILLED_NOT_RETURN_LABEL": 7,
+      "ENTRY_TIME_UNVERIFIED": 7,
+      "EXECUTION_EVIDENCE_UNVERIFIED": 7,
+      "CLOSE_BEFORE_ENTRY": 2,
+      "CLOSE_BEFORE_RECEIPT": 18,
+      "ENTRY_BEFORE_PROPOSED_RESEARCH_START": 49,
+      "OUTCOME_NOT_TERMINAL": 23,
+      "CLOSE_TIME_UNVERIFIED": 23
+    }
+  },
+  "source_sha256": "d7cd0120b69475aebe874c09d4a7ded407f28b25e93a32261ea0ab8855a0453c",
+  "source_download_sha256": "455d581b1f15bd23472139e40dce356fadd52bbb9a820aa1db73bd36e37b8e5e",
+  "read_only_extract": true
+}

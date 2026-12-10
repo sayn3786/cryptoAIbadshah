@@ -1,0 +1,48 @@
+{
+  "checked_at": "2026-12-06T06:45:48.686399+00:00",
+  "read_only": true,
+  "scope": {
+    "environment": "production",
+    "strategy_name": "close_top5",
+    "timeframe": "1D",
+    "lookback_days": 90
+  },
+  "status_counts": {
+    "OPEN": 9,
+    "CLOSED": 2,
+    "SL_HIT": 94,
+    "EXPIRED": 20,
+    "CANCELLED": 7
+  },
+  "quality_counts": {
+    "good": 132
+  },
+  "flags": {
+    "demo": 0,
+    "stale": 0,
+    "total": 132,
+    "empty_indicators": 0,
+    "zero_input_candles": 0,
+    "closed_before_receipt": 18,
+    "terminal_without_return": 7,
+    "receipt_before_generation": 0,
+    "terminal_without_closed_at": 0,
+    "missing_closed_candle_source": 0,
+    "generated_before_candle_close": 0,
+    "snapshot_created_after_receipt": 0,
+    "with_accepted_receipt_and_closed_at": 48
+  },
+  "interpretation": {
+    "temporal_candidates_at_most": 30,
+    "training_ready": false,
+    "missing_return_not_automatically_error": "Cancelled/unfilled signals may intentionally have no return; inspect individually",
+    "timing_anomaly": "18 closures precede earliest accepted receipt; investigate instead of repairing or inferring delivery",
+    "quality_limit": "Stored good flags and nonempty snapshots do not validate every feature or source timestamp"
+  },
+  "next_checks": [
+    "Investigate receipt/closure chronology and outcome source for 18 affected rows",
+    "Inspect entry fills and cancellation/expiry semantics",
+    "Define finite feature allowlist and daily label contract",
+    "Verify source availability per feature and evaluate chronologically grouped by market day"
+  ]
+}
