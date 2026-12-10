@@ -127,3 +127,21 @@ def test_context_endpoint_calls_no_ai(monkeypatch):
     monkeypatch.setattr(aa, "answer", lambda *a, **k: (_ for _ in ()).throw(AssertionError("no cloud AI here")))
     d = c.get("/api/ask/context?q=how%20is%20tao").json
     assert d["system"] == aa.SYSTEM_SMALL and "TAO SHORT" in d["context"]
+
+
+def test_private_context_has_the_whole_1d_close():
+    snap = dict(SNAP, close_day="2026-12-09",
+                today_1d_picks=[{"symbol": "LINK", "direction": "SHORT", "strength": 70, "entry": 13.2, "stop": 14.1,
+                                 "targets": [12.5, 11.8, 11.0], "rr": 2.4}],
+                not_picked_1d={"BTC": "LOW_STRENGTH 48", "QNT": "NO_DATA"},
+                coins_asked_about={"TAO": {"price": 148.1, "close_1d": "LOW_STRENGTH 55",
+                                           "pattern_alignment": "mixed",
+                                           "signal_1d": {"direction": "SHORT", "strength": 55, "entry": 150,
+                                                         "stop": 160, "targets": [140], "reasons": ["Below EMA50"]}}})
+    t = aa.compact_context(snap)
+    assert "Today's 1D close picks (2026-12-09): LINK SHORT strength 70 entry 13.2 stop 14.1" in t
+    assert "targets 12.5, 11.8, 11 reward to risk 2.4" in t
+    assert "Other coins at the 1D close" in t and "BTC LOW_STRENGTH 48; QNT NO_DATA." in t
+    assert "At the 1D close: LOW_STRENGTH 55. Why: Below EMA50." in t
+    assert t.index("TAO: price") < t.index("Other coins at the 1D close")
+    assert "no picks" in aa.compact_context(dict(SNAP, close_day="2026-12-09", today_1d_picks=[]))

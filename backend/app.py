@@ -7686,9 +7686,12 @@ def _insight_data(b) -> Dict:
     now = datetime.now(timezone.utc)
     now_ms = int(now.timestamp() * 1000)
     d: Dict = {"now": now, "picks": [], "btc_chg": None, "positions": [], "book": {}, "blocked": None,
-               "last": None}
+               "last": None, "close_rejected": {}, "close_day": None}
     try:
-        d["picks"] = list((_close_load(close_publish.close_key(now), close_publish.DAILY) or {}).get("recs") or [])
+        d["close_day"] = close_publish.close_key(now)
+        got = _close_load(d["close_day"], close_publish.DAILY) or {}
+        d["picks"] = list(got.get("recs") or [])
+        d["close_rejected"] = dict(got.get("rejected") or {})
     except Exception:
         pass
     try:
@@ -7772,8 +7775,13 @@ def _ask_snapshot(b, question: str) -> Dict:
         "switch_mode": (b.get("gate") or {}).get("mode"), "new_trades_blocked": d["blocked"],
         "btc_last_daily_close_change_pct": None if d["btc_chg"] is None else round(d["btc_chg"], 2),
         "today_1d_picks": [{"symbol": p.get("symbol"), "direction": p.get("direction"), "strength": p.get("strength"),
-                            "entry": p.get("entry"), "stop": p.get("sl"), "targets": p.get("tp_targets")}
+                            "entry": p.get("entry"), "stop": p.get("sl"), "targets": p.get("tp_targets"),
+                            "rr": p.get("rr_ratio"), "price": p.get("live_price") or p.get("current_price"),
+                            "btc_aligned": p.get("btc_aligned"), "higher_tf": p.get("htf_dir")}
                            for p in d["picks"]],
+        "close_day": d.get("close_day"),
+        # every other coin scanned at the 1D close and why it was not a pick
+        "not_picked_1d": d.get("close_rejected") or {},
         "open_positions": pos, "waiting_to_fill": pend,
         "recent_closed": [{"coin": r.get("coin"), "direction": r.get("direction"), "entry": r.get("fill_px") or r.get("entry"),
                            "exit": r.get("exit_px"), "pnl_usd": r.get("pnl_usd"), "r": r.get("r_mult"),
@@ -7788,8 +7796,14 @@ def _ask_snapshot(b, question: str) -> Dict:
             sig = a.get("signal") or {}
             import pattern_align as _pa
             pa = _pa.summarize({tf: _with_tracked_patterns(sym, tf, get_analysis(sym, tf)) for tf in _pa.TFS})
+            side = "bullish_reasons" if sig.get("direction") == "LONG" else "bearish_reasons"
             coins[sym] = {"price": a.get("price") or a.get("live_price"),
-                          "signal_1d": {"direction": sig.get("direction"), "strength": sig.get("strength", sig.get("score"))},
+                          "signal_1d": {"direction": sig.get("direction"), "strength": sig.get("strength", sig.get("score")),
+                                        "entry": sig.get("entry"), "stop": sig.get("sl"),
+                                        "targets": sig.get("tp_targets"), "rr": sig.get("rr_ratio"),
+                                        "reasons": [str(x)[:110] for x in (sig.get(side) or [])[:4]]},
+                          "close_1d": (d.get("close_rejected") or {}).get(sym)
+                          or ("picked" if any(p.get("symbol") == sym for p in d["picks"]) else None),
                           "pattern_alignment": pa["verdict"]["text"],
                           "patterns": [f"{x['tf']} {x['name']} {x['direction']} {x['status']}" for x in pa["patterns"]][:6]}
         except Exception:
