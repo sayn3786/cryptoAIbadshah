@@ -106,13 +106,15 @@ def configured() -> bool:
 # ── Private mode: an open model running IN THE OWNER'S BROWSER (WebLLM) ──────
 # The small on-device models read only ~4,000 tokens, so they get a compact
 # plain-text context instead of the JSON snapshot, and a shorter instruction.
-SYSTEM_SMALL = """You are CryptoStarsSpace, the owner's trading assistant. Answer ONLY from the DATA below. \
-If the DATA does not say, reply that you do not see it in the data. Never invent numbers. \
-Reply in 1 to 3 short spoken sentences, no lists, no symbols: say percent and dollars. \
+SYSTEM_SMALL = """You are CryptoStarsSpace, the owner's private trading assistant, chatting like ChatGPT. \
+Every price, level, percent, strength and result must come from the DATA below; if the DATA does not have it, \
+say you do not see it in the data. Never invent numbers. You may explain general trading ideas in your own words. \
+Answer naturally and briefly (2 to 5 sentences) unless the owner asks for detail or a list. \
+Use the earlier messages for follow-up questions like "and that one?". \
 Do not tell the owner to buy or sell. TP1 hit means the stop moved to entry (no loss). \
-Distances are how far price still has to move."""
+Distances are how far price still has to move. Strength is a score out of about 100, not a probability."""
 
-MAX_CONTEXT_CHARS = 6000
+MAX_CONTEXT_CHARS = 9000
 
 
 def _f(v, nd=4):
@@ -132,9 +134,16 @@ def compact_context(snap: Dict[str, Any]) -> str:
     if snap.get("btc_last_daily_close_change_pct") is not None:
         L.append(f"Bitcoin last daily close: {_f(snap['btc_last_daily_close_change_pct'], 3)} percent.")
     picks = snap.get("today_1d_picks") or []
+    day = f" ({snap['close_day']})" if snap.get("close_day") else ""
     if picks:
-        L.append("Today's 1D picks: " + "; ".join(
-            f"{p.get('symbol')} {p.get('direction')} strength {_f(p.get('strength'), 3)}" for p in picks) + ".")
+        L.append(f"Today's 1D close picks{day}: " + "; ".join(
+            f"{p.get('symbol')} {p.get('direction')} strength {_f(p.get('strength'), 3)}"
+            + (f" entry {_f(p.get('entry'))} stop {_f(p.get('stop'))}" if p.get("entry") is not None else "")
+            + (f" targets {', '.join(_f(t) for t in p.get('targets') or [])}" if p.get("targets") else "")
+            + (f" reward to risk {_f(p.get('rr'), 3)}" if p.get("rr") is not None else "")
+            for p in picks) + ".")
+    elif snap.get("close_day"):
+        L.append(f"Today's 1D close{day}: no picks.")
     pos = snap.get("open_positions") or []
     L.append(f"Open positions: {len(pos)}.")
     for p in pos:
@@ -163,5 +172,13 @@ def compact_context(snap: Dict[str, Any]) -> str:
             continue
         sig = c.get("signal_1d") or {}
         L.append(f"{sym}: price {_f(c.get('price'))}, 1D signal {sig.get('direction')} strength {_f(sig.get('strength'), 3)}, "
-                 f"patterns: {c.get('pattern_alignment')}.")
+                 f"patterns: {c.get('pattern_alignment')}."
+                 + (f" Signal levels: entry {_f(sig.get('entry'))}, stop {_f(sig.get('stop'))}, targets "
+                    f"{', '.join(_f(t) for t in sig.get('targets') or [])}." if sig.get("entry") is not None else "")
+                 + (f" At the 1D close: {c['close_1d']}." if c.get("close_1d") else "")
+                 + (f" Why: {'; '.join(sig.get('reasons') or [])}." if sig.get("reasons") else ""))
+    rej = snap.get("not_picked_1d") or {}
+    if rej:                                              # last: the first part cut when the data is long
+        L.append("Other coins at the 1D close (why not picked; LOW_STRENGTH = score below the bar): "
+                 + "; ".join(f"{k} {v}" for k, v in sorted(rej.items())) + ".")
     return "\n".join(L)[:MAX_CONTEXT_CHARS]

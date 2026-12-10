@@ -163,25 +163,39 @@
         initProgressCallback: function (r) {
           st.textContent = "On-device model: " + (r && r.text ? r.text : "loading…");
         }
-      });
+      }, { context_window_size: 8192 });   // the whole 1D close + 4 chat turns fit (~300 MB more GPU memory)
     }).then(function (eng) {
       _engine = eng; st.textContent = "🔒 On-device model ready (" + privateModel().split("-Instruct")[0] + ").";
       return eng;
     }).catch(function (e) { _engineLoading = null; st.textContent = ""; throw e; });
     return _engineLoading;
   }
-  function askPrivate(q) {
+  // Like a chat: the last 4 exchanges are remembered (follow-ups work) and the
+  // answer streams in word by word. The data is fetched fresh for each question.
+  var PRIVATE_TURNS = 4, PRIVATE_MAX_TOKENS = 450;
+  function askPrivate(q, onText) {
     return Promise.all([loadEngine(), get("/api/ask/context?q=" + encodeURIComponent(q))]).then(function (x) {
       var eng = x[0], res = x[1];
       if (!res.ok || !res.j || !res.j.context) throw new Error((res.j && res.j.error) || "data unavailable");
       var msgs = [{ role: "system", content: res.j.system + "\n\nDATA:\n" + res.j.context }];
-      _askHistory.slice(-2).forEach(function (h) {
-        msgs.push({ role: "user", content: h.q }); msgs.push({ role: "assistant", content: h.a });
+      _askHistory.slice(-PRIVATE_TURNS).forEach(function (h) {
+        msgs.push({ role: "user", content: h.q }); msgs.push({ role: "assistant", content: String(h.a).slice(0, 700) });
       });
       msgs.push({ role: "user", content: q });
-      return eng.chat.completions.create({ messages: msgs, temperature: 0.2, max_tokens: 220 });
-    }).then(function (reply) {
-      var t = reply && reply.choices && reply.choices[0] && reply.choices[0].message && reply.choices[0].message.content;
+      return eng.chat.completions.create({ messages: msgs, temperature: 0.3, max_tokens: PRIVATE_MAX_TOKENS,
+                                           stream: true }).then(function (stream) {
+        var text = "", it = stream[Symbol.asyncIterator]();
+        function next() {
+          return it.next().then(function (r) {
+            if (r.done) return text;
+            var d = r.value && r.value.choices && r.value.choices[0] && r.value.choices[0].delta;
+            if (d && d.content) { text += d.content; if (onText) onText(text); }
+            return next();
+          });
+        }
+        return next();
+      });
+    }).then(function (t) {
       return (t || "").trim() || "I couldn't put an answer together from the data.";
     });
   }
@@ -225,7 +239,7 @@
     row.appendChild(a);
     log.insertBefore(row, log.firstChild);
     send.disabled = true; $("askInput").value = "";
-    askPrivate(q).then(function (ans) {
+    askPrivate(q, function (t) { a.textContent = "🔒 " + t; }).then(function (ans) {
       a.textContent = "🔒 " + ans;
       _askHistory.push({ q: q, a: ans });
       speakPhone(ans);                                // the phone's voice: the answer stays on the device too
