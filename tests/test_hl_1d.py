@@ -499,3 +499,71 @@ def test_thin_book_skips_and_a_failed_read_does_not_block():
     out = h.step({}, [pick()], io=LiqIO({"spread_pct": 0.05, "depth_usd": 500_000}, mids={"SOL": 100.5}),
                  now_ms=0, conf=CONF)
     assert len(out["placed"]) == 1
+
+
+class ShockIO(FakeIO):
+    def __init__(self, closes, **kw):
+        super().__init__(**kw)
+        self._closes = closes
+        self.marks = {}
+
+    def candles_1h(self, coin, now_ms):
+        return self._closes
+
+    def reduce(self, coin, size, cloid):
+        self.calls.append(("reduce", coin, size))
+        return {"status": "ok"}
+
+    def mark_shock(self, coin, ms):
+        self.marks[coin] = ms
+
+
+def _open_long(**kw):
+    return {"s1": {"signal_id": "s1", "symbol": "SOL", "coin": "SOL", "direction": "LONG", "state": "open",
+                   "placed_ms": 0, "filled_ms": 0, "size": 2.0, "sz_decimals": 2, "tps": [105, 110, 115],
+                   "entry": 100.0, "sl": 90.0, "tps_ok": True, "tp_tries": {}, **kw}}
+
+
+DROP = [{"t": k * H, "c": c} for k, c in enumerate([100, 100, 99, 98, 97, 94])]       # -0.6R in 4h
+
+
+def test_shock_move():
+    r = _open_long()["s1"]
+    assert abs(h.shock_move(r, DROP) - (-0.6)) < 1e-9                  # 94 vs 100 four hours earlier
+    assert h.shock_move(r, DROP[:4]) is None
+
+
+def test_half_switch_closes_half_once_and_marks_it(monkeypatch):
+    monkeypatch.setenv("HL_1D_SHOCK_EXIT", "half")
+    io = ShockIO(DROP, positions=[{"coin": "SOL", "size": 2.0}])
+    book = _open_long()
+    out = h.step(book, [], io=io, now_ms=6 * H + 5, conf=CONF)
+    assert [c for c in io.calls if c[0] == "reduce"] == [("reduce", "SOL", 1.0)]
+    assert book["s1"]["shock_ms"] and book["s1"]["state"] == "open" and io.marks == {"SOL": 6 * H + 5}
+    assert out["shocked"] == ["SOL half (-0.60R in 4h)"]
+    io.calls.clear()
+    h.step(book, [], io=io, now_ms=8 * H, conf=CONF)
+    assert not [c for c in io.calls if c[0] == "reduce"]               # once per trade
+
+
+def test_switch_off_after_tp1_or_small_moves(monkeypatch):
+    io = ShockIO(DROP, positions=[{"coin": "SOL", "size": 2.0}])
+    h.step(_open_long(), [], io=io, now_ms=6 * H, conf=CONF)
+    assert not [c for c in io.calls if c[0] == "reduce"]               # default: off
+    monkeypatch.setenv("HL_1D_SHOCK_EXIT", "half")
+    io = ShockIO(DROP, positions=[{"coin": "SOL", "size": 1.3}])       # TP1 already took a third
+    h.step(_open_long(), [], io=io, now_ms=6 * H, conf=CONF)
+    assert not [c for c in io.calls if c[0] == "reduce"]
+    calm = [{"t": k * H, "c": c} for k, c in enumerate([100, 100, 99, 98, 97, 96])]
+    io = ShockIO(calm, positions=[{"coin": "SOL", "size": 2.0}])
+    h.step(_open_long(), [], io=io, now_ms=6 * H, conf=CONF)
+    assert not [c for c in io.calls if c[0] == "reduce"]               # -0.3R: no shock
+
+
+def test_full_switch_closes_the_trade(monkeypatch):
+    monkeypatch.setenv("HL_1D_SHOCK_EXIT", "full")
+    io = ShockIO(DROP, positions=[{"coin": "SOL", "size": 2.0}])
+    book = _open_long()
+    h.step(book, [], io=io, now_ms=6 * H, conf=CONF)
+    assert ("reduce", "SOL", 2.0) in io.calls and book["s1"]["state"] == "closed"
+    assert "fast drop" in book["s1"]["reason"]

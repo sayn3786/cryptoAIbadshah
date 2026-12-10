@@ -86,6 +86,29 @@ def breakeven_trigger() -> Union[float, str]:
     return r if r > 0 else DEFAULT_BREAKEVEN_TRIGGER
 
 
+def shock_marks(env: Optional[str] = None) -> Dict[str, int]:
+    """{coin: ms} of 1D-book fast-drop exits on this account (hl_1d.mark_shock):
+    that reduction is NOT TP1. Best-effort: {} when unreadable."""
+    try:
+        import json as _json
+        import kv as _kv
+        k = f"hl:shock:{hl_account._env(env)}:{hl_account.account_address().lower()}"
+        d = _json.loads(_kv.get_value(k) or "{}")
+        return {str(c): int(v) for c, v in d.items()} if isinstance(d, dict) else {}
+    except Exception:                                    # noqa: BLE001
+        return {}
+
+
+def closed_after(coin: str, fills: Optional[List[Dict[str, Any]]], since_ms: int) -> bool:
+    """A closing fill on `coin` after `since_ms` (a real target after a fast-drop exit)."""
+    for f in fills or []:
+        if isinstance(f, dict) and str(f.get("coin")) == str(coin) and str(f.get("dir") or "").startswith("Close"):
+            t = _num(f.get("time"))
+            if t is not None and t > since_ms:
+                return True
+    return False
+
+
 def partially_closed(coin: str, fills: Optional[List[Dict[str, Any]]]) -> bool:
     """A closing fill on `coin` after its most recent opening fill."""
     opens, closes = [], []
@@ -140,7 +163,8 @@ def plan(positions: List[Dict[str, Any]], orders: List[Dict[str, Any]],
          fills: Optional[List[Dict[str, Any]]] = None, *,
          trigger: Union[float, str, None] = None,
          now_ms: Optional[int] = None,
-         unprotected_since: Optional[Dict[str, int]] = None) -> List[Dict[str, Any]]:
+         unprotected_since: Optional[Dict[str, int]] = None,
+         shocks: Optional[Dict[str, int]] = None) -> List[Dict[str, Any]]:
     """What to do for each open position. Pure.
 
     `positions` are hl_account.parse_state rows; `orders` Hyperliquid's
@@ -198,8 +222,13 @@ def plan(positions: List[Dict[str, Any]], orders: List[Dict[str, Any]],
         others = [o for o in stops if o not in at_entry]
         biggest = max((_num(o.get("sz")) or 0) for o in stops)
         step = 10 ** -max(0, sz_dec)
-        shrank = biggest > size + step / 2 and str(coin) not in entry_resting
-        partial = shrank or partially_closed(coin, fills)  # position shrank below its stop / a close fill
+        shock_ms = (shocks or {}).get(str(coin))
+        if shock_ms:
+            # a 1D fast-drop exit halved this position: only a LATER close (a target) is TP1
+            partial = closed_after(coin, fills, shock_ms + 60_000)
+        else:
+            shrank = biggest > size + step / 2 and str(coin) not in entry_resting
+            partial = shrank or partially_closed(coin, fills)  # position shrank below its stop / a close fill
 
         if at_entry:
             if others:
@@ -303,7 +332,7 @@ def run(*, env: Optional[str] = None,
     now_ms = int(time.time() * 1000)
     since = _track_unprotected(e, unprotected(positions, orders, mids), now_ms)
     actions = plan(positions, orders, mids, table, fills, now_ms=now_ms,
-                   unprotected_since=since)
+                   unprotected_since=since, shocks=shock_marks(e))
 
     from manager_execution_evidence import configured_observer, observed_call
     observer = (observer_fn or configured_observer(e)) if evidence else None

@@ -46,6 +46,7 @@ SDK, the network or a database.
 """
 from __future__ import annotations
 
+import json
 import os
 from typing import Any, Callable, Dict, List, Optional
 
@@ -208,6 +209,78 @@ def new_trades_block(book: Dict[str, Dict[str, Any]], now_ms: int, *, net: Optio
         return "DAILY_LOSS_STOP"
     if drift_since is not None and drift(book, drift_since)["tripped"]:
         return "DRIFT"
+    return None
+
+
+# ── Fast-drop exit (owner, Dec 10 2026; shock_exit_test ADV50) ──────────────
+# HL_1D_SHOCK_EXIT = off (default) | half | full. Before TP1, once per hour:
+# when the last CLOSED 1H candle's close is >= 0.5R against the trade versus the
+# close 4 hours earlier (R = entry -> original stop), close half (or all) at
+# market, once per trade. Not a proven edge (it failed the "more money" bar):
+# it trades a little profit for far fewer full stop-outs. The half's marker
+# (io.mark_shock) keeps the break-even manager from mistaking it for TP1.
+SHOCK_WINDOW_H, SHOCK_R = 4, 0.5
+
+
+def shock_mode() -> str:
+    m = os.getenv("HL_1D_SHOCK_EXIT", "off").strip().lower()
+    return m if m in ("half", "full") else "off"
+
+
+def shock_move(r: Dict[str, Any], closes: List[Dict[str, Any]]) -> Optional[float]:
+    """The move in R (in the trade's favour > 0) from the close SHOCK_WINDOW_H hours
+    before the last closed 1H candle to it, using only candles after the fill.
+    `closes` = [{"t": open_ms, "c": close}] oldest first. None if too few."""
+    filled = int(r.get("filled_ms") or 0)
+    rows = [c for c in closes if int(c["t"]) >= filled // HOUR_MS * HOUR_MS]
+    if len(rows) < SHOCK_WINDOW_H + 1:
+        return None
+    entry, sl = float(r["entry"]), float(r["sl"])
+    risk = abs(entry - sl)
+    if risk <= 0:
+        return None
+    sgn = 1 if r["direction"] == "LONG" else -1
+    return sgn * (float(rows[-1]["c"]) - float(rows[-1 - SHOCK_WINDOW_H]["c"])) / risk
+
+
+def _shock_check(r: Dict[str, Any], io: Any, positions: Dict[str, Any], now_ms: int,
+                 out: Dict[str, Any]) -> Optional[str]:
+    """Runs the fast-drop exit for one open trade; "closed" when it closed all."""
+    mode = shock_mode()
+    if mode == "off" or r.get("shock_ms"):
+        return None
+    hour = now_ms // HOUR_MS
+    if r.get("shock_hour") == hour:
+        return None                                      # once per hour, as tested
+    candles = getattr(io, "candles_1h", None)
+    if candles is None:
+        return None
+    r["shock_hour"] = hour
+    coin = r["coin"]
+    live = _live_size(r, positions)
+    if r.get("size") and live < float(r["size"]) * 0.97:
+        return None                                      # TP1 already took a part: the rule is before TP1
+    mv = shock_move(r, candles(coin, now_ms))
+    if mv is None or mv > -SHOCK_R:
+        return None
+    sz = live if mode == "full" else io.round_sz(live / 2, int(r.get("sz_decimals") or 0))
+    if not sz:
+        return None
+    ok, detail = io.accepted(io.reduce(coin, sz, io.cloid(r["signal_id"], "shock")))
+    if not ok:
+        out["errors"].append({"coin": coin, "step": "fast-drop exit", "error": str(detail)[:120]})
+        return None
+    r.update(shock_ms=now_ms, shock_move_r=round(mv, 2), shock_mode=mode)
+    mark = getattr(io, "mark_shock", None)
+    if mark is not None:
+        mark(coin, now_ms)
+    out.setdefault("shocked", []).append(f"{coin} {mode} ({mv:+.2f}R in {SHOCK_WINDOW_H}h)")
+    if mode == "full":
+        io.cancel_exits(coin)
+        r.update(state="closed", closed_ms=now_ms,
+                 reason=f"closed on a fast drop ({mv:+.2f}R in {SHOCK_WINDOW_H}h, before TP1)")
+        out["closed"].append(r)
+        return "closed"
     return None
 
 
@@ -423,6 +496,11 @@ def step(book: Dict[str, Dict[str, Any]], picks: List[Dict[str, Any]], *, io: An
                 _repair_tps(r, io, table, out, _live_size(r, positions), now_ms)
         except Exception as exc:                         # noqa: BLE001 - never blocks the exits below
             out["errors"].append({"coin": coin, "step": "tp repair", "error": type(exc).__name__})
+        try:
+            if _shock_check(r, io, positions, now_ms, out) == "closed":
+                continue
+        except Exception as exc:                         # noqa: BLE001 - never blocks the exits below
+            out["errors"].append({"coin": coin, "step": "fast-drop exit", "error": type(exc).__name__})
         why = None
         if now_ms - (r.get("filled_ms") or r["placed_ms"]) >= HOLD_MS:
             why = "held 7 days (the time limit) - closed at market"
@@ -833,6 +911,29 @@ def real_io(*, status_fn: Callable[[str], Optional[str]], net: Optional[str] = N
 
         def order(self, cloid):
             return ha.order_status(cloid, env=ENV)
+
+        def candles_1h(self, coin, now_ms):
+            """CLOSED 1H candles of the last ~10 hours, oldest first: [{"t", "c"}]."""
+            rows = ha._post_info({"type": "candleSnapshot", "req": {
+                "coin": coin, "interval": "1h", "startTime": now_ms - 10 * HOUR_MS, "endTime": now_ms}}, env=ENV) or []
+            out = [{"t": int(x["t"]), "c": float(x["c"])} for x in rows
+                   if isinstance(x, dict) and int(x.get("t") or 0) + HOUR_MS <= now_ms]
+            return sorted(out, key=lambda x: x["t"])
+
+        def reduce(self, coin, size, cloid):
+            return he.send_market_reduce(coin, size, cloid, ENV)
+
+        def mark_shock(self, coin, ms):
+            """Tell the break-even manager this coin's reduction was a fast-drop
+            exit, not TP1 (hl_manage.shock_marks)."""
+            try:
+                import kv as _kv
+                k = f"hl:shock:{ENV}:{ha.account_address().lower()}"
+                d = json.loads(_kv.get_value(k) or "{}")
+                d[str(coin)] = int(ms)
+                _kv.set_value(k, json.dumps(d), ttl_seconds=14 * 86_400)
+            except Exception:                            # noqa: BLE001
+                pass
 
         def liquidity(self, coin):
             data = ha._post_info({"type": "l2Book", "coin": coin}, env=ENV) or {}

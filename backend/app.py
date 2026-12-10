@@ -7555,6 +7555,10 @@ def _hl_1d_pass(now_ms=None, net=None, spec=None) -> dict:
         for kind in ("placed", "filled"):
             for r in res[kind]:
                 say(_h1.note(kind, {**r, "_record": rec}, net))
+        for what in res.get("shocked") or []:
+            say(f"⚡ 1D {net} · {what}: fast drop against the trade before TP1 - "
+                + ("closed HALF at market; the rest keeps its stop and targets" if "half" in what
+                   else "closed at market"))
         for r in res["closed"]:
             if r.get("pnl_usd") is None:              # cancelled, or the P&L comes a pass later
                 say(_h1.note("closed", {**r, "_record": rec}, net))
