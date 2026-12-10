@@ -1,0 +1,6 @@
+# Optional research-only environment. Never included in runtime requirements.
+scikit-learn==1.7.2
+numpy==2.2.6
+scipy==1.15.3
+joblib==1.5.2
+threadpoolctl==3.6.0

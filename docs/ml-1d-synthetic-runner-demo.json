@@ -1,0 +1,75 @@
+{
+  "version": "daily_synthetic_evaluation_runner_v1",
+  "data_kind": "SYNTHETIC_ONLY",
+  "package_versions": {
+    "sklearn": "1.7.2",
+    "numpy": "2.2.6"
+  },
+  "model_config": {
+    "C": 1,
+    "solver": "lbfgs",
+    "max_iter": 1000
+  },
+  "training_audit_sha256": "d140c52afb89bcb9dd23e392c4d44032fb0b4a749f81a37358b0a617055c7961",
+  "training_ready": false,
+  "inference_enabled": false,
+  "evidence_status": "SYNTHETIC_WIRING_TEST_NOT_MARKET_PERFORMANCE",
+  "coverage": {
+    "train": {
+      "rows": 189,
+      "publication_days": 63,
+      "first_day": "2025-01-01",
+      "last_day": "2025-03-04",
+      "source_counts": {
+        "okx": 189
+      },
+      "proposed_minimum_days": 60,
+      "missing_days": 0
+    },
+    "validation": {
+      "rows": 63,
+      "publication_days": 21,
+      "first_day": "2025-03-06",
+      "last_day": "2025-03-26",
+      "source_counts": {
+        "okx": 63
+      },
+      "proposed_minimum_days": 20,
+      "missing_days": 0
+    },
+    "test": {
+      "rows": 66,
+      "publication_days": 22,
+      "first_day": "2025-03-28",
+      "last_day": "2025-04-18",
+      "source_counts": {
+        "okx": 66
+      },
+      "proposed_minimum_days": 20,
+      "missing_days": 0
+    },
+    "purged": {
+      "rows": 6,
+      "publication_days": 2,
+      "first_day": "2025-03-05",
+      "last_day": "2025-03-27",
+      "source_counts": {
+        "okx": 6
+      }
+    }
+  },
+  "report_sha256": "ae6b257e6491cfa8e7f6dc981dbd569f41e20807db014a929472b767ca4b39c7",
+  "scores": {
+    "validation": {
+      "candidate_log_loss": 0.06543055688831792,
+      "uniform_log_loss": 1.0986122886681096,
+      "training_prior_log_loss": 1.0986122886681096
+    },
+    "test": {
+      "candidate_log_loss": 0.06543132526452339,
+      "uniform_log_loss": 1.0986122886681098,
+      "training_prior_log_loss": 1.0986122886681098
+    }
+  },
+  "warning": "Fabricated, deliberately separable data; scores show wiring only, not market performance."
+}
