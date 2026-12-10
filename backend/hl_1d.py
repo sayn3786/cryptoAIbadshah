@@ -162,16 +162,80 @@ def loss_24h(book: Dict[str, Dict[str, Any]], now_ms: int) -> float:
     return round(max(0.0, -pnl), 2)
 
 
+# ── Drift alarm (owner, Dec 10 2026) ─────────────────────────────────────────
+# The book watches its own live results. Once 30+ trades have closed since the
+# owner last turned trading ON, it stops NEW trades when the last 30 average
+# below -0.2R or the R drawdown since then passes 25R (well beyond the backtest's
+# normal swings), and alerts once. Open trades keep their stops and targets.
+# Turning trading ON again restarts the count from that moment.
+DRIFT_N, DRIFT_MIN_AVG_R, DRIFT_MAX_DD_R = 30, -0.20, 25.0
+
+
+def drift(book: Dict[str, Dict[str, Any]], since_ms: int = 0) -> Dict[str, Any]:
+    """Live results since `since_ms`: {n, avg_last_r, dd_r, tripped, why}."""
+    n_win = int(os.getenv("HL_1D_DRIFT_N", DRIFT_N) or DRIFT_N)
+    min_avg = float(os.getenv("HL_1D_DRIFT_MIN_AVG_R", DRIFT_MIN_AVG_R) or DRIFT_MIN_AVG_R)
+    max_dd = float(os.getenv("HL_1D_DRIFT_MAX_DD_R", DRIFT_MAX_DD_R) or DRIFT_MAX_DD_R)
+    rows = sorted((r for r in book.values() if r.get("r_mult") is not None and r.get("closed_ms")
+                   and int(r["closed_ms"]) >= int(since_ms or 0)), key=lambda r: int(r["closed_ms"]))
+    rs = [float(r["r_mult"]) for r in rows]
+    eq = peak = dd = 0.0
+    for x in rs:
+        eq += x
+        peak = max(peak, eq)
+        dd = max(dd, peak - eq)
+    last = rs[-n_win:]
+    avg = round(sum(last) / len(last), 3) if last else None
+    why = None
+    if len(rs) >= n_win and avg is not None and avg < min_avg:
+        why = f"the last {n_win} closed trades average {avg:+.2f}R (alarm below {min_avg:+.2f}R)"
+    elif len(rs) >= n_win and dd > max_dd:
+        why = f"the drawdown since trading was turned on is {dd:.1f}R (alarm above {max_dd:g}R)"
+    return {"n": len(rs), "avg_last_r": avg, "dd_r": round(dd, 2), "tripped": why is not None, "why": why,
+            "window": n_win}
+
+
 def new_trades_block(book: Dict[str, Dict[str, Any]], now_ms: int, *, net: Optional[str] = None,
-                     paused: bool = False, conf: Optional[Dict[str, float]] = None) -> Optional[str]:
-    """Why no NEW trade may open this pass (open ones are still followed), or None."""
+                     paused: bool = False, conf: Optional[Dict[str, float]] = None,
+                     drift_since: Optional[int] = None) -> Optional[str]:
+    """Why no NEW trade may open this pass (open ones are still followed), or None.
+    `drift_since` (ms the owner last turned trading ON) switches the drift alarm on."""
     if paused:
         return "PAUSED"
     c = conf or cfg(net)
     lim = c.get("daily_loss_usd")
     if lim and loss_24h(book, now_ms) >= lim - 1e-9:
         return "DAILY_LOSS_STOP"
+    if drift_since is not None and drift(book, drift_since)["tripped"]:
+        return "DRIFT"
     return None
+
+
+# ── Liquidity check (owner, Dec 10 2026) ─────────────────────────────────────
+MAX_SPREAD_PCT, MIN_DEPTH_USD, DEPTH_BAND = 0.5, 10_000.0, 0.01
+
+
+def book_liquidity(levels: Any) -> Optional[Dict[str, float]]:
+    """{spread_pct, depth_usd} from a Hyperliquid l2Book `levels` [[bids], [asks]]:
+    depth = $ resting within 1% of the mid on both sides. None if unreadable."""
+    try:
+        bids = [(float(x["px"]), float(x["sz"])) for x in levels[0]]
+        asks = [(float(x["px"]), float(x["sz"])) for x in levels[1]]
+    except (TypeError, KeyError, ValueError, IndexError):
+        return None
+    if not bids or not asks:
+        return None
+    mid = (bids[0][0] + asks[0][0]) / 2
+    if mid <= 0:
+        return None
+    depth = sum(px * sz for px, sz in bids + asks if abs(px - mid) <= DEPTH_BAND * mid)
+    return {"spread_pct": round((asks[0][0] - bids[0][0]) / mid * 100, 4), "depth_usd": round(depth, 2)}
+
+
+def too_thin(liq: Optional[Dict[str, float]]) -> bool:
+    if not liq:
+        return False                                     # unreadable: never blocks on its own
+    return liq["spread_pct"] > MAX_SPREAD_PCT or liq["depth_usd"] < MIN_DEPTH_USD
 
 
 def _f(x) -> Optional[float]:
@@ -409,6 +473,15 @@ def step(book: Dict[str, Dict[str, Any]], picks: List[Dict[str, Any]], *, io: An
         if not mid or sgn * (mid - lv["sl"]) <= 0 or sgn * (mid - lv["tps"][0]) >= 0:
             out["skipped"][sym] = "PRICE_MOVED_ON"            # already through the stop or TP1
             continue
+        liq_fn = getattr(io, "liquidity", None)
+        if liq_fn is not None:
+            try:
+                liq = liq_fn(coin)
+            except Exception:                            # noqa: BLE001 - a failed read never blocks
+                liq = None
+            if too_thin(liq):
+                out["skipped"][sym] = "THIN_BOOK"
+                continue
         same = {r["coin"] for r in book.values() if _active(r) and r["direction"] == lv["direction"]}
         factor = size_cap.factor(len(same))
         sz = size_for(lv, conf["risk_usd"], factor)
@@ -760,6 +833,10 @@ def real_io(*, status_fn: Callable[[str], Optional[str]], net: Optional[str] = N
 
         def order(self, cloid):
             return ha.order_status(cloid, env=ENV)
+
+        def liquidity(self, coin):
+            data = ha._post_info({"type": "l2Book", "coin": coin}, env=ENV) or {}
+            return book_liquidity(data.get("levels"))
 
         def place(self, coin, is_buy, size, px, sl, tp, cl, lev):
             return he.entry_status(he.send_limit_open_with_tpsl(

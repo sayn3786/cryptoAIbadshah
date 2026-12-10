@@ -438,3 +438,64 @@ def test_a_claim_without_an_order_on_hyperliquid_is_skipped():
     ClaimIO.claimed = {"s1"}
     out = h.step({}, [pick()], io=ClaimIO(mids={"SOL": 100.5}), now_ms=0, conf=CONF)
     assert out["skipped"]["SOL"] == "ALREADY_PLACED" and not out["placed"]
+
+
+def _closed(n, r, t0=0):
+    return {f"c{t0 + k}": {"state": "closed", "r_mult": r, "closed_ms": (t0 + k + 1) * H, "pnl_usd": r * 11}
+            for k in range(n)}
+
+
+def test_drift_needs_30_trades_then_trips_on_a_bad_average():
+    assert not h.drift(_closed(29, -0.5))["tripped"]                     # too few to judge
+    d = h.drift(_closed(30, -0.5))
+    assert d["tripped"] and "average -0.50R" in d["why"] and d["n"] == 30
+    assert not h.drift(_closed(30, 0.1))["tripped"]
+
+
+def test_drift_trips_on_a_deep_drawdown_and_counts_from_the_resume():
+    book = {**_closed(20, 1.0), **_closed(30, -0.9, t0=20)}             # 27R down from the peak, avg -0.9
+    assert h.drift(book)["tripped"]
+    book = {**_closed(40, 0.6), **_closed(30, -0.9, t0=40)}             # avg of last 30 -0.9 also trips
+    assert h.drift(book)["tripped"]
+    resumed = 71 * H                                                     # owner turned trading ON after them
+    assert not h.drift(book, resumed)["tripped"] and h.drift(book, resumed)["n"] == 0
+
+
+def test_block_order_and_drift_switch():
+    bad = _closed(30, -0.5, t0=1000)                                     # closed long ago (no 24h loss)
+    now = 5000 * H
+    assert h.new_trades_block(bad, now, conf=CONF) is None               # drift check off unless asked
+    assert h.new_trades_block(bad, now, conf=CONF, drift_since=0) == "DRIFT"
+    assert h.new_trades_block(bad, now, conf=CONF, paused=True, drift_since=0) == "PAUSED"
+
+
+def test_book_liquidity_and_thin_rule():
+    levels = [[{"px": "99.9", "sz": "100"}, {"px": "98.5", "sz": "100"}],
+              [{"px": "100.1", "sz": "50"}, {"px": "102", "sz": "500"}]]
+    liq = h.book_liquidity(levels)
+    assert liq == {"spread_pct": 0.2, "depth_usd": round(99.9 * 100 + 100.1 * 50, 2)}
+    assert not h.too_thin(liq)                                           # $14,995 within 1%, 0.2% spread: fine
+    assert not h.too_thin({"spread_pct": 0.1, "depth_usd": 50_000}) and h.too_thin({"spread_pct": 0.8, "depth_usd": 1e6})
+    assert not h.too_thin(None) and h.book_liquidity([[], []]) is None
+
+
+class LiqIO(FakeIO):
+    def __init__(self, liq, **kw):
+        super().__init__(**kw)
+        self._liq = liq
+
+    def liquidity(self, coin):
+        if isinstance(self._liq, Exception):
+            raise self._liq
+        return self._liq
+
+
+def test_thin_book_skips_and_a_failed_read_does_not_block():
+    out = h.step({}, [pick()], io=LiqIO({"spread_pct": 0.9, "depth_usd": 2_000}, mids={"SOL": 100.5}),
+                 now_ms=0, conf=CONF)
+    assert out["skipped"]["SOL"] == "THIN_BOOK" and not out["placed"]
+    out = h.step({}, [pick()], io=LiqIO(RuntimeError("down"), mids={"SOL": 100.5}), now_ms=0, conf=CONF)
+    assert len(out["placed"]) == 1
+    out = h.step({}, [pick()], io=LiqIO({"spread_pct": 0.05, "depth_usd": 500_000}, mids={"SOL": 100.5}),
+                 now_ms=0, conf=CONF)
+    assert len(out["placed"]) == 1
