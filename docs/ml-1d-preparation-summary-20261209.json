@@ -1,0 +1,29 @@
+{
+  "feature_version": "daily_stored_technicals_v1",
+  "label_version": "post_receipt_next_hour_24h_spot_20bps_v1",
+  "as_of": "2026-12-09T15:29:42.340484+00:00",
+  "source_sha256": "08427426ca05898dfba8e5240ec578db655abf6546ef78d707ebb87f6e78e86c",
+  "input_rows": 147,
+  "prepared_rows": 25,
+  "rejected_reasons": {
+    "INVALID_TIMESTAMP": 75,
+    "MISSING_OR_NONFINITE_FEATURE": 42,
+    "LABEL_SOURCE_OR_VERSION_MISMATCH": 5
+  },
+  "training_ready": false,
+  "publication_days": 10,
+  "source_counts": {
+    "okx": 22,
+    "gateio": 3
+  },
+  "feature_qualified_rows": 30,
+  "provider_rate_limited_rows": 5,
+  "prepared_sha256": "d719043c380329cb68983584c479191e30efa4120e9d768f1477d685c76f5fcb",
+  "status": "OFFLINE_INPUT_VERIFIED_NOT_TRAINING_READY",
+  "notes": [
+    "75 rows lack accepted publication receipts; INVALID_TIMESTAMP is the current generic gate reason.",
+    "42 rows lack one or more required finite features.",
+    "Five candle requests returned HTTP 429; no retries or exchange substitution performed.",
+    "Gross spot labels are research targets, not execution P&L or demonstrated predictive performance."
+  ]
+}

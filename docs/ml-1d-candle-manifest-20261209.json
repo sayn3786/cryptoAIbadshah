@@ -1,0 +1,207 @@
+{
+  "as_of": "2026-12-09T15:29:42.340484+00:00",
+  "input_sha256": "08427426ca05898dfba8e5240ec578db655abf6546ef78d707ebb87f6e78e86c",
+  "requests": [
+    {
+      "signal_id": "ef62438a-041d-40f6-a46e-dc4b6159b7bf",
+      "source": "okx",
+      "request_url": "https://www.okx.com/api/v5/market/history-candles?instId=PAXG-USDT&bar=1H&after=1795309200000&limit=100",
+      "retrieved_at": "2026-12-09T15:31:08.185355+00:00",
+      "candles_sha256": "c5483d07111ff68fe58212a9767cd9856916ce9907dc89e20c88c13f44f47dc2",
+      "candle_count": 24
+    },
+    {
+      "signal_id": "b6f695b6-ffc3-4a05-a6a9-82fc342f0bff",
+      "source": "okx",
+      "request_url": "https://www.okx.com/api/v5/market/history-candles?instId=ALGO-USDT&bar=1H&after=1795309200000&limit=100",
+      "retrieved_at": "2026-12-09T15:31:08.135674+00:00",
+      "candles_sha256": "ba394ca4f3f95e250105d9bff89f995ed5b948c783119bfa3cbd935bc3d6bf40",
+      "candle_count": 24
+    },
+    {
+      "signal_id": "a44c4871-b908-4da0-9429-6b1274a5fc76",
+      "source": "okx",
+      "request_url": "https://www.okx.com/api/v5/market/history-candles?instId=ZEC-USDT&bar=1H&after=1795395600000&limit=100",
+      "retrieved_at": "2026-12-09T15:31:08.124141+00:00",
+      "candles_sha256": "7c1b6ddd35ba366fde4cd74ab453b3e776574c6acb5457cd3916630acc1fec9c",
+      "candle_count": 24
+    },
+    {
+      "signal_id": "e3a71c80-cddf-4ee3-8349-8dad9e59a0e8",
+      "source": "okx",
+      "request_url": "https://www.okx.com/api/v5/market/history-candles?instId=ADA-USDT&bar=1H&after=1795395600000&limit=100",
+      "retrieved_at": "2026-12-09T15:31:08.343705+00:00",
+      "candles_sha256": "60d8de1a0b0be9ff39fa98bf668141b13a77b9bc0baa0aef7ec81bcd5a7b8191",
+      "candle_count": 24
+    },
+    {
+      "signal_id": "58af3507-2aa1-414f-b1be-05d88fb0fcca",
+      "source": "okx",
+      "request_url": "https://www.okx.com/api/v5/market/history-candles?instId=BNB-USDT&bar=1H&after=1795395600000&limit=100",
+      "retrieved_at": "2026-12-09T15:31:08.328696+00:00",
+      "candles_sha256": "25344569b79bca4e4c2628f45ff8d69c966b75827371174c2bcbedf94959da55",
+      "candle_count": 24
+    },
+    {
+      "signal_id": "5381ad82-a840-406e-b304-2d2cff04395c",
+      "source": "gateio",
+      "request_url": "https://api.gateio.ws/api/v4/spot/candlesticks?currency_pair=PAXG_USDT&interval=1h&from=1795309200&to=1795395599",
+      "retrieved_at": "2026-12-09T15:31:08.863069+00:00",
+      "candles_sha256": "4341ac3dd7030c6da3e3d5abbe52eaa72eac32d58e3563a115e61b7f620a198d",
+      "candle_count": 24
+    },
+    {
+      "signal_id": "7fe2a168-cc98-4541-9c93-424a8986c8ee",
+      "source": "okx",
+      "request_url": "https://www.okx.com/api/v5/market/history-candles?instId=RENDER-USDT&bar=1H&after=1795482000000&limit=100",
+      "retrieved_at": "2026-12-09T15:31:08.597300+00:00",
+      "candles_sha256": "ca0b5b03abbdb6db27f254ed203710c80cd5db17e3764c79491ac1253e2c6c53",
+      "candle_count": 24
+    },
+    {
+      "signal_id": "f07b23cd-3a96-4110-9e2e-a8cfe5c73084",
+      "source": "okx",
+      "request_url": "https://www.okx.com/api/v5/market/history-candles?instId=ADA-USDT&bar=1H&after=1795482000000&limit=100",
+      "retrieved_at": "2026-12-09T15:31:08.581541+00:00",
+      "candles_sha256": "bd124e9cdaeffeeea6cc30ffd6079c65ae6f7caf81d1dbcc94023088325f9f11",
+      "candle_count": 24
+    },
+    {
+      "signal_id": "1a77a2e1-404c-4ea2-886b-954196504c04",
+      "source": "okx",
+      "request_url": "https://www.okx.com/api/v5/market/history-candles?instId=ICP-USDT&bar=1H&after=1795482000000&limit=100",
+      "retrieved_at": "2026-12-09T15:31:08.777901+00:00",
+      "candles_sha256": "a98711e2fa9b57033bdc1249522df5785a039759c80eeb50dfb7be66da42210d",
+      "candle_count": 24
+    },
+    {
+      "signal_id": "6c10e743-384a-4b78-9794-e9b47cd31423",
+      "source": "okx",
+      "request_url": "https://www.okx.com/api/v5/market/history-candles?instId=FET-USDT&bar=1H&after=1795482000000&limit=100",
+      "retrieved_at": "2026-12-09T15:31:08.804469+00:00",
+      "candles_sha256": "f2a12b53076a798be9f1f6db568d072c0f644fce6cdfe9dba6b8cbcd46026e99",
+      "candle_count": 24
+    },
+    {
+      "signal_id": "7bf4b5c8-b3ac-4a16-812c-ca98d05fa072",
+      "source": "okx",
+      "request_url": "https://www.okx.com/api/v5/market/history-candles?instId=SOL-USDT&bar=1H&after=1795482000000&limit=100",
+      "retrieved_at": "2026-12-09T15:31:08.961969+00:00",
+      "candles_sha256": "1d4646ac663ad302f27dbab2e389bf59fe4d4bc546ddedddf630fc9fb9a53c5b",
+      "candle_count": 24
+    },
+    {
+      "signal_id": "f3ad0618-a897-4f50-b16b-0dbba5dce73f",
+      "source": "okx",
+      "request_url": "https://www.okx.com/api/v5/market/history-candles?instId=ICP-USDT&bar=1H&after=1795568400000&limit=100",
+      "retrieved_at": "2026-12-09T15:31:09.009814+00:00",
+      "candles_sha256": "a3341d6c1c0fcf09446c10ab47cc384bfb5b8c50f7f73863d63a7b121ea50cb3",
+      "candle_count": 24
+    },
+    {
+      "signal_id": "3fa6d5f8-9963-4a5f-9eb9-932dadaa87d4",
+      "source": "okx",
+      "request_url": "https://www.okx.com/api/v5/market/history-candles?instId=ZEC-USDT&bar=1H&after=1795914000000&limit=100",
+      "retrieved_at": "2026-12-09T15:31:09.044412+00:00",
+      "candles_sha256": "8f2b4efec5585b1f91ac6d8750b4dbdbe02a448025bee9cd190c27a1e31088b1",
+      "candle_count": 24
+    },
+    {
+      "signal_id": "bf06c0e4-211d-441c-a99f-de3822d96b9d",
+      "source": "okx",
+      "request_url": "https://www.okx.com/api/v5/market/history-candles?instId=RENDER-USDT&bar=1H&after=1796086800000&limit=100",
+      "retrieved_at": "2026-12-09T15:31:09.167379+00:00",
+      "candles_sha256": "08405d1dace583f069b257e69b6966996f1e151aa05ddd4e39afee9464d04c83",
+      "candle_count": 24
+    },
+    {
+      "signal_id": "9a07afc6-2566-4ffd-975e-c9cfc274ea00",
+      "source": "okx",
+      "request_url": "https://www.okx.com/api/v5/market/history-candles?instId=TRX-USDT&bar=1H&after=1796259600000&limit=100",
+      "retrieved_at": "2026-12-09T15:31:09.195724+00:00",
+      "candles_sha256": "58c59b7c019feb0d29ec4b773a6ac56daa2dba4b0a82bf56f1eefda71773553b",
+      "candle_count": 24
+    },
+    {
+      "signal_id": "29673b5b-c0f0-4fce-a51f-76d3987c5d7b",
+      "source": "gateio",
+      "request_url": "https://api.gateio.ws/api/v4/spot/candlesticks?currency_pair=KAS_USDT&interval=1h&from=1796432400&to=1796518799",
+      "retrieved_at": "2026-12-09T15:31:09.477351+00:00",
+      "candles_sha256": "9c958ff73f30ecc38cdacc2e089adbef6d124bba581db38d4eb3cb59e47ce713",
+      "candle_count": 24
+    },
+    {
+      "signal_id": "2f437cae-8039-45c3-9eff-99e0c1282503",
+      "source": "okx",
+      "request_url": "https://www.okx.com/api/v5/market/history-candles?instId=ENJ-USDT&bar=1H&after=1796518800000&limit=100",
+      "retrieved_at": "2026-12-09T15:31:09.342811+00:00",
+      "candles_sha256": "55bd44860057ef7955f04d55768a8b5fb3b248c5aac0c14ee784880fbff93921",
+      "candle_count": 24
+    },
+    {
+      "signal_id": "62a9c16d-4f32-4cb8-8a7c-0d76cf650e8b",
+      "source": "okx",
+      "request_url": "https://www.okx.com/api/v5/market/history-candles?instId=BNB-USDT&bar=1H&after=1796518800000&limit=100",
+      "retrieved_at": "2026-12-09T15:31:09.377014+00:00",
+      "candles_sha256": "f9c13f8c6b2827e8a4ec9525d9f4fd6bea052ab10f793c0abb657316851d639b",
+      "candle_count": 24
+    },
+    {
+      "signal_id": "dfdb955c-410d-4aef-8759-99a73fc68b45",
+      "source": "okx",
+      "request_url": "https://www.okx.com/api/v5/market/history-candles?instId=ENJ-USDT&bar=1H&after=1796605200000&limit=100",
+      "retrieved_at": "2026-12-09T15:31:09.633618+00:00",
+      "candles_sha256": "d5ab6b0551dc688e4c1cecbcc0d405152afb8841509a403739e02e0f29da7799",
+      "candle_count": 24
+    },
+    {
+      "signal_id": "8f1edda2-2aac-49f6-8a4b-8dd64cbde421",
+      "source": "okx",
+      "request_url": "https://www.okx.com/api/v5/market/history-candles?instId=HYPE-USDT&bar=1H&after=1796605200000&limit=100",
+      "retrieved_at": "2026-12-09T15:31:09.630944+00:00",
+      "candles_sha256": "ad9f7263da4b576ec948cfacdec8daf2fb179698bc92ded54f03f6aecd93e522",
+      "candle_count": 24
+    },
+    {
+      "signal_id": "585980c1-67b6-411b-9eba-1b403d584c7f",
+      "source": "okx",
+      "request_url": "https://www.okx.com/api/v5/market/history-candles?instId=RENDER-USDT&bar=1H&after=1796605200000&limit=100",
+      "retrieved_at": "2026-12-09T15:31:09.678315+00:00",
+      "candles_sha256": "87f24974e7944d3fb771b69b2a54e5d033de0399c98f63fb5a83dbe0053b08e4",
+      "candle_count": 24
+    },
+    {
+      "signal_id": "d2db0b92-a566-431a-83c4-b1e859f1a280",
+      "source": "okx",
+      "request_url": "https://www.okx.com/api/v5/market/history-candles?instId=ICP-USDT&bar=1H&after=1796605200000&limit=100",
+      "retrieved_at": "2026-12-09T15:31:09.796847+00:00",
+      "candles_sha256": "43a4f5f260b2a43b88c6893e44121580ae08f723e1964375a270ba6722a587bd",
+      "candle_count": 24
+    },
+    {
+      "signal_id": "34e7ebd8-5c4d-4e7c-921c-5596795be5d8",
+      "source": "okx",
+      "request_url": "https://www.okx.com/api/v5/market/history-candles?instId=TNSR-USDT&bar=1H&after=1796778000000&limit=100",
+      "retrieved_at": "2026-12-09T15:31:10.212287+00:00",
+      "candles_sha256": "d744403191b30002f86855af1f669341bc3e4bf07237842d1f316c7428e4d69a",
+      "candle_count": 24
+    },
+    {
+      "signal_id": "ddfa369d-b304-410a-a84b-c412e92bd138",
+      "source": "gateio",
+      "request_url": "https://api.gateio.ws/api/v4/spot/candlesticks?currency_pair=AVAX_USDT&interval=1h&from=1796691600&to=1796777999",
+      "retrieved_at": "2026-12-09T15:31:10.396100+00:00",
+      "candles_sha256": "c60387b19c52a5a121a304c24992a7f7103272ada9c8ebdf3e5f98bd95370231",
+      "candle_count": 24
+    },
+    {
+      "signal_id": "e41f4c0c-c875-4e48-8128-71d8bb0ac9bb",
+      "source": "okx",
+      "request_url": "https://www.okx.com/api/v5/market/history-candles?instId=FET-USDT&bar=1H&after=1796778000000&limit=100",
+      "retrieved_at": "2026-12-09T15:31:10.225794+00:00",
+      "candles_sha256": "a2f2badab5ebda06ede66479ef9e0db0a4f36ef62dc70a2a72fbadc305cfa755",
+      "candle_count": 24
+    }
+  ],
+  "training_ready": false
+}

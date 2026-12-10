@@ -1,0 +1,32 @@
+{
+  "audit_date_singapore": "2026-12-06",
+  "database": "neondb",
+  "branch": "main",
+  "read_only": true,
+  "lookback_days": 90,
+  "scope": {
+    "environment": "production",
+    "strategy_name": "close_top5",
+    "timeframe": "1D"
+  },
+  "rows": [
+    {
+      "strategy_version": "v60_close_top5",
+      "recorded_signals": 132,
+      "generation_days": 39,
+      "with_stored_snapshot": 132,
+      "with_accepted_receipt": 57,
+      "voided_signals": 0,
+      "first_generated": "2026-10-27T00:04:04.258989+00:00",
+      "last_generated": "2026-12-06T00:04:38.133074+00:00"
+    }
+  ],
+  "limitations": [
+    "Snapshot presence does not prove feature quality or availability",
+    "75 signals have no accepted receipt in the joined evidence; this does not prove non-delivery",
+    "Generation dates are not verified publication dates",
+    "Outcome maturity, execution attribution and training eligibility not audited"
+  ],
+  "collection_activated": false,
+  "training_ready": false
+}

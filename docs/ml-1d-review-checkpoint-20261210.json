@@ -1,0 +1,29 @@
+{
+  "feature_version": "daily_stored_technicals_core_v2",
+  "label_version": "post_receipt_next_hour_24h_spot_20bps_v1",
+  "as_of": "2026-12-10T11:32:00+00:00",
+  "source_sha256": "cd7148e4d7999901bb28abbc1a685112a0af924508219cafee52b41e45737238",
+  "input_rows": 147,
+  "prepared_rows": 72,
+  "rejected_reasons": {
+    "MISSING_ACCEPTED_RECEIPT": 75
+  },
+  "training_ready": false,
+  "status": "OFFLINE_REVIEWED_NOT_TRAINING_READY",
+  "source_extract_as_of": "2026-12-09T15:29:42.340484+00:00",
+  "source_scope": "Frozen 147-row December 9 extract; not a new database extract",
+  "publication_days": 21,
+  "sources": {
+    "okx": 50,
+    "gateio": 22
+  },
+  "prepared_sha256": "f2dacdcf52dd91ac0c6a55cd63170987c4008de48b1dd72a6e75f2a75428d072",
+  "tests_passed": 38,
+  "review_fixes": [
+    "Reject out-of-range source timestamps without crashing",
+    "Bind label window to the first full hour after publication",
+    "Reject malformed candle objects and non-finite returns",
+    "Reject mixed feature profiles and altered horizons during splitting"
+  ],
+  "production_behavior_changed": false
+}

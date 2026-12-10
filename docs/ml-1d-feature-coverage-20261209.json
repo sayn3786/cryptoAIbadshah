@@ -1,0 +1,32 @@
+{
+  "as_of": "2026-12-09T15:29:42.340484+00:00",
+  "input_rows": 147,
+  "profiles": {
+    "daily_stored_technicals_v1": {
+      "qualified_rows": 30,
+      "publication_days": 11,
+      "source_counts": {
+        "okx": 27,
+        "gateio": 3
+      },
+      "rejected_reasons": {
+        "MISSING_ACCEPTED_RECEIPT": 75,
+        "MISSING_OR_NONFINITE_FEATURE": 42
+      }
+    },
+    "daily_stored_technicals_core_v2": {
+      "qualified_rows": 72,
+      "publication_days": 21,
+      "source_counts": {
+        "okx": 50,
+        "gateio": 22
+      },
+      "rejected_reasons": {
+        "MISSING_ACCEPTED_RECEIPT": 75
+      }
+    }
+  },
+  "finding": "All 42 published rows rejected for features in v1 lack volume_ratio; other five required features are present.",
+  "semantics": "calculate_volume_signal returns ratio null when no qualifying signal, or when volume inputs/baseline are insufficient. Null does not prove zero volume.",
+  "training_ready": false
+}

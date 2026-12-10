@@ -1,0 +1,50 @@
+{
+  "status": "OFFLINE_COVERAGE_EXPANDED_NOT_TRAINING_READY",
+  "profiles": {
+    "core-prepared": {
+      "feature_version": "daily_stored_technicals_core_v2",
+      "label_version": "post_receipt_next_hour_24h_spot_20bps_v1",
+      "as_of": "2026-12-09T15:29:42.340484+00:00",
+      "source_sha256": "42975342e76c60b9ed84a1e2b364e11bf48925287832b4aeafd1e176dc94a149",
+      "input_rows": 147,
+      "prepared_rows": 67,
+      "rejected_reasons": {
+        "MISSING_ACCEPTED_RECEIPT": 75,
+        "LABEL_NOT_MATURE": 5
+      },
+      "training_ready": false,
+      "publication_days": 20,
+      "sources": {
+        "okx": 46,
+        "gateio": 21
+      },
+      "prepared_sha256": "7c489b9e71ddff9dfdbb2f7d837692811ed3349b3c25a32b1919292f995f791e"
+    },
+    "v1-expanded-prepared": {
+      "feature_version": "daily_stored_technicals_v1",
+      "label_version": "post_receipt_next_hour_24h_spot_20bps_v1",
+      "as_of": "2026-12-09T15:29:42.340484+00:00",
+      "source_sha256": "42975342e76c60b9ed84a1e2b364e11bf48925287832b4aeafd1e176dc94a149",
+      "input_rows": 147,
+      "prepared_rows": 30,
+      "rejected_reasons": {
+        "MISSING_ACCEPTED_RECEIPT": 75,
+        "MISSING_OR_NONFINITE_FEATURE": 42
+      },
+      "training_ready": false,
+      "publication_days": 11,
+      "sources": {
+        "okx": 27,
+        "gateio": 3
+      },
+      "prepared_sha256": "f044e2c8c978acb489c9b35d89b8ceee2ce4a08b5e462102fb4f38007689286b"
+    }
+  },
+  "unmatured_rows": 5,
+  "notes": [
+    "Feature core v2 chosen from missingness and producer semantics, without comparing target returns.",
+    "No missing volume values were filled or reconstructed.",
+    "Five Dec 9 picks mature Dec 10 at 01:00 UTC (09:00 Singapore); future labels were not fetched.",
+    "More independent publication days are needed for reliable evaluation; row count overstates independent sample size."
+  ]
+}

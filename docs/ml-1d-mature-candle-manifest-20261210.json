@@ -1,0 +1,49 @@
+{
+  "as_of": "2026-12-10T11:32:00+00:00",
+  "source_extract_as_of": "2026-12-09T15:29:42.340484+00:00",
+  "input_sha256": "cd7148e4d7999901bb28abbc1a685112a0af924508219cafee52b41e45737238",
+  "new_requests": [
+    {
+      "signal_id": "e09cfc0a-bf64-4fd8-8154-a994bf9fdf28",
+      "source": "okx",
+      "request_url": "https://www.okx.com/api/v5/market/history-candles?instId=RENDER-USDT&bar=1H&after=1796864400000&limit=100",
+      "retrieved_at": "2026-12-10T11:33:57.003549+00:00",
+      "candles_sha256": "41fd317a3f50d106bb65528becbbea3e09833a328fa474546cf472b84016cd7c",
+      "candle_count": 24
+    },
+    {
+      "signal_id": "ee8cd7c4-b4a4-454f-9898-83085f7acf0f",
+      "source": "okx",
+      "request_url": "https://www.okx.com/api/v5/market/history-candles?instId=LINK-USDT&bar=1H&after=1796864400000&limit=100",
+      "retrieved_at": "2026-12-10T11:33:57.238370+00:00",
+      "candles_sha256": "2c0728e8a4a84b6144fb8798ca37c41cc4cb5f3a725181023ad0e061ffc00714",
+      "candle_count": 24
+    },
+    {
+      "signal_id": "bb878d96-0ea7-4bc3-98c3-c1bdf4b109e4",
+      "source": "okx",
+      "request_url": "https://www.okx.com/api/v5/market/history-candles?instId=BNB-USDT&bar=1H&after=1796864400000&limit=100",
+      "retrieved_at": "2026-12-10T11:33:57.460578+00:00",
+      "candles_sha256": "8d38001780ba3252244f8fca1828fbef0d5df65d49f9f0615b69dabcbb2527c1",
+      "candle_count": 24
+    },
+    {
+      "signal_id": "e9f0772c-1c88-473e-bdd9-3749c0a25e69",
+      "source": "gateio",
+      "request_url": "https://api.gateio.ws/api/v4/spot/candlesticks?currency_pair=TAO_USDT&interval=1h&from=1796778000&to=1796864399",
+      "retrieved_at": "2026-12-10T11:33:58.110006+00:00",
+      "candles_sha256": "fc972546e8a485e9318f8432a949d5eb9ef53649da589265279354d80c832561",
+      "candle_count": 24
+    },
+    {
+      "signal_id": "0d4b117a-cbe0-47c7-a09a-4f604bb38807",
+      "source": "okx",
+      "request_url": "https://www.okx.com/api/v5/market/history-candles?instId=ADA-USDT&bar=1H&after=1796864400000&limit=100",
+      "retrieved_at": "2026-12-10T11:33:58.300009+00:00",
+      "candles_sha256": "b1da3b496c5ee224497bafc9bec58433c139677df886556deaaa78e07c9c94d4",
+      "candle_count": 24
+    }
+  ],
+  "prior_manifest": "ml-1d-expanded-candle-manifest-20261209.json",
+  "training_ready": false
+}

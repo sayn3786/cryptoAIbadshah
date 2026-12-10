@@ -1,0 +1,24 @@
+{
+  "as_of": "2026-12-09T12:11:33.376180+00:00",
+  "total": 147,
+  "review_candidates": 16,
+  "rejected_or_unresolved": 131,
+  "candidate_generation_days": 10,
+  "candidate_categories": {
+    "SIMULATED_TRACKER_OUTCOME": 16
+  },
+  "training_ready": false,
+  "rejection_reasons_overlap": true,
+  "rejection_reasons": {
+    "MISSING_OR_INVALID_RECEIPT_AT": 75,
+    "CLOSE_BEFORE_GENERATION": 43,
+    "NEVER_FILLED_NOT_RETURN_LABEL": 7,
+    "ENTRY_TIME_UNVERIFIED": 7,
+    "EXECUTION_EVIDENCE_UNVERIFIED": 7,
+    "CLOSE_BEFORE_ENTRY": 2,
+    "CLOSE_BEFORE_RECEIPT": 18,
+    "ENTRY_BEFORE_PROPOSED_RESEARCH_START": 49,
+    "OUTCOME_NOT_TERMINAL": 23,
+    "CLOSE_TIME_UNVERIFIED": 23
+  }
+}
