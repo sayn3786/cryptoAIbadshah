@@ -1,0 +1,57 @@
+{
+  "version": "daily_evaluation_coverage_proposal_v1",
+  "as_of": "2026-12-10T11:32:00+00:00",
+  "feature_version": "daily_stored_technicals_core_v2",
+  "label_version": "post_receipt_next_hour_24h_spot_20bps_v1",
+  "validation_start": "2027-01-20T00:00:00+00:00",
+  "test_start": "2027-02-10T00:00:00+00:00",
+  "coverage": {
+    "train": {
+      "rows": 72,
+      "publication_days": 21,
+      "first_day": "2026-11-19",
+      "last_day": "2026-12-09",
+      "source_counts": {
+        "okx": 50,
+        "gateio": 22
+      },
+      "proposed_minimum_days": 60,
+      "missing_days": 39
+    },
+    "validation": {
+      "rows": 0,
+      "publication_days": 0,
+      "first_day": null,
+      "last_day": null,
+      "source_counts": {},
+      "proposed_minimum_days": 20,
+      "missing_days": 20
+    },
+    "test": {
+      "rows": 0,
+      "publication_days": 0,
+      "first_day": null,
+      "last_day": null,
+      "source_counts": {},
+      "proposed_minimum_days": 20,
+      "missing_days": 20
+    },
+    "purged": {
+      "rows": 0,
+      "publication_days": 0,
+      "first_day": null,
+      "last_day": null,
+      "source_counts": {}
+    }
+  },
+  "proposed_minimum_coverage_met": false,
+  "plan_approved": false,
+  "training_ready": false,
+  "status": "INSUFFICIENT_PUBLICATION_DAYS",
+  "limitations": [
+    "Coverage only; does not certify source data or statistical power.",
+    "Same-day picks are correlated; day count is not a guarantee of independence.",
+    "No outcome values inspected, model fitted, or live behavior changed."
+  ],
+  "prepared_input_sha256": "f2dacdcf52dd91ac0c6a55cd63170987c4008de48b1dd72a6e75f2a75428d072"
+}
