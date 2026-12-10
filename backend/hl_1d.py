@@ -213,34 +213,42 @@ def new_trades_block(book: Dict[str, Dict[str, Any]], now_ms: int, *, net: Optio
 
 
 # ── Fast-drop exit (owner, Dec 10 2026; shock_exit_test ADV50) ──────────────
-# HL_1D_SHOCK_EXIT = off (default) | half | full. Before TP1, once per hour:
+# HL_1D_SHOCK_EXIT = off (default) | half | full | half15. Before TP1, once per hour:
 # when the last CLOSED 1H candle's close is >= 0.5R against the trade versus the
 # close 4 hours earlier (R = entry -> original stop), close half (or all) at
 # market, once per trade. Not a proven edge (it failed the "more money" bar):
 # it trades a little profit for far fewer full stop-outs. The half's marker
 # (io.mark_shock) keeps the break-even manager from mistaking it for TP1.
+# half15 (owner, Dec 10 2026; shock_15m_test M15_4H): the same 0.5R-in-4h
+# half-close, checked at every CLOSED 15m candle (16 bars back). It did not
+# beat the hourly check on money (+0.005R, t < 2) but cut full losses by
+# about a quarter more and lowered drawdown, at no average cost.
 SHOCK_WINDOW_H, SHOCK_R = 4, 0.5
+M15_MS = 15 * 60_000
 
 
 def shock_mode() -> str:
     m = os.getenv("HL_1D_SHOCK_EXIT", "off").strip().lower()
-    return m if m in ("half", "full") else "off"
+    return m if m in ("half", "full", "half15") else "off"
 
 
-def shock_move(r: Dict[str, Any], closes: List[Dict[str, Any]]) -> Optional[float]:
+def shock_move(r: Dict[str, Any], closes: List[Dict[str, Any]],
+               bar_ms: int = HOUR_MS) -> Optional[float]:
     """The move in R (in the trade's favour > 0) from the close SHOCK_WINDOW_H hours
-    before the last closed 1H candle to it, using only candles after the fill.
-    `closes` = [{"t": open_ms, "c": close}] oldest first. None if too few."""
+    before the last closed candle to it, using only candles after the fill.
+    `closes` = [{"t": open_ms, "c": close}] oldest first (1H, or 15m with
+    bar_ms=M15_MS). None if too few."""
     filled = int(r.get("filled_ms") or 0)
-    rows = [c for c in closes if int(c["t"]) >= filled // HOUR_MS * HOUR_MS]
-    if len(rows) < SHOCK_WINDOW_H + 1:
+    back = SHOCK_WINDOW_H * HOUR_MS // bar_ms
+    rows = [c for c in closes if int(c["t"]) >= filled // bar_ms * bar_ms]
+    if len(rows) < back + 1:
         return None
     entry, sl = float(r["entry"]), float(r["sl"])
     risk = abs(entry - sl)
     if risk <= 0:
         return None
     sgn = 1 if r["direction"] == "LONG" else -1
-    return sgn * (float(rows[-1]["c"]) - float(rows[-1 - SHOCK_WINDOW_H]["c"])) / risk
+    return sgn * (float(rows[-1]["c"]) - float(rows[-1 - back]["c"])) / risk
 
 
 def _shock_check(r: Dict[str, Any], io: Any, positions: Dict[str, Any], now_ms: int,
@@ -249,18 +257,20 @@ def _shock_check(r: Dict[str, Any], io: Any, positions: Dict[str, Any], now_ms: 
     mode = shock_mode()
     if mode == "off" or r.get("shock_ms"):
         return None
-    hour = now_ms // HOUR_MS
-    if r.get("shock_hour") == hour:
-        return None                                      # once per hour, as tested
-    candles = getattr(io, "candles_1h", None)
+    bar_ms = M15_MS if mode == "half15" else HOUR_MS
+    slot = now_ms // bar_ms
+    key = "shock_slot15" if mode == "half15" else "shock_hour"
+    if r.get(key) == slot:
+        return None                                      # once per closed candle, as tested
+    candles = getattr(io, "candles_15m" if mode == "half15" else "candles_1h", None)
     if candles is None:
         return None
-    r["shock_hour"] = hour
+    r[key] = slot
     coin = r["coin"]
     live = _live_size(r, positions)
     if r.get("size") and live < float(r["size"]) * 0.97:
         return None                                      # TP1 already took a part: the rule is before TP1
-    mv = shock_move(r, candles(coin, now_ms))
+    mv = shock_move(r, candles(coin, now_ms), bar_ms)
     if mv is None or mv > -SHOCK_R:
         return None
     sz = live if mode == "full" else io.round_sz(live / 2, int(r.get("sz_decimals") or 0))
@@ -918,6 +928,14 @@ def real_io(*, status_fn: Callable[[str], Optional[str]], net: Optional[str] = N
                 "coin": coin, "interval": "1h", "startTime": now_ms - 10 * HOUR_MS, "endTime": now_ms}}, env=ENV) or []
             out = [{"t": int(x["t"]), "c": float(x["c"])} for x in rows
                    if isinstance(x, dict) and int(x.get("t") or 0) + HOUR_MS <= now_ms]
+            return sorted(out, key=lambda x: x["t"])
+
+        def candles_15m(self, coin, now_ms):
+            """CLOSED 15m candles of the last ~6 hours, oldest first: [{"t", "c"}]."""
+            rows = ha._post_info({"type": "candleSnapshot", "req": {
+                "coin": coin, "interval": "15m", "startTime": now_ms - 6 * HOUR_MS, "endTime": now_ms}}, env=ENV) or []
+            out = [{"t": int(x["t"]), "c": float(x["c"])} for x in rows
+                   if isinstance(x, dict) and int(x.get("t") or 0) + M15_MS <= now_ms]
             return sorted(out, key=lambda x: x["t"])
 
         def reduce(self, coin, size, cloid):

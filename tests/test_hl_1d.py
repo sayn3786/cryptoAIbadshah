@@ -567,3 +567,47 @@ def test_full_switch_closes_the_trade(monkeypatch):
     h.step(book, [], io=io, now_ms=6 * H, conf=CONF)
     assert ("reduce", "SOL", 2.0) in io.calls and book["s1"]["state"] == "closed"
     assert "fast drop" in book["s1"]["reason"]
+
+
+class Shock15IO(ShockIO):
+    def __init__(self, closes15, **kw):
+        super().__init__([], **kw)
+        self._c15 = closes15
+
+    def candles_1h(self, coin, now_ms):
+        raise AssertionError("half15 must use 15m candles")
+
+    def candles_15m(self, coin, now_ms):
+        return self._c15
+
+
+M = 15 * 60_000
+DROP15 = [{"t": k * M, "c": 100 - (6 * max(0, k - 4) / 16)} for k in range(21)]   # -0.6R over 16 bars
+
+
+def test_shock_move_15m_looks_16_bars_back():
+    r = _open_long()["s1"]
+    assert abs(h.shock_move(r, DROP15, h.M15_MS) - (-0.6)) < 1e-9
+    assert h.shock_move(r, DROP15[:16], h.M15_MS) is None
+
+
+def test_half15_closes_half_on_15m_drop_once_per_slot(monkeypatch):
+    monkeypatch.setenv("HL_1D_SHOCK_EXIT", "half15")
+    assert h.shock_mode() == "half15"
+    calm = [{"t": k * M, "c": 100.0} for k in range(21)]
+    io = Shock15IO(calm, positions=[{"coin": "SOL", "size": 2.0}])
+    book = _open_long()
+    h.step(book, [], io=io, now_ms=21 * M + 5, conf=CONF)
+    assert not [c for c in io.calls if c[0] == "reduce"] and book["s1"]["shock_slot15"] == 21
+    io._c15 = DROP15
+    h.step(book, [], io=io, now_ms=21 * M + 60_000, conf=CONF)
+    assert not [c for c in io.calls if c[0] == "reduce"]                 # same 15m slot: not re-checked
+    out = h.step(book, [], io=io, now_ms=22 * M, conf=CONF)
+    assert [c for c in io.calls if c[0] == "reduce"] == [("reduce", "SOL", 1.0)]
+    assert book["s1"]["state"] == "open" and book["s1"]["shock_mode"] == "half15" and io.marks
+    assert out["shocked"] == ["SOL half15 (-0.60R in 4h)"]
+
+
+def test_unknown_shock_mode_is_off(monkeypatch):
+    monkeypatch.setenv("HL_1D_SHOCK_EXIT", "quarter")
+    assert h.shock_mode() == "off"
