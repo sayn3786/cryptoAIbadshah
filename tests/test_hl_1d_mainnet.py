@@ -348,3 +348,21 @@ def test_report_says_when_the_test_trade_is_used():
                           "dry_run": {"picks": ["ENJ SHORT"], "would_place": [], "test_mode_cap": 0,
                                       "skipped": {}, "errors": [], "blocked": None}})
     assert "test trade is used" in txt and "switch to 1" in txt
+
+
+def test_turning_trading_on_restarts_the_drift_count(monkeypatch):
+    import app as appmod
+    import kv
+    store = {}
+    monkeypatch.setattr(kv, "get_value", lambda k: store.get(k))
+    monkeypatch.setattr(kv, "set_value", lambda k, v, ttl_seconds=0: store.__setitem__(k, v) or True)
+    b = {"net": "mainnet", "kv": "bk", "alerts": False}
+    monkeypatch.setattr(appmod, "_hl_1d_body", lambda: ({"paused": False}, b, None))
+    assert appmod._book_resumed_ms(b) == 0
+    c = appmod.app.test_client()
+    assert c.post("/api/hl/1d/pause", json={}).json["ok"]
+    assert appmod._book_resumed_ms(b) > 0 and store["bk:paused"] == "0"
+    first = store["bk:resumed_ms"]
+    monkeypatch.setattr(appmod, "_hl_1d_body", lambda: ({"paused": True}, b, None))
+    c.post("/api/hl/1d/pause", json={})
+    assert store["bk:resumed_ms"] == first                              # turning OFF keeps it

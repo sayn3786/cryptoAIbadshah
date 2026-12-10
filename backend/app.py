@@ -7344,6 +7344,16 @@ def _kv_book(kv_key) -> dict:
         return {}
 
 
+def _book_resumed_ms(b) -> int:
+    """When the owner last turned this book's trading ON (the drift alarm counts
+    only trades closed since then); 0 if never."""
+    try:
+        import kv as _kv
+        return int(_kv.get_value(b["kv"] + ":resumed_ms") or 0)
+    except Exception:
+        return 0
+
+
 def _book_paused(b) -> bool:
     """A book's ON/OFF (the dashboard button): mainnet books start OFF and stay
     off when the KV cannot be read."""
@@ -7502,9 +7512,21 @@ def _hl_1d_pass(now_ms=None, net=None, spec=None) -> dict:
             # "test": one real trade (waiting / open / filled), then only follow it
             tc = _h1.test_cap(book) if g["mode"] == "test" else {"cap": None, "used_by": None}
             cap = tc["cap"]
-            block = _h1.new_trades_block(book, now_ms, net=net, paused=_book_paused(b), conf=conf)
+            since = _book_resumed_ms(b)
+            block = _h1.new_trades_block(book, now_ms, net=net, paused=_book_paused(b), conf=conf, drift_since=since)
             if block:
-                cap = 0                                  # paused / daily loss stop: follow, open nothing
+                cap = 0                                  # paused / daily loss stop / drift: follow, open nothing
+            if block == "DRIFT" and b.get("alerts"):
+                try:
+                    import kv as _kv
+                    if _kv.claim(f"{b['kv']}:drift_alert:{since}", ttl_seconds=365 * 86_400):
+                        dr = _h1.drift(book, since)
+                        _scalp_private(
+                            f"🚨 1D {net} book: DRIFT ALARM - new trades stopped. Since trading was last turned on, "
+                            f"{dr['why']}. Open trades keep their stops and targets. Check the record; turn trading "
+                            f"ON again from the dashboard to resume (the count then restarts).")
+                except Exception:
+                    pass
             res = _h1.step(book, picks, io=_h1.real_io(status_fn=_hl_1d_status_fn(), net=net), now_ms=now_ms,
                            conf=conf, max_new=cap)
             try:
@@ -7594,7 +7616,9 @@ def api_hl_1d():
            "account": _ha._mask(b["address"]) if b["address"] else None,
            "summary": _h1.summary(book), "record": _h1.record(book), "stats": _h1.stats(book),
            "paused": paused, "loss_24h_usd": _h1.loss_24h(book, now_ms),
-           "blocked": _h1.new_trades_block(book, now_ms, net=net, paused=paused, conf=conf),
+           "blocked": _h1.new_trades_block(book, now_ms, net=net, paused=paused, conf=conf,
+                                           drift_since=_book_resumed_ms(b)),
+           "drift": _h1.drift(book, _book_resumed_ms(b)),
            "last_pass": _hl_1d_last(spec=b), "trades": rows}
     if b["source"] == "dashboard":
         row = b.get("row") or {}
@@ -7672,7 +7696,8 @@ def _insight_data(b) -> Dict:
         pass
     try:
         d["book"] = _kv_book(b["kv"])
-        d["blocked"] = _h1.new_trades_block(d["book"], now_ms, net=b["net"], paused=_book_paused(b), conf=b["conf"])
+        d["blocked"] = _h1.new_trades_block(d["book"], now_ms, net=b["net"], paused=_book_paused(b), conf=b["conf"],
+                                            drift_since=_book_resumed_ms(b))
         d["last"] = _hl_1d_last(spec=b)
     except Exception:
         pass
@@ -7941,7 +7966,8 @@ def api_hl_1d_check():
             io.release = lambda sid: None
             conf = b["conf"]
             cap = _h1.test_cap(book)["cap"] if g["mode"] == "test" else None
-            block = _h1.new_trades_block(book, now_ms, net=net, paused=False, conf=conf)
+            block = _h1.new_trades_block(book, now_ms, net=net, paused=False, conf=conf,
+                                         drift_since=_book_resumed_ms(b))
             res = _h1.step(book, picks, io=io, now_ms=now_ms, conf=conf, max_new=0 if block else cap)
             out["dry_run"] = {"picks": [f"{p.get('symbol')} {p.get('direction')}" for p in picks],
                               "would_place": [{"coin": r["coin"], "direction": r["direction"], "entry": r["entry"],
@@ -7978,6 +8004,8 @@ def api_hl_1d_pause():
     try:
         import kv as _kv
         _kv.set_value(b["kv"] + ":paused", "1" if paused else "0", ttl_seconds=365 * 86_400)
+        if not paused:                                   # turning ON restarts the drift alarm's count
+            _kv.set_value(b["kv"] + ":resumed_ms", str(int(time.time() * 1000)), ttl_seconds=365 * 86_400)
     except Exception:
         return jsonify({"ok": False, "error": "could not save"}), 503
     if b["alerts"]:

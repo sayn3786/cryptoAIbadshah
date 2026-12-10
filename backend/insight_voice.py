@@ -101,7 +101,8 @@ def book_text(positions: Sequence[Dict], book: Sequence[Dict], blocked: Optional
                      + (", so keep an eye on it." if d < 2 else "."))
     if blocked:
         parts.append("New trades are paused right now." if blocked == "PAUSED"
-                     else "The daily loss stop is hit, so no new trades today.")
+                     else "The drift alarm is on: live results fell well below the backtest, so new trades are stopped."
+                     if blocked == "DRIFT" else "The daily loss stop is hit, so no new trades today.")
     return " ".join(parts)
 
 

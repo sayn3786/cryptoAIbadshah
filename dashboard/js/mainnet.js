@@ -372,7 +372,8 @@
   // ── render ───────────────────────────────────────────────────────────────
   var SKIP = {
     BAD_LEVELS: "levels not usable", NOT_ON_HYPERLIQUID: "not listed on Hyperliquid",
-    COIN_BUSY: "already trading this coin", ALREADY_PLACED: "another run already placed it", PRICE_MOVED_ON: "price already past the stop or TP1",
+    COIN_BUSY: "already trading this coin", ALREADY_PLACED: "another run already placed it",
+    THIN_BOOK: "order book too thin (spread over 0.5% or under $10k within 1%)", PRICE_MOVED_ON: "price already past the stop or TP1",
     MAX_EXPOSURE: "would go over the max exposure", INSUFFICIENT_MARGIN: "not enough margin",
     BELOW_MIN_NOTIONAL: "size under Hyperliquid's $10 minimum"
   };
@@ -399,6 +400,7 @@
     if (!on) { label = "OFF"; dot = "bad"; }
     else if (b.blocked === "PAUSED") { label = "READY · TRADING OFF"; dot = "warn"; }
     else if (b.blocked === "DAILY_LOSS_STOP") { label = "DAILY LOSS STOP"; dot = "bad"; }
+    else if (b.blocked === "DRIFT") { label = "DRIFT ALARM · NEW TRADES STOPPED"; dot = "bad"; }
     else if (mode === "test") { label = "ON · TEST (one trade)"; dot = "warn"; }
     else { label = net === "mainnet" ? "LIVE · REAL MONEY" : "ON · testnet"; dot = "ok"; }
     var pill = $("status"); clear(pill);
@@ -423,9 +425,14 @@
       }
     } else if (b.blocked) {
       ban.className = "banner stop";
-      ban.appendChild(el("b", "", b.blocked === "PAUSED" ? "Trading is OFF. " : "Daily loss stop hit. "));
+      ban.appendChild(el("b", "", b.blocked === "PAUSED" ? "Trading is OFF. "
+        : b.blocked === "DRIFT" ? "Drift alarm. " : "Daily loss stop hit. "));
+      var dr = b.drift || {};
       ban.appendChild(document.createTextNode(b.blocked === "PAUSED"
         ? "The book is set up and ready but opens no new trade. Press “Turn trading ON” to start; open trades are still managed."
+        : b.blocked === "DRIFT"
+        ? "Live results have fallen well below what the backtest expects: " + (dr.why || "") + ". No new trades; " +
+          "open trades are still managed. Check the record, then turn trading OFF and ON again to resume (the count restarts)."
         : "Trades closed in the last 24h lost " + usd(b.loss_24h_usd) + " (limit " + usd(conf.daily_loss_usd) +
           "). No new trades until that rolls off; open trades are still managed."));
     } else {
