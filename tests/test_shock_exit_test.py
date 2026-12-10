@@ -42,3 +42,13 @@ def test_small_run_renders():
     import tp_ladder_test as tl
     res = t.run(tl.simulate(1, coins=4, days=400), {}, log=lambda m: None, signal_fn=tl.random_signal(1))
     assert res["n"] > 0 and "closed by shock" in t.render_telegram(res)
+
+
+def test_half_close_keeps_the_rest_running():
+    # fast drop to 94 (-0.6R in 4h): half out at 94, the rest later hits TP1/TP2/TP3 at 105/110/120
+    bars = _life([_b(99, 101, 100)] * 5 + [_b(96, 100, 97)] * 2 + [_b(93, 97, 94)] + [_b(94, 121, 120)])
+    half = t.walk("LONG", 100, 90, TPS, bars, "ADV50")
+    full = t.walk("LONG", 100, 90, TPS, bars, "ADV")
+    assert full["result"] == "shock" and half["result"] == "target" and half["shock"] == "against"
+    # 0.5 x -6 + 0.5 x (5 + 10 + 20) / 3 = -3 + 5.83 = +2.83 price units = +0.283R before costs
+    assert abs(half["r"] - (0.2833333 - t.bt.COST * 10)) < 1e-5 and half["r"] > full["r"]

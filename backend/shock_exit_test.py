@@ -16,6 +16,9 @@ A SHOCK = the hour's close is >= 0.5R away from the close 4 hours earlier
   ADV   a shock AGAINST the trade -> close at that hour's close
   FAV   a shock IN FAVOUR that did not reach TP1 -> close at that close (bank it)
   BOTH  either
+  ADV50 / FAV50 / BOTH50   the same, but only HALF closes (once per trade);
+        the rest keeps its stop and targets (added Dec 10 2026 AFTER the full
+        close result - a follow-up, so read a pass with extra care)
 Halves: OLDER / RECENT signals.
 
 A SHOCK EXIT IS ADOPTED only if, in BOTH halves: its average R per trade is
@@ -42,7 +45,7 @@ import tp_ladder_test as tl
 
 DAY_MS = bt.DAY_MS
 WINDOW_H, SHOCK_R = 4, 0.5
-VARIANTS = ("A", "ADV", "FAV", "BOTH")
+VARIANTS = ("A", "ADV", "FAV", "BOTH", "ADV50", "FAV50", "BOTH50")
 GAP_R, MIN_T = 0.03, 2.0
 
 
@@ -81,12 +84,19 @@ def walk(direction: str, entry: float, stop: float, tps: Sequence[float], bars: 
         if now and hits >= 1:
             cur = entry
         closes.append(cl)
-        if variant != "A" and hits == 0 and len(closes) > WINDOW_H:
+        half = variant.endswith("50")
+        base = variant[:-2] if half else variant
+        if variant != "A" and hits == 0 and shock is None and len(closes) > WINDOW_H:
             move = sgn * (cl - closes[-1 - WINDOW_H]) / risk
-            if (move <= -SHOCK_R and variant in ("ADV", "BOTH")) or (move >= SHOCK_R and variant in ("FAV", "BOTH")):
+            if (move <= -SHOCK_R and base in ("ADV", "BOTH")) or (move >= SHOCK_R and base in ("FAV", "BOTH")):
                 shock = "against" if move < 0 else "favour"
-                banked += left * sgn * (cl - entry)
-                return done("shock", k)
+                if not half:
+                    banked += left * sgn * (cl - entry)
+                    return done("shock", k)
+                part = left / 2                            # half out; the rest rides on
+                banked += part * sgn * (cl - entry)
+                left -= part
+                share = left / max(1, len(pending))        # remaining targets split what is left
     banked += left * sgn * (float(life[-1]["close"]) - entry)
     return done("expired", len(life) - 1)
 
@@ -172,7 +182,9 @@ def dry_run(n: int = 20) -> Dict:
 
 
 NAMES = {"A": "A · as now", "ADV": "ADV · fast move against (0.5R in 4h) → close",
-         "FAV": "FAV · fast spike in favour, no TP1 → close", "BOTH": "BOTH · either"}
+         "FAV": "FAV · fast spike in favour, no TP1 → close", "BOTH": "BOTH · either",
+         "ADV50": "ADV50 · fast move against → close HALF", "FAV50": "FAV50 · fast spike → bank HALF",
+         "BOTH50": "BOTH50 · either → close HALF"}
 
 
 def _s(st: Dict) -> str:
@@ -184,7 +196,7 @@ def _s(st: Dict) -> str:
 
 
 def render_telegram(res: Dict) -> str:
-    L = ["⚡ Close a 1D trade on a fast move (≥ 0.5R in 4h, before TP1)? (pre-registered, 1H candles)",
+    L = ["⚡ Close a 1D trade (all or half) on a fast move (≥ 0.5R in 4h, before TP1)? (pre-registered; half is a follow-up)",
          f"1D 62+ engine trades: {res['n']}, {len(res['coins'])} coins from {bt._d(res['from'])} · as live: engine "
          f"levels, thirds, stop to entry after TP1, 7 days max, costs · halves split {bt._d(res['split'])}"]
     if not res["halves"]:
