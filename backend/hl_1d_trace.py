@@ -13,6 +13,10 @@ So "tracker sl_hit" can be checked against what the market actually did.
 Private Telegram only; the public log prints nothing but counts.
 
     python -m hl_1d_trace --telegram --coin KAS --net mainnet
+    python -m hl_1d_trace --telegram --coin LINK --net mainnet --closed   # the last CLOSED trade
+
+With --closed it also shows the after-TP1 path: when TP1 printed on
+Hyperliquid after our fill, and when price came back to the entry after it.
 """
 from __future__ import annotations
 
@@ -77,7 +81,22 @@ def analyse(trade: Dict, sig: Optional[Dict], candles: List[Dict]) -> Dict:
             "entry_hit_after_order": reach(candles, placed, entry, up=short),
             "stop_hit_after_order": reach(candles, placed, sl, up=short),
             "entry_hit_since_pub": reach(candles, pub, entry, up=short),
-            "stop_hit_since_pub": reach(candles, pub, sl, up=short)}
+            "stop_hit_since_pub": reach(candles, pub, sl, up=short),
+            **after_tp1(trade, candles, short)}
+
+
+def after_tp1(trade: Dict, candles: List[Dict], short: bool) -> Dict:
+    """TP1 printed after our fill, and price back at the entry after that (hourly)."""
+    tps = trade.get("tps") or []
+    filled, entry = _ms(trade.get("filled_ms")), _f(trade.get("fill_px") or trade.get("entry"))
+    tp1 = _f(tps[0]) if tps else None
+    t1 = reach(candles, filled, tp1, up=not short) if filled and tp1 else None
+    back = reach(candles, t1 + HOUR_MS, entry, up=short) if t1 else None
+    closed = _ms(trade.get("closed_ms"))
+    rows = [c for c in candles if t1 and closed and t1 <= int(c["t"]) < closed]
+    return {"filled": filled, "fill_px": entry, "tp1": tp1, "tp1_hit": t1, "back_to_entry": back,
+            "worst_after_tp1": (max((float(c["h"]) for c in rows), default=None) if short
+                                else min((float(c["l"]) for c in rows), default=None))}
 
 
 def render(coin: str, net: str, trade: Optional[Dict], sig: Optional[Dict], a: Optional[Dict]) -> str:
@@ -100,7 +119,15 @@ def render(coin: str, net: str, trade: Optional[Dict], sig: Optional[Dict], a: O
               f"     entry reached {_t(a['entry_hit_since_pub'])} · stop reached {_t(a['stop_hit_since_pub'])}",
               f"  after OUR order went in: high {a['hi_after_order']} · low {a['lo_after_order']}",
               f"     entry reached {_t(a['entry_hit_after_order'])} · stop reached {_t(a['stop_hit_after_order'])}"]
+        if a.get("filled"):
+            L += [f"  our fill {_t(a['filled'])} at {a['fill_px']} · TP1 {a['tp1']} printed {_t(a['tp1_hit'])}"
+                  + (f" · after TP1, price back at our entry {_t(a['back_to_entry'])}" if a.get("tp1_hit") else "")
+                  + (f" · {'highest' if a['short'] else 'lowest'} after TP1 until our close: {a['worst_after_tp1']}"
+                     if a.get("worst_after_tp1") is not None else "")]
         verdict = []
+        if a.get("tp1_hit") and not a.get("back_to_entry") and str(trade.get("state")) == "closed":
+            verdict.append("after TP1, Hyperliquid's price did NOT come back to our entry before we closed - "
+                           "the close followed the tracker, not our own stop")
         if a["entry_hit_since_pub"] and a["placed"] and a["entry_hit_since_pub"] + HOUR_MS <= a["placed"]:
             verdict.append("the tracker's entry filled BEFORE our order was placed (trading was switched on later)")
         if a["stop_hit_since_pub"] and not a["stop_hit_after_order"]:
@@ -121,6 +148,7 @@ def main(argv=None) -> int:
     ap.add_argument("--coin", default="KAS")
     ap.add_argument("--net", default="mainnet", choices=("testnet", "mainnet"))
     ap.add_argument("--telegram", action="store_true")
+    ap.add_argument("--closed", action="store_true", help="the coin's last CLOSED (filled) trade")
     args = ap.parse_args(argv)
     app_url, secret = os.getenv("APP_URL", ""), os.getenv("CRON_SECRET", "")
     if not app_url or not secret:
@@ -130,7 +158,8 @@ def main(argv=None) -> int:
     coin = args.coin.upper()
     try:
         book = requests.get(f"{app_url.rstrip('/')}/api/hl/1d", params={"net": args.net}, headers=h, timeout=60).json()
-        trades = [t for t in book.get("trades") or [] if str(t.get("coin") or "").upper() == coin]
+        trades = [t for t in book.get("trades") or [] if str(t.get("coin") or "").upper() == coin
+                  and (not args.closed or (t.get("state") == "closed" and t.get("filled_ms")))]
         trade = max(trades, key=lambda t: t.get("placed_ms") or 0) if trades else None
         sig = None
         if trade:
