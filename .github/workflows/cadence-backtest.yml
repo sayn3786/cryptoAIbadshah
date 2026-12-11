@@ -468,6 +468,9 @@ on:
       end_days_ago:
         description: "v54-oos / universe / rr / read-filters / strength / calibration / oneh / hourly / prejump / indicators / reweight / weekly-trend / recency / channel-exits / divergence / ema-flat / breakout-volume / vwap-whipsaw / daily-setups / setup-exits / scalp / entry-15m / sweep-fvg / scalp-struct / scalp-chop / scalp-trend / scalp-sma / scalp-entry / scalp-reversal / scalp-smc / scalp-score / scalp-flow / scalp-amd / confluence / scalp-portfolio / scalp-vs-random / scalp-fade / htf-vs-random / htf-confirm: end the history this many days ago (0 = now)"
         default: "135"
+      coin:
+        description: "hl-1d-trace: the coin whose last closed 1D mainnet trade to trace"
+        default: "KAS"
 
 jobs:
   compare:
@@ -519,6 +522,7 @@ jobs:
           DAYS:                    ${{ inputs.days }}
           MIN_STRENGTH:            ${{ inputs.min_strength }}
           END_DAYS_AGO:            ${{ inputs.end_days_ago }}
+          TRACE_COIN:              ${{ inputs.coin }}
         run: |
           EXTRA=""
           case "$STUDY" in
@@ -678,7 +682,7 @@ jobs:
           elif [ "$STUDY" = "golden-cross" ]; then
             python -m golden_cross_test --telegram --days 3400
           elif [ "$STUDY" = "hl-1d-trace" ]; then
-            python -m hl_1d_trace --telegram --coin KAS --net mainnet
+            python -m hl_1d_trace --telegram --coin "${TRACE_COIN:-KAS}" --net mainnet --closed
           elif [ "$STUDY" = "create-manager" ]; then
             python -m create_manager --telegram
           elif [ "$STUDY" = "hl-1d-check" ]; then

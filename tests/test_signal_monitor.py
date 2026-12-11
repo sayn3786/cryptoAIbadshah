@@ -604,3 +604,28 @@ def test_a_rejected_transition_stops_that_signal_and_is_reported():
     res = out["results"][0]["applied"]
     assert res[0]["error"] == "INVALID_TRANSITION"
     assert len(res) == 1, "the remaining actions for that signal are abandoned"
+
+
+# ── A moved stop never reaches back in time (LINK, Dec 11 2026) ─────────────
+
+def test_the_breakeven_stop_does_not_reread_the_fill_candle():
+    # SHORT filled at 100 on the hour-1 candle (which traded at 100, as every fill
+    # candle does); TP1 hit at hour 5 moved the stop to the entry.
+    sig = _sig(direction="SHORT", status="PARTIAL_TP", entry_price="100", stop_loss="110",
+               current_stop_loss="100", entry_filled_at=BASE + timedelta(hours=1))
+    tg = [{"target_number": 1, "target_price": "95", "hit_at": BASE + timedelta(hours=5)},
+          {"target_number": 2, "target_price": "90", "hit_at": None}]
+    old = [_candle(1, 101, 99), _candle(2, 100.5, 97), _candle(5, 98, 94.5)]
+    assert monitor.evaluate(sig, tg, old + [_candle(6, 97, 93)], now=BASE + timedelta(hours=7)) == []
+    acts = monitor.evaluate(sig, tg, old + [_candle(6, 97, 93), _candle(7, 100.2, 96)],
+                            now=BASE + timedelta(hours=8))
+    assert [a["kind"] for a in acts] == ["STOP_LOSS_HIT"]
+    assert acts[0]["at"] == BASE + timedelta(hours=7)          # the real touch, after TP1
+
+
+def test_an_open_trade_is_judged_from_its_fill_on():
+    # LONG filled at hour 3; a candle BEFORE the fill reached TP1 - not a hit.
+    sig = _sig(status="OPEN", entry_filled_at=BASE + timedelta(hours=3))
+    acts = monitor.evaluate(sig, _targets(110), [_candle(1, 111, 101), _candle(3, 101, 99), _candle(4, 104, 100)],
+                            now=BASE + timedelta(hours=5))
+    assert acts == []
