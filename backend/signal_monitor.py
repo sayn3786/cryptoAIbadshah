@@ -225,6 +225,20 @@ def evaluate(signal: Dict[str, Any],
         if price is not None and price > 0:
             pending.append((int(t["target_number"]), price))
 
+    # A trade already in progress is judged only on candles AFTER its last
+    # recorded event (the fill, or the latest target hit). Those earlier candles
+    # were judged in earlier runs with the stop that stood THEN. Re-reading them
+    # with today's stop was the bug behind LINK (Dec 11 2026): once TP1 moved
+    # the stop to the entry, the next run re-read the fill candle - which traded
+    # at the entry by definition - and booked a "break-even stop" dated four days
+    # BEFORE TP1, closing every trade that reached TP1 on the following run.
+    resume_after: Optional[datetime] = None
+    if not pending_fill:
+        marks = [_utc(signal.get("entry_filled_at"))] + [_utc(t.get("hit_at")) for t in targets or []
+                                                          if t.get("hit_at")]
+        marks = [m for m in marks if m is not None]
+        resume_after = max(marks) if marks else None
+
     actions: List[Action] = []
     last_seen: Optional[datetime] = None
     last_close: Optional[Decimal] = None
@@ -249,6 +263,8 @@ def evaluate(signal: Dict[str, Any],
 
         last_seen = at
         last_close = _dec(candle.get("close")) or last_close
+        if resume_after is not None and at <= resume_after:
+            continue                     # judged in an earlier run, with the stop of that time
 
         if pending_fill:
             if not _touched(entry, high, low):
