@@ -11,9 +11,9 @@ signal's last target hit.
 For every such signal (all timeframes) it shows what Hyperliquid's hourly
 candles did after the last target: the next event between price back at the
 entry (the break-even stop) and the next target (a touch of both in one hour
-counts as the entry - pessimistic), or still running / no candles. And the
-1D mainnet book's trades that were closed to match one of them, with their
-P&L. Nothing is changed. Private Telegram only; the public log prints counts.
+counts as the entry - pessimistic), or still running / no candles /
+unavailable data. It also shows matching closes and P&L from the latest
+120 trades returned by the 1D mainnet book. Nothing is changed. Private Telegram only; the public log prints counts.
 
     python -m tracker_be_audit --telegram
 """
@@ -111,7 +111,7 @@ def render(rows: List[Dict], scanned: int, book: List[Dict]) -> str:
                      + (f" {_d(n.get('at'))}" if n.get("at") and not n["outcome"].startswith("still") else ""))
         if len(rows) > MAX_LINES:
             L.append(f"… and {len(rows) - MAX_LINES} more")
-    L += ["", f"1D MAINNET trades closed to match one of them: {len(book)}"]
+    L += ["", f"1D MAINNET trades closed to match one of them (latest 120 returned): {len(book)}"]
     for t in book:
         L.append(f"• {t['coin']} {t['direction']} closed {_d(_ms(t.get('closed_ms')))} · P&L "
                  + (f"${t['pnl_usd']:+.2f}" if t.get("pnl_usd") is not None else "-")
@@ -121,6 +121,21 @@ def render(rows: List[Dict], scanned: int, book: List[Dict]) -> str:
     return "\n".join(L)
 
 
+def _json(response):
+    response.raise_for_status()
+    return response.json()
+
+
+def _objects(payload, key=None) -> List[Dict]:
+    if key is not None:
+        if not isinstance(payload, dict) or payload.get("error") or payload.get("ok") is False:
+            raise ValueError("invalid response")
+        payload = payload.get(key)
+    if not isinstance(payload, list) or any(not isinstance(row, dict) for row in payload):
+        raise ValueError("expected a list of objects")
+    return payload
+
+
 def main(argv=None) -> int:
     import argparse
     import requests
@@ -128,6 +143,8 @@ def main(argv=None) -> int:
     ap.add_argument("--telegram", action="store_true")
     ap.add_argument("--max-pages", type=int, default=30)
     args = ap.parse_args(argv)
+    if args.max_pages < 1:
+        ap.error("--max-pages must be at least 1")
     app_url, secret = os.getenv("APP_URL", ""), os.getenv("CRON_SECRET", "")
     if not app_url or not secret:
         print("error: APP_URL and CRON_SECRET are needed", file=sys.stderr)
@@ -136,14 +153,40 @@ def main(argv=None) -> int:
     base = app_url.rstrip("/")
     now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
     sigs: List[Dict] = []
+    history_total = None
+    seen_ids = set()
+    stage = "signal history"
     try:
         for p in range(args.max_pages):
-            page = requests.get(f"{base}/api/signals/history", headers=h, timeout=60, params={
-                "status": "SL_HIT", "include_targets": "1", "limit": PAGE, "offset": p * PAGE}).json()
-            items = page.get("items") or []
+            offset = p * PAGE
+            page = _json(requests.get(f"{base}/api/signals/history", headers=h, timeout=60, params={
+                "status": "SL_HIT", "include_targets": "1", "limit": PAGE, "offset": offset}))
+            items = _objects(page, "items")
+            has_more = page.get("has_more")
+            total = page.get("total")
+            if (page.get("offset") != offset or page.get("limit") != PAGE
+                    or type(total) is not int or total < 0 or type(has_more) is not bool
+                    or len(items) != min(PAGE, max(0, total - offset))
+                    or has_more != (offset + len(items) < total)
+                    or (history_total is not None and total != history_total)):
+                raise ValueError("inconsistent pagination metadata")
+            for item in items:
+                signal_id = item.get("id")
+                if (not signal_id or str(signal_id) in seen_ids
+                        or str(item.get("status") or "").upper() != "SL_HIT"):
+                    raise ValueError("invalid or duplicate history record")
+                _objects(item, "targets")
+                seen_ids.add(str(signal_id))
+            history_total = total
             sigs += items
-            if len(items) < PAGE:
+            if not has_more:
                 break
+        else:
+            print("Audit incomplete: signal history continues beyond --max-pages; no report sent.",
+                  file=sys.stderr)
+            return 2
+
+        stage = "signal records"
         rows = []
         for s in sigs:
             info = bug_close(s)
@@ -151,23 +194,30 @@ def main(argv=None) -> int:
                 continue
             coin = str(s.get("symbol") or "").upper().replace("USDT", "")
             try:
-                candles = requests.post(HL_INFO, timeout=30, json={"type": "candleSnapshot", "req": {
-                    "coin": coin, "interval": "1h", "startTime": info["last_hit"], "endTime": now_ms}}).json()
-                candles = candles if isinstance(candles, list) else []
-            except Exception:                            # noqa: BLE001
-                candles = []
+                candles = _objects(_json(requests.post(HL_INFO, timeout=30, json={
+                    "type": "candleSnapshot", "req": {
+                        "coin": coin, "interval": "1h", "startTime": info["last_hit"], "endTime": now_ms}})))
+                outcome = after(s, info, candles, now_ms)
+            except (requests.RequestException, TypeError, ValueError, KeyError):
+                outcome = {"outcome": "candles unavailable"}
             rows.append({"symbol": coin, "tf": s.get("timeframe"), "direction": s.get("direction"),
                          "id": str(s.get("id")), "hits": info["hits"], "last_hit": info["last_hit"],
-                         "closed": _ms(s.get("closed_at")), "next": after(s, info, candles, now_ms)})
+                         "closed": _ms(s.get("closed_at")), "next": outcome})
         rows.sort(key=lambda r: -r["last_hit"])
         bug_ids = {r["id"] for r in rows}
-        book = requests.get(f"{base}/api/hl/1d", params={"net": "mainnet"}, headers=h, timeout=60).json()
-        hit = [t for t in book.get("trades") or [] if str(t.get("signal_id")) in bug_ids
+        stage = "1D mainnet book"
+        book = _json(requests.get(f"{base}/api/hl/1d", params={"net": "mainnet"}, headers=h, timeout=60))
+        trades = _objects(book, "trades")
+        if book.get("network") != "mainnet" or any(not isinstance(t.get("state"), str) for t in trades):
+            raise ValueError("unexpected mainnet book format")
+        hit = [t for t in trades if str(t.get("signal_id")) in bug_ids
                and t.get("state") == "closed" and "published pick" in str(t.get("reason") or "")]
+        stage = "report"
+        text = render(rows, len(sigs), hit)
     except Exception as exc:                             # noqa: BLE001
-        print(f"error: {type(exc).__name__}", file=sys.stderr)
+        # Never log response bodies, URLs, credentials or record details.
+        print(f"Audit incomplete: {stage} ({type(exc).__name__}); no report sent.", file=sys.stderr)
         return 2
-    text = render(rows, len(sigs), hit)
     if args.telegram:
         import entry_exit_compare as ee
         import weekly_report
