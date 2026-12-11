@@ -366,3 +366,51 @@ def test_turning_trading_on_restarts_the_drift_count(monkeypatch):
     monkeypatch.setattr(appmod, "_hl_1d_body", lambda: ({"paused": True}, b, None))
     c.post("/api/hl/1d/pause", json={})
     assert store["bk:resumed_ms"] == first                              # turning OFF keeps it
+
+
+def _fake_pass(env, app, res):
+    import hl_1d
+    import hl_manage
+    calls = []
+    env.setattr(hl_1d, "step", lambda book, picks, **k: calls.append(1) or {k2: list(v) if isinstance(v, list) else v
+                                                                             for k2, v in res.items()})
+    env.setattr(hl_1d, "real_io", lambda **k: object())
+    env.setattr(hl_manage, "run", lambda env=None, evidence=True: {})
+    env.setattr(app, "_close_load", lambda *a, **k: {"recs": []})
+    return calls
+
+
+def _kv_claims(env, claimed):
+    import kv
+    env.setattr(kv, "kv_enabled", lambda: True)
+    env.setattr(kv, "claim", lambda k, ttl_seconds=0: (k not in claimed) and (claimed.add(k) or True))
+    env.setattr(kv, "release", lambda k: claimed.discard(k))
+
+
+def test_a_second_pass_waits_while_one_is_running(client, env):
+    app, c, store = client
+    calls = _fake_pass(env, app, {"placed": [], "filled": [], "closed": [], "skipped": {}, "errors": []})
+    claimed = set()
+    _kv_claims(env, claimed)
+    b = app._env_book(None)
+    claimed.add(f"{b['kv']}:pass_lock")                     # another instance holds the book
+    out = app._hl_1d_pass()
+    assert out == {"ran": False, "reason": "BUSY", "net": b["net"]} and calls == []
+    claimed.discard(f"{b['kv']}:pass_lock")
+    assert app._hl_1d_pass()["ran"] and calls == [1]
+    assert f"{b['kv']}:pass_lock" not in claimed               # released after the pass
+
+
+def test_placed_and_filled_are_announced_once(client, env):
+    app, c, store = client
+    r = {"signal_id": "s9", "symbol": "KAS", "coin": "KAS", "direction": "SHORT", "entry": 0.0245, "sl": 0.027,
+         "tps": [0.0225, 0.0197, 0.0173], "state": "open", "size": 1.0}
+    _fake_pass(env, app, {"placed": [r], "filled": [r], "closed": [], "skipped": {}, "errors": []})
+    _kv_claims(env, set())
+    said = []
+    env.setattr(app, "_scalp_private", lambda text, *a, **k: said.append(text))
+    import hl_1d
+    env.setattr(hl_1d, "note", lambda kind, rr, net=None: f"{kind} {rr['symbol']}")
+    app._hl_1d_pass()
+    app._hl_1d_pass()                                        # a re-adopted entry / the same fill again
+    assert said.count("placed KAS") == 1 and said.count("filled KAS") == 1

@@ -7488,18 +7488,60 @@ def _hl_1d_status_fn():
     return status
 
 
+# One pass per book at a time, across Vercel instances (owner, Dec 11 2026): the
+# minute trigger can start a second pass while a slow one (placing the close's
+# picks) still runs; both loaded the same book, so one save dropped the other's
+# new record (KAS re-adopted and announced "placed" three times) and both sent
+# the same fill. The lock expires with the function's 300 s limit.
+HL1D_PASS_LOCK_S = 300
+
+
 def _hl_1d_pass(now_ms=None, net=None, spec=None) -> dict:
     """One pass of a 1D book: place today's 1D close picks, follow the
     tracker, then the position manager (stop to entry after TP1, orphan
     clean-up) on that book's account. `spec` is the book (_env_book /
     _user_book); without it, the Vercel book of `net` ("testnet" default, or
-    "mainnet": off unless HL_ALLOW_MAINNET and HL_1D_MAINNET_EXECUTE). Never raises."""
-    import hl_1d as _h1
+    "mainnet": off unless HL_ALLOW_MAINNET and HL_1D_MAINNET_EXECUTE). Never raises.
+    Skipped ("BUSY") while another pass of the same book is running."""
     b = spec or _env_book(net)
+    if not b["gate"]["ok"]:
+        return {"ran": False, "reasons": b["gate"]["reasons"]}
+    lock, held = f"{b['kv']}:pass_lock", False
+    try:
+        import kv as _kv
+        if _kv.kv_enabled():                             # file claims have no expiry: no lock without KV
+            if not _kv.claim(lock, ttl_seconds=HL1D_PASS_LOCK_S):
+                return {"ran": False, "reason": "BUSY", "net": b["net"]}
+            held = True
+    except Exception:
+        pass
+    try:
+        return _hl_1d_pass_run(now_ms, b)
+    finally:
+        if held:
+            try:
+                _kv.release(lock)
+            except Exception:
+                pass
+
+
+def _hl_1d_note_once(b, kind: str, r: dict) -> bool:
+    """True the first time this book announces `kind` ("placed" / "filled") for
+    this pick; a re-adopted entry or a repeated fill is not sent again."""
+    sid = r.get("signal_id")
+    if not sid:
+        return True
+    try:
+        import kv as _kv
+        return _kv.claim(f"{b['claim']}:{kind}:{sid}", ttl_seconds=30 * 86_400)
+    except Exception:
+        return True
+
+
+def _hl_1d_pass_run(now_ms, b) -> dict:
+    import hl_1d as _h1
     net = b["net"]
     g = b["gate"]
-    if not g["ok"]:
-        return {"ran": False, "reasons": g["reasons"]}
     try:
         import hl_account as _ha
         import hl_manage
@@ -7554,7 +7596,8 @@ def _hl_1d_pass(now_ms=None, net=None, spec=None) -> dict:
         say = _scalp_private if b["alerts"] else (lambda *a, **k: None)
         for kind in ("placed", "filled"):
             for r in res[kind]:
-                say(_h1.note(kind, {**r, "_record": rec}, net))
+                if b["alerts"] and _hl_1d_note_once(b, kind, r):
+                    say(_h1.note(kind, {**r, "_record": rec}, net))
         for what in res.get("shocked") or []:
             say(f"⚡ 1D {net} · {what}: fast drop against the trade before TP1 - "
                 + ("closed HALF at market; the rest keeps its stop and targets" if "half" in what
