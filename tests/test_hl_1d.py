@@ -606,6 +606,10 @@ def test_half15_closes_half_on_15m_drop_once_per_slot(monkeypatch):
     assert [c for c in io.calls if c[0] == "reduce"] == [("reduce", "SOL", 1.0)]
     assert book["s1"]["state"] == "open" and book["s1"]["shock_mode"] == "half15" and io.marks
     assert out["shocked"] == ["SOL half15 (-0.60R in 4h)"]
+    n = out["shock_notes"][0]
+    assert n["px"] == DROP15[-1]["c"] and n["at"] == 22 * M and n["what"] == out["shocked"][0]
+    text = h.shock_note(n, "mainnet")
+    assert "closed HALF at market" in text and f"closed ~{h._px(DROP15[-1]['c'])}" in text and "🕒" in text
 
 
 def test_unknown_shock_mode_is_off(monkeypatch):

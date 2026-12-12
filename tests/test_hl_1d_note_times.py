@@ -33,3 +33,13 @@ def test_an_unfilled_pick_shows_when_it_ended():
 def test_no_times_no_line():
     r = {k: v for k, v in R.items() if not k.endswith("_ms")}
     assert "🕒" not in hl_1d.note("placed", r, "mainnet")
+
+
+def test_fast_drop_note_shows_price_and_time():
+    n = {"what": "TNSR half15 (-0.68R in 4h)", "symbol": "TNSR", "direction": "SHORT", "entry": 0.01469,
+         "px": 0.0162, "at": FILL + 5 * DAY + 11 * 3_600_000, "filled_ms": FILL}
+    lines = hl_1d.shock_note(n, "mainnet").split("\n")
+    assert lines[0].endswith("closed HALF at market; the rest keeps its stop and targets")
+    assert lines[1] == "TNSR SHORT · closed ~0.0162 · entry 0.01469"
+    assert lines[2] == "🕒 12 Dec 8:00 PM SGT (opened 07 Dec 9:00 AM, held 5d 11h)"
+    assert hl_1d.shock_note({"what": "SOL full (-0.60R in 4h)"}, "testnet").endswith("closed at market")

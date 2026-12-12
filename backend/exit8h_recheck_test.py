@@ -85,10 +85,11 @@ def walk(direction: str, entry: float, stop: float, tps: Sequence[float], bars: 
     share = 1.0 / len(tps)
     left, banked, cur, pending, hits, cut, flipped = 1.0, 0.0, stop, list(tps), 0, False, False
     closes: List[float] = []
+    tp1_at: List[int] = []                               # bars from the order to the end of the TP1 candle
 
     def done(how, k):
         return {"result": how, "r": banked / risk - bt.COST * entry / risk, "bars": fill + k + 1,
-                "cut": cut, "flipped": flipped}
+                "cut": cut, "flipped": flipped, "tp1_bars": tp1_at[0] if tp1_at else None}
 
     for k, c in enumerate(life):
         hi, lo, cl = float(c["high"]), float(c["low"]), float(c["close"])
@@ -102,6 +103,8 @@ def walk(direction: str, entry: float, stop: float, tps: Sequence[float], bars: 
             left -= take
             pending.remove(p)
             hits += 1
+        if now and not tp1_at:
+            tp1_at.append(fill + k + 1)
         if not pending or left <= 1e-12:
             return done("target", k)
         if now and hits >= 1:
@@ -174,7 +177,7 @@ def scan(m15: Sequence[Dict], sym: str, fg: Dict[int, int], *, signal_fn: Callab
         if res["NONE"]["result"] in ("skip", "pending"):
             continue
         last[d] = i
-        out.append({"symbol": sym, "ts": ts, "direction": d, **res})
+        out.append({"symbol": sym, "ts": ts, "direction": d, "strength": s, **res})
     return out
 
 

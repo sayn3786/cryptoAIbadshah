@@ -271,7 +271,8 @@ def _shock_check(r: Dict[str, Any], io: Any, positions: Dict[str, Any], now_ms: 
     live = _live_size(r, positions)
     if r.get("size") and live < float(r["size"]) * 0.97:
         return None                                      # TP1 already took a part: the rule is before TP1
-    mv = shock_move(r, candles(coin, now_ms), bar_ms)
+    bars = candles(coin, now_ms)
+    mv = shock_move(r, bars, bar_ms)
     if mv is None or mv > -SHOCK_R:
         return None
     sz = live if mode == "full" else io.round_sz(live / 2, int(r.get("sz_decimals") or 0))
@@ -286,6 +287,14 @@ def _shock_check(r: Dict[str, Any], io: Any, positions: Dict[str, Any], now_ms: 
     if mark is not None:
         mark(coin, now_ms)
     out.setdefault("shocked", []).append(f"{coin} {mode} ({mv:+.2f}R in {SHOCK_WINDOW_H}h)")
+    try:
+        last = bars[-1] if bars else {}
+        px = float(last["c"] if "c" in last else last["close"]) if last else None
+    except (KeyError, TypeError, ValueError, IndexError):
+        px = None
+    out.setdefault("shock_notes", []).append(
+        {"what": out["shocked"][-1], "symbol": r.get("symbol") or coin, "direction": r.get("direction"),
+         "entry": r.get("fill_px") or r.get("entry"), "px": px, "at": now_ms, "filled_ms": r.get("filled_ms")})
     if mode == "full":
         io.cancel_exits(coin)
         r.update(state="closed", closed_ms=now_ms,
@@ -787,6 +796,24 @@ def _times(kind: str, r: Dict[str, Any]) -> str:
     if _when(closed):
         return f"🕒 ended {_when(closed)} SGT" + (f" (placed {_when(placed)})" if _when(placed) else "")
     return ""
+
+
+def shock_note(n: Dict[str, Any], net: Optional[str] = None) -> str:
+    """The fast-drop alert: what, at what price vs the entry, and when (SGT)."""
+    what = n.get("what") or ""
+    act = ("closed HALF at market; the rest keeps its stop and targets" if "half" in what.split(" (")[0]
+           else "closed at market")
+    line = f"⚡ 1D {_net(net)} · {what}: fast drop against the trade before TP1 - {act}"
+    px = f"~{_px(n['px'])}" if n.get("px") else ""
+    entry = f"entry {_px(n['entry'])}" if n.get("entry") else ""
+    if px or entry:
+        line += "\n" + " · ".join(x for x in (f"{n.get('symbol', '')} {n.get('direction') or ''}".strip(),
+                                             f"closed {px}" if px else "", entry) if x)
+    when = _when(n.get("at"))
+    if when:
+        line += f"\n🕒 {when} SGT" + (f" (opened {_when(n['filled_ms'])}, held {_held(n['filled_ms'], n['at'])})"
+                                     if n.get("filled_ms") and _when(n["filled_ms"]) else "")
+    return line
 
 
 def note(kind: str, r: Dict[str, Any], net: Optional[str] = None) -> str:
