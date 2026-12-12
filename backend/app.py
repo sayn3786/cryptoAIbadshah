@@ -7525,6 +7525,9 @@ def _hl_1d_pass(now_ms=None, net=None, spec=None) -> dict:
                 pass
 
 
+HL1D_NOTE_WINDOW_MS = 4 * 86_400_000   # P&L is attached within 3 days of a close; a day of slack
+
+
 def _hl_1d_note_once(b, kind: str, r: dict) -> bool:
     """True the first time this book announces `kind` ("placed" / "filled") for
     this pick; a re-adopted entry or a repeated fill is not sent again. A KV
@@ -7606,14 +7609,29 @@ def _hl_1d_pass_run(now_ms, b) -> dict:
         for r in res["closed"]:
             if r.get("pnl_usd") is None:              # cancelled, or the P&L comes a pass later
                 say(_h1.note("closed", {**r, "_record": rec}, net))
-        # each traded close's P&L is said ONCE - now, or in a later pass when it arrives
+        # each traded close's P&L is said ONCE - now, or in a later pass when it arrives.
+        # Once said, the record carries "noted" so later passes skip it without a KV
+        # call; closes older than the P&L window can no longer need a note at all.
+        noted = False
         for r in book.values():
-            if r.get("pnl_usd") is None or not r.get("signal_id"):
+            if r.get("pnl_usd") is None or not r.get("signal_id") or r.get("noted"):
+                continue
+            if now_ms - int(r.get("closed_ms") or now_ms) > HL1D_NOTE_WINDOW_MS:
                 continue
             try:
                 import kv as _kv
-                if _kv.claim_once(f"{b['claim']}:{r['signal_id']}", ttl_seconds=30 * 86_400):
+                key = f"{b['claim']}:{r['signal_id']}"
+                if _kv.claim_once(key, ttl_seconds=30 * 86_400):
                     say(_h1.note("closed", {**r, "_record": rec}, net))
+                    r["noted"] = noted = True
+                elif _kv.exists(key):                    # said by an earlier pass
+                    r["noted"] = noted = True
+            except Exception:
+                pass
+        if noted:
+            try:
+                import kv as _kv
+                _kv.set_value(b["kv"], json.dumps(_h1.trim(book)), ttl_seconds=HL1D_TTL)
             except Exception:
                 pass
         last = {"at": datetime.fromtimestamp(now_ms / 1000, timezone.utc).isoformat(timespec="seconds"),
