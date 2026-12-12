@@ -48,6 +48,7 @@ from __future__ import annotations
 
 import json
 import os
+from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List, Optional
 
 import size_cap
@@ -757,7 +758,46 @@ def _px(v) -> str:
     return f"{v:,.6g}" if v else "-"
 
 
+_SGT = timezone(timedelta(hours=8))
+
+
+def _when(ms) -> str:
+    """'12 Dec 6:25 PM' in SGT, or '' without a time."""
+    try:
+        return datetime.fromtimestamp(int(ms) / 1000, _SGT).strftime("%d %b %-I:%M %p") if ms else ""
+    except (TypeError, ValueError, OverflowError, OSError):
+        return ""
+
+
+def _held(a, b) -> str:
+    mins = max(0, (int(b) - int(a)) // 60_000)
+    d, h, m = mins // 1440, mins % 1440 // 60, mins % 60
+    return f"{d}d {h}h" if d else (f"{h}h {m}m" if h else f"{m}m")
+
+
+def _times(kind: str, r: Dict[str, Any]) -> str:
+    """The note's time line (SGT): placed / filled at, or opened → closed and how long held."""
+    placed, filled, closed = r.get("placed_ms"), r.get("filled_ms"), r.get("closed_ms")
+    if kind == "placed":
+        return f"🕒 placed {_when(placed)} SGT" if _when(placed) else ""
+    if kind == "filled":
+        return f"🕒 filled {_when(filled)} SGT" if _when(filled) else ""
+    if filled and _when(filled) and _when(closed):
+        return f"🕒 opened {_when(filled)} → closed {_when(closed)} SGT (held {_held(filled, closed)})"
+    if _when(closed):
+        return f"🕒 ended {_when(closed)} SGT" + (f" (placed {_when(placed)})" if _when(placed) else "")
+    return ""
+
+
 def note(kind: str, r: Dict[str, Any], net: Optional[str] = None) -> str:
+    msg, t = _note(kind, r, net), _times(kind, r)
+    if not t:
+        return msg
+    cut = msg.find("\n1D traded record")                # the time sits above the record line
+    return msg + f"\n{t}" if cut < 0 else msg[:cut] + f"\n{t}" + msg[cut:]
+
+
+def _note(kind: str, r: Dict[str, Any], net: Optional[str] = None) -> str:
     head = (f"📘 1D on HL testnet · {r['symbol']} {r['direction']}" if _net(net) == ENV
             else f"💰 1D on HL MAINNET (real money) · {r['symbol']} {r['direction']}")
     if kind == "placed":
