@@ -7527,15 +7527,16 @@ def _hl_1d_pass(now_ms=None, net=None, spec=None) -> dict:
 
 def _hl_1d_note_once(b, kind: str, r: dict) -> bool:
     """True the first time this book announces `kind` ("placed" / "filled") for
-    this pick; a re-adopted entry or a repeated fill is not sent again."""
+    this pick; a re-adopted entry or a repeated fill is not sent again. A KV
+    error means "not sent" (a missed note beats re-sending every old one)."""
     sid = r.get("signal_id")
     if not sid:
         return True
     try:
         import kv as _kv
-        return _kv.claim(f"{b['claim']}:{kind}:{sid}", ttl_seconds=30 * 86_400)
+        return _kv.claim_once(f"{b['claim']}:{kind}:{sid}", ttl_seconds=30 * 86_400)
     except Exception:
-        return True
+        return False
 
 
 def _hl_1d_pass_run(now_ms, b) -> dict:
@@ -7561,7 +7562,7 @@ def _hl_1d_pass_run(now_ms, b) -> dict:
             if block == "DRIFT" and b.get("alerts"):
                 try:
                     import kv as _kv
-                    if _kv.claim(f"{b['kv']}:drift_alert:{since}", ttl_seconds=365 * 86_400):
+                    if _kv.claim_once(f"{b['kv']}:drift_alert:{since}", ttl_seconds=365 * 86_400):
                         dr = _h1.drift(book, since)
                         _scalp_private(
                             f"🚨 1D {net} book: DRIFT ALARM - new trades stopped. Since trading was last turned on, "
@@ -7611,7 +7612,7 @@ def _hl_1d_pass_run(now_ms, b) -> dict:
                 continue
             try:
                 import kv as _kv
-                if _kv.claim(f"{b['claim']}:{r['signal_id']}", ttl_seconds=30 * 86_400):
+                if _kv.claim_once(f"{b['claim']}:{r['signal_id']}", ttl_seconds=30 * 86_400):
                     say(_h1.note("closed", {**r, "_record": rec}, net))
             except Exception:
                 pass

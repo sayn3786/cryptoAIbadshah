@@ -86,6 +86,19 @@ def claim(key: str, ttl_seconds: int = DEFAULT_TTL) -> bool:
     return _file_claim(key)
 
 
+def claim_once(key: str, ttl_seconds: int = DEFAULT_TTL) -> bool:
+    """Like ``claim`` for sends where a repeat is worse than a miss (trade
+    notes). With KV configured, a failed KV call counts as ALREADY claimed:
+    never fall back to the local file, which is empty on every new serverless
+    instance and so re-sends everything. Without KV, the local file."""
+    if kv_enabled():
+        try:
+            return _kv_cmd("SET", key, "1", "NX", "EX", ttl_seconds) == "OK"
+        except Exception:
+            return False
+    return _file_claim(key)
+
+
 def exists(key: str) -> bool:
     """True if ``key`` is already claimed. Used for dry-run previews (no claim)."""
     if kv_enabled():

@@ -384,6 +384,7 @@ def _kv_claims(env, claimed):
     import kv
     env.setattr(kv, "kv_enabled", lambda: True)
     env.setattr(kv, "claim", lambda k, ttl_seconds=0: (k not in claimed) and (claimed.add(k) or True))
+    env.setattr(kv, "claim_once", lambda k, ttl_seconds=0: (k not in claimed) and (claimed.add(k) or True))
     env.setattr(kv, "release", lambda k: claimed.discard(k))
 
 
@@ -414,3 +415,35 @@ def test_placed_and_filled_are_announced_once(client, env):
     app._hl_1d_pass()
     app._hl_1d_pass()                                        # a re-adopted entry / the same fill again
     assert said.count("placed KAS") == 1 and said.count("filled KAS") == 1
+
+
+def test_a_closed_note_is_not_resent_when_kv_fails(client, env):
+    """A KV error used to fall back to a local file that is empty on each new
+    serverless instance, so every old close was announced again."""
+    app, c, store = client
+    r = {"signal_id": "s7", "symbol": "HYPE", "coin": "HYPE", "direction": "SHORT", "entry": 58.994, "sl": 67.825,
+         "tps": [54.686, 39.513, 35.149], "state": "closed", "pnl_usd": -5.76, "filled_ms": 1, "closed_ms": 2}
+    _fake_pass(env, app, {"placed": [], "filled": [], "closed": [], "skipped": {}, "errors": []})
+    import kv
+    env.setattr(kv, "kv_enabled", lambda: True)
+    env.setattr(kv, "claim", lambda k, ttl_seconds=0: True)
+    env.setattr(kv, "release", lambda k: None)
+    env.setattr(kv, "_kv_cmd", lambda *a: (_ for _ in ()).throw(RuntimeError("KV down")))
+    env.setattr(app, "_kv_book", lambda key: {"s7": dict(r)})
+    said = []
+    env.setattr(app, "_scalp_private", lambda text, *a, **k: said.append(text))
+    import hl_1d
+    env.setattr(hl_1d, "note", lambda kind, rr, net=None: f"{kind} {rr['symbol']}")
+    app._hl_1d_pass()
+    assert said == []
+
+
+def test_claim_once_never_falls_back_to_the_file(env, tmp_path):
+    import kv
+    env.setattr(kv, "_FILE", str(tmp_path / "d.json"))
+    env.setattr(kv, "kv_enabled", lambda: True)
+    env.setattr(kv, "_kv_cmd", lambda *a: (_ for _ in ()).throw(RuntimeError("KV down")))
+    assert kv.claim_once("x") is False and kv.claim_once("x") is False
+    assert kv.claim("y") is True                          # the plain claim still degrades to the file
+    env.setattr(kv, "kv_enabled", lambda: False)
+    assert kv.claim_once("z") is True and kv.claim_once("z") is False
