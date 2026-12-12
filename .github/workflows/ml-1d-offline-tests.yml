@@ -1,0 +1,42 @@
+name: Offline 1D synthetic evaluation tests
+on:
+  pull_request:
+    paths:
+      - 'backend/ml_1d*.py'
+      - 'scripts/ml_1d*.py'
+      - 'tests/test_ml_1d*.py'
+      - 'requirements-ml-offline.txt'
+      - 'requirements-test.txt'
+      - '.github/workflows/ml-1d-offline-tests.yml'
+  push:
+    paths:
+      - 'backend/ml_1d*.py'
+      - 'scripts/ml_1d*.py'
+      - 'tests/test_ml_1d*.py'
+      - 'requirements-ml-offline.txt'
+      - 'requirements-test.txt'
+      - '.github/workflows/ml-1d-offline-tests.yml'
+permissions:
+  contents: read
+jobs:
+  synthetic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      matrix:
+        python-version: ['3.11', '3.13']
+    env:
+      REQUIRE_ML_OFFLINE_TESTS: '1'
+      OPENBLAS_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install isolated research/test dependencies
+        run: python -m pip install -r requirements-ml-offline.txt -r requirements-test.txt
+      - name: Compile offline runner
+        run: python -m compileall -q scripts/ml_1d_evaluate.py tests/test_ml_1d_evaluate.py
+      - name: Run offline synthetic and evidence tests
+        run: python -m pytest tests/test_ml_1d_export.py tests/test_ml_1d_research.py tests/test_ml_1d_prepare.py tests/test_ml_1d_readiness.py tests/test_ml_1d_scoring.py tests/test_ml_1d_evaluate.py -q
