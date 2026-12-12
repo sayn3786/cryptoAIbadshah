@@ -1,3 +1,4 @@
+import time
 """The 1D MAINNET book (Dec 5 2026): off unless both switches, its own
 account / settings / KV keys, the daily loss stop, the pause, the stats and
 the dashboard endpoints."""
@@ -422,7 +423,8 @@ def test_a_closed_note_is_not_resent_when_kv_fails(client, env):
     serverless instance, so every old close was announced again."""
     app, c, store = client
     r = {"signal_id": "s7", "symbol": "HYPE", "coin": "HYPE", "direction": "SHORT", "entry": 58.994, "sl": 67.825,
-         "tps": [54.686, 39.513, 35.149], "state": "closed", "pnl_usd": -5.76, "filled_ms": 1, "closed_ms": 2}
+         "tps": [54.686, 39.513, 35.149], "state": "closed", "pnl_usd": -5.76, "filled_ms": 1,
+         "closed_ms": int(time.time() * 1000) - 3_600_000}
     _fake_pass(env, app, {"placed": [], "filled": [], "closed": [], "skipped": {}, "errors": []})
     import kv
     env.setattr(kv, "kv_enabled", lambda: True)
@@ -447,3 +449,64 @@ def test_claim_once_never_falls_back_to_the_file(env, tmp_path):
     assert kv.claim("y") is True                          # the plain claim still degrades to the file
     env.setattr(kv, "kv_enabled", lambda: False)
     assert kv.claim_once("z") is True and kv.claim_once("z") is False
+
+
+def _closed_rec(sid, sym, closed_ms, **extra):
+    return {"signal_id": sid, "symbol": sym, "coin": sym, "direction": "SHORT", "entry": 1.0, "sl": 1.1,
+            "tps": [0.9, 0.8, 0.7], "state": "closed", "pnl_usd": 1.0, "filled_ms": 1, "closed_ms": closed_ms,
+            **extra}
+
+
+def test_a_close_is_announced_once_then_skipped_without_kv(client, env):
+    """After the note, the record carries "noted": later passes make no KV call
+    for it, and closes past the P&L window are never looked at."""
+    app, c, store = client
+    now = int(time.time() * 1000)
+    book = {"a": _closed_rec("a", "LINK", now - 3_600_000),
+            "b": _closed_rec("b", "TAO", now - 3_600_000, noted=True),
+            "c": _closed_rec("c", "XLM", now - 10 * 86_400_000)}
+    _fake_pass(env, app, {"placed": [], "filled": [], "closed": [], "skipped": {}, "errors": []})
+    import json as _json
+    import kv
+    saved = {}
+    env.setattr(kv, "kv_enabled", lambda: True)
+    env.setattr(kv, "claim", lambda k, ttl_seconds=0: True)
+    env.setattr(kv, "release", lambda k: None)
+    asked = []
+    claimed = set()
+    env.setattr(kv, "claim_once", lambda k, ttl_seconds=0: asked.append(k) or ((k not in claimed) and (claimed.add(k) or True)))
+    env.setattr(kv, "exists", lambda k: asked.append(k) or k in claimed)
+    env.setattr(kv, "set_value", lambda k, v, ttl_seconds=0: saved.__setitem__(k, v) or True)
+    env.setattr(app, "_kv_book", lambda key: _json.loads(saved[key]) if key in saved else _json.loads(_json.dumps(book)))
+    said = []
+    env.setattr(app, "_scalp_private", lambda text, *a, **k: said.append(text))
+    import hl_1d
+    env.setattr(hl_1d, "note", lambda kind, rr, net=None: f"{kind} {rr['symbol']}")
+    app._hl_1d_pass()
+    assert said == ["closed LINK"] and len(asked) == 1           # TAO already noted, XLM too old
+    b = app._env_book(None)
+    assert _json.loads(saved[b["kv"]])["a"]["noted"] is True
+    asked.clear()
+    app._hl_1d_pass()
+    assert said == ["closed LINK"] and asked == []               # no KV call for any close now
+
+
+def test_an_already_claimed_close_gets_marked_without_a_resend(client, env):
+    app, c, store = client
+    now = int(time.time() * 1000)
+    _fake_pass(env, app, {"placed": [], "filled": [], "closed": [], "skipped": {}, "errors": []})
+    import json as _json
+    import kv
+    saved = {}
+    env.setattr(kv, "kv_enabled", lambda: True)
+    env.setattr(kv, "claim", lambda k, ttl_seconds=0: True)
+    env.setattr(kv, "release", lambda k: None)
+    env.setattr(kv, "claim_once", lambda k, ttl_seconds=0: False)    # said before this change
+    env.setattr(kv, "exists", lambda k: True)
+    env.setattr(kv, "set_value", lambda k, v, ttl_seconds=0: saved.__setitem__(k, v) or True)
+    env.setattr(app, "_kv_book", lambda key: {"a": _closed_rec("a", "LINK", now - 3_600_000)})
+    said = []
+    env.setattr(app, "_scalp_private", lambda text, *a, **k: said.append(text))
+    app._hl_1d_pass()
+    b = app._env_book(None)
+    assert said == [] and _json.loads(saved[b["kv"]])["a"]["noted"] is True
