@@ -18,7 +18,7 @@ REQUIRE_ML_OFFLINE_TESTS=1 .venv/bin/python -m pytest tests/test_ml_1d_evaluate.
 ```
 
 `requirements-ml-offline.txt` pins research packages. The separate CI workflow
-runs all 76 offline tests with these dependencies on Python 3.11 and 3.13, using
+runs all offline tests with these dependencies on Python 3.11 and 3.13, using
 no production secrets or services. The normal test suite skips the optional
 runner tests when scikit-learn is absent; dedicated CI requires it to be present.
 
@@ -67,15 +67,16 @@ predictive value, market returns, fills or execution profitability. No real
 publication data, previously prepared artifacts or future real holdouts were
 opened or fitted during this work.
 
-Thirteen runner tests cover reproducibility/immutability, future-label and
+Fifteen runner tests cover reproducibility/immutability, future-label and
 future-feature isolation, same-day training weight invariance, boundary purges,
 missing class support, insufficient days, non-finite features, duplicate IDs,
 late label availability, synthetic-only admission, convergence failure and the
-absence of a CLI real-input option. Together with earlier modules, 76 tests pass.
+absence of a CLI real-input option. Together with earlier modules and paired uncertainty checks, 92 tests pass.
 
 Every output keeps training_ready=false and inference_enabled=false: only a
 synthetic model is fitted in memory, with no serialized model artifact, promotion
-or live integration. The protocol's bootstrap/uncertainty review and a real-data
-prediction runner remain separate future work requiring review and authorization.
+or live integration. Runner v2 adds the paired block sensitivity checks documented in
+`ml-1d-uncertainty.md`. Statistical interpretation and a real-data prediction
+runner still require separate review and authorization.
 Merging this code does not enable collection, schedules, messages, migrations,
 publishing filters, sizing or orders.

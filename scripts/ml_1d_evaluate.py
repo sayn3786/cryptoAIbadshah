@@ -14,9 +14,10 @@ import warnings
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'backend'))
 import ml_1d_research as research
 import ml_1d_scoring as scoring
+import ml_1d_uncertainty as uncertainty
 import ml_1d_readiness as readiness
 
-VERSION = 'daily_synthetic_evaluation_runner_v1'
+VERSION = 'daily_synthetic_evaluation_runner_v2'
 FEATURES = research.FEATURE_PROFILES[research.CORE_FEATURE_VERSION]
 SEED = 568
 
@@ -109,10 +110,12 @@ def run_synthetic(data, *, validation_start, test_start):
         predictions = {f['signal_id']:dict(zip(model.classes_.tolist(), map(float,p))) for f,p in zip(group,probabilities)}
         observations = [dict(signal_id=f['signal_id'], publication_day=f['publication_day'],
             actual=rows[f['signal_id']]['label']['direction']) for f in group]
+        baselines = {
+            'uniform':{f['signal_id']:{c:1/3 for c in scoring.CLASSES} for f in group},
+            'training_prior':{f['signal_id']:dict(priors) for f in group}}
         evaluations[name] = dict(predictions=predictions,
-            comparison=scoring.compare(observations, candidate=predictions, baselines={
-                'uniform':{f['signal_id']:{c:1/3 for c in scoring.CLASSES} for f in group},
-                'training_prior':{f['signal_id']:dict(priors) for f in group}}))
+            comparison=scoring.compare(observations, candidate=predictions, baselines=baselines),
+            uncertainty=uncertainty.compare(observations, candidate=predictions, baselines=baselines))
     return dict(version=VERSION, data_kind='SYNTHETIC_ONLY', coverage=coverage,
         feature_order=list(FEATURES), seed=SEED, model_config=dict(C=1,solver='lbfgs',max_iter=1000),
         package_versions=dict(sklearn=sklearn.__version__,numpy=np.__version__),

@@ -1,0 +1,100 @@
+{
+  "version": "daily_synthetic_evaluation_runner_v2",
+  "data_kind": "SYNTHETIC_ONLY",
+  "training_audit_sha256": "d140c52afb89bcb9dd23e392c4d44032fb0b4a749f81a37358b0a617055c7961",
+  "package_versions": {
+    "sklearn": "1.7.2",
+    "numpy": "2.2.6"
+  },
+  "evidence_status": "SYNTHETIC_WIRING_TEST_NOT_MARKET_PERFORMANCE",
+  "training_ready": false,
+  "inference_enabled": false,
+  "uncertainty": {
+    "validation": {
+      "version": "daily_paired_moving_block_log_loss_v1",
+      "method": "non_circular_moving_block_percentile",
+      "block_days": 7,
+      "resamples": 2000,
+      "seed": 568,
+      "interval_level": 0.95,
+      "percentile_interpolation": "linear_n_minus_one",
+      "rows": 63,
+      "publication_days": 21,
+      "first_day": "2025-03-06",
+      "last_day": "2025-03-26",
+      "gaps": [],
+      "missing_calendar_days": 0,
+      "minimum_days": 14,
+      "point_log_loss_improvement": {
+        "uniform": 1.0331817317797916,
+        "training_prior": 1.0331817317797916
+      },
+      "intervals": {
+        "uniform": {
+          "lower": 1.0331779169018436,
+          "upper": 1.0331889940831454
+        },
+        "training_prior": {
+          "lower": 1.0331779169018436,
+          "upper": 1.0331889940831454
+        }
+      },
+      "training_ready": false,
+      "inference_enabled": false,
+      "evidence_status": "SENSITIVITY_ONLY_NOT_STATISTICAL_OR_TRADING_APPROVAL",
+      "status": "SENSITIVITY_INTERVAL_AVAILABLE",
+      "overlapping_block_starts": 15,
+      "complete_nonoverlapping_blocks": 3,
+      "limitations": [
+        "Intervals are conditional on the supplied fixed predictions; models are not refitted.",
+        "Seven-day blocks and a small number of days cannot guarantee interval coverage.",
+        "Non-circular blocks under-sample edge days; no wrap-around or endpoint correction is applied.",
+        "Intervals are separate descriptive comparisons, not simultaneous multiple-testing guarantees."
+      ]
+    },
+    "test": {
+      "version": "daily_paired_moving_block_log_loss_v1",
+      "method": "non_circular_moving_block_percentile",
+      "block_days": 7,
+      "resamples": 2000,
+      "seed": 568,
+      "interval_level": 0.95,
+      "percentile_interpolation": "linear_n_minus_one",
+      "rows": 66,
+      "publication_days": 22,
+      "first_day": "2025-03-28",
+      "last_day": "2025-04-18",
+      "gaps": [],
+      "missing_calendar_days": 0,
+      "minimum_days": 14,
+      "point_log_loss_improvement": {
+        "uniform": 1.0331809634035864,
+        "training_prior": 1.0331809634035864
+      },
+      "intervals": {
+        "uniform": {
+          "lower": 1.0331770291322557,
+          "upper": 1.0331878972800754
+        },
+        "training_prior": {
+          "lower": 1.0331770291322557,
+          "upper": 1.0331878972800754
+        }
+      },
+      "training_ready": false,
+      "inference_enabled": false,
+      "evidence_status": "SENSITIVITY_ONLY_NOT_STATISTICAL_OR_TRADING_APPROVAL",
+      "status": "SENSITIVITY_INTERVAL_AVAILABLE",
+      "overlapping_block_starts": 16,
+      "complete_nonoverlapping_blocks": 3,
+      "limitations": [
+        "Intervals are conditional on the supplied fixed predictions; models are not refitted.",
+        "Seven-day blocks and a small number of days cannot guarantee interval coverage.",
+        "Non-circular blocks under-sample edge days; no wrap-around or endpoint correction is applied.",
+        "Intervals are separate descriptive comparisons, not simultaneous multiple-testing guarantees."
+      ]
+    }
+  },
+  "report_sha256": "aab686e22d11851731762d74de592cd4d6426978801fe0ac870d0a91f8d10420",
+  "warning": "Only fabricated separable data; intervals are sensitivity/wiring checks, not market evidence."
+}

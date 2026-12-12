@@ -39,4 +39,4 @@ jobs:
       - name: Compile offline runner
         run: python -m compileall -q scripts/ml_1d_evaluate.py tests/test_ml_1d_evaluate.py
       - name: Run offline synthetic and evidence tests
-        run: python -m pytest tests/test_ml_1d_export.py tests/test_ml_1d_research.py tests/test_ml_1d_prepare.py tests/test_ml_1d_readiness.py tests/test_ml_1d_scoring.py tests/test_ml_1d_evaluate.py -q
+        run: python -m pytest tests/test_ml_1d_export.py tests/test_ml_1d_research.py tests/test_ml_1d_prepare.py tests/test_ml_1d_readiness.py tests/test_ml_1d_scoring.py tests/test_ml_1d_uncertainty.py tests/test_ml_1d_evaluate.py -q
