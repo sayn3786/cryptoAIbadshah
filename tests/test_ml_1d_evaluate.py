@@ -108,3 +108,27 @@ def test_cli_has_no_real_input_option():
     script=Path(runner.__file__)
     result=subprocess.run([sys.executable,str(script),'--input','real.json'],capture_output=True,text=True)
     assert result.returncode!=0 and not result.stdout
+
+
+def test_synthetic_runner_includes_paired_sensitivity_for_both_baselines(fixture):
+    result=run(fixture)
+    assert result['version']=='daily_synthetic_evaluation_runner_v2'
+    for split in ('validation','test'):
+        e=result['evaluations'][split];u=e['uncertainty']
+        assert u['status']=='SENSITIVITY_INTERVAL_AVAILABLE'
+        assert set(u['intervals'])=={'uniform','training_prior'}
+        assert u['point_log_loss_improvement']==e['comparison']['log_loss_improvement']
+        assert u['resamples']==2000 and not u['inference_enabled']
+
+
+def test_calendar_gap_is_visible_and_disables_validation_interval(fixture):
+    data,valid,test=fixture
+    missing_day=data['rows'][70*3]['features']['publication_day']
+    data['rows']=[r for r in data['rows'] if r['features']['publication_day']!=missing_day]
+    result=run(fixture)
+    assert result['coverage']['coverage']['validation']['publication_days']==20
+    u=result['evaluations']['validation']['uncertainty']
+    assert u['status']=='CALENDAR_GAPS_INTERVAL_UNAVAILABLE'
+    assert u['intervals'] is None and u['missing_calendar_days']==1
+    assert result['evaluations']['test']['uncertainty']['status']=='SENSITIVITY_INTERVAL_AVAILABLE'
+    assert not result['inference_enabled']
