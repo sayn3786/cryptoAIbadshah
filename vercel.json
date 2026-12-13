@@ -1,5 +1,6 @@
 {
   "version": 2,
+  "git": { "deploymentEnabled": { "space/1d-authoritative-book-read": false } },
   "buildCommand": "echo No build step required",
   "functions": {
     "api/index.py": {

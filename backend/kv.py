@@ -30,7 +30,7 @@ def kv_enabled() -> bool:
     return bool(_KV_URL and _KV_TOKEN)
 
 
-def _kv_cmd(*args):
+def _kv_cmd(*args, require_result=False):
     """Run one Redis command via the Upstash REST API (JSON-array body form).
     Returns the ``result`` field. Raises on transport/HTTP error."""
     resp = requests.post(
@@ -44,6 +44,8 @@ def _kv_cmd(*args):
     body = resp.json()
     if isinstance(body, dict) and body.get("error"):
         raise KVError(f"KV error: {str(body['error'])[:160]}")
+    if require_result and (not isinstance(body, dict) or "result" not in body):
+        raise KVError("Malformed KV response")
     return body.get("result") if isinstance(body, dict) else None
 
 
@@ -121,7 +123,7 @@ def get_strict(key: str):
     of quietly reading the local file - so "cannot read" is never mistaken for
     "nothing stored". Without KV, the local file."""
     if kv_enabled():
-        return _kv_cmd("GET", key)
+        return _kv_cmd("GET", key, require_result=True)
     return get_value(key)
 
 
