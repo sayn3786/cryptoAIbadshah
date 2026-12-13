@@ -39,8 +39,25 @@ def _kv_cmd(*args):
         headers={"Authorization": f"Bearer {_KV_TOKEN}"},
         timeout=8,
     )
-    resp.raise_for_status()
-    return resp.json().get("result")
+    if not resp.ok:
+        raise KVError(f"HTTP {resp.status_code}{_kv_err_text(resp)}")
+    body = resp.json()
+    if isinstance(body, dict) and body.get("error"):
+        raise KVError(f"KV error: {str(body['error'])[:160]}")
+    return body.get("result") if isinstance(body, dict) else None
+
+
+class KVError(RuntimeError):
+    """A KV call that failed: the message carries the status and the store's
+    own error text, never the URL or the token."""
+
+
+def _kv_err_text(resp) -> str:
+    try:
+        err = (resp.json() or {}).get("error")
+        return f" - {str(err)[:160]}" if err else ""
+    except Exception:
+        return ""
 
 
 # ── local-file fallback ──────────────────────────────────────────────────────
@@ -97,6 +114,37 @@ def claim_once(key: str, ttl_seconds: int = DEFAULT_TTL) -> bool:
         except Exception:
             return False
     return _file_claim(key)
+
+
+def get_strict(key: str):
+    """Like ``get_value``, but with KV configured a failed call RAISES instead
+    of quietly reading the local file - so "cannot read" is never mistaken for
+    "nothing stored". Without KV, the local file."""
+    if kv_enabled():
+        return _kv_cmd("GET", key)
+    return get_value(key)
+
+
+def probe(key: str = "") -> dict:
+    """A real round trip for health checks: write a short-lived value, read it
+    back, and (optionally) say whether ``key`` exists. Never raises."""
+    import time
+    import uuid
+    if not kv_enabled():
+        return {"configured": False, "ok": False, "error": "KV is not configured (local file only)"}
+    t0 = time.time()
+    try:
+        tag = uuid.uuid4().hex[:12]
+        k = f"probe:{tag}"
+        if _kv_cmd("SET", k, tag, "EX", 60) != "OK" or _kv_cmd("GET", k) != tag:
+            return {"configured": True, "ok": False, "error": "write/read did not round-trip"}
+        out = {"configured": True, "ok": True, "ms": int((time.time() - t0) * 1000)}
+        if key:
+            out["key_found"] = _kv_cmd("EXISTS", key) == 1
+        return out
+    except Exception as exc:
+        msg = str(exc) if isinstance(exc, KVError) else type(exc).__name__
+        return {"configured": True, "ok": False, "error": msg[:200]}
 
 
 def exists(key: str) -> bool:

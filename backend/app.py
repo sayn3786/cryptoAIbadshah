@@ -7506,6 +7506,13 @@ def _hl_1d_pass(now_ms=None, net=None, spec=None) -> dict:
     b = spec or _env_book(net)
     if not b["gate"]["ok"]:
         return {"ran": False, "reasons": b["gate"]["reasons"]}
+    try:
+        import kv as _kv
+        if _kv.kv_enabled():
+            _kv.get_strict(b["kv"])                      # the book must be READABLE: an error is not "no trades"
+    except Exception as exc:
+        app.logger.warning("hl 1d pass skipped: KV unreadable (%s)", type(exc).__name__)
+        return {"ran": False, "reason": "KV_ERROR", "net": b["net"]}
     lock, held = f"{b['kv']}:pass_lock", False
     try:
         import kv as _kv
@@ -8009,8 +8016,21 @@ def api_hl_1d_check():
                 check("Agent key is approved for this account", None, f"could not check ({type(exc).__name__})")
     paused = _book_paused(b)
     out["paused"] = paused
-    check("Dashboard state readable (KV)", True, "trading OFF - press Turn trading ON to start" if paused
-          else "trading ON")
+    try:
+        import kv as _kv
+        pr = _kv.probe(b["kv"])
+    except Exception as exc:
+        pr = {"configured": True, "ok": False, "error": type(exc).__name__}
+    out["kv"] = pr
+    if not pr.get("configured"):
+        check("Database (KV) works", None, "KV is not configured - local file only (not for Vercel)")
+    elif pr.get("ok"):
+        check("Database (KV) works", True, f"write + read back in {pr.get('ms')} ms · book "
+              + ("found" if pr.get("key_found") else "NOT found - empty or a different database"))
+    else:
+        check("Database (KV) works", False, f"{pr.get('error')} - the 1D book cannot be read, so the bot "
+              "skips its passes (stops and targets stay on Hyperliquid)")
+    check("Dashboard state", True, "trading OFF - press Turn trading ON to start" if paused else "trading ON")
     if not addr:
         return jsonify(out)
     now_ms = int(time.time() * 1000)
