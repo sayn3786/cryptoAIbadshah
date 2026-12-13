@@ -387,6 +387,7 @@ def _kv_claims(env, claimed):
     env.setattr(kv, "claim", lambda k, ttl_seconds=0: (k not in claimed) and (claimed.add(k) or True))
     env.setattr(kv, "claim_once", lambda k, ttl_seconds=0: (k not in claimed) and (claimed.add(k) or True))
     env.setattr(kv, "release", lambda k: claimed.discard(k))
+    env.setattr(kv, "get_strict", lambda k: None)
 
 
 def test_a_second_pass_waits_while_one_is_running(client, env):
@@ -430,6 +431,7 @@ def test_a_closed_note_is_not_resent_when_kv_fails(client, env):
     env.setattr(kv, "kv_enabled", lambda: True)
     env.setattr(kv, "claim", lambda k, ttl_seconds=0: True)
     env.setattr(kv, "release", lambda k: None)
+    env.setattr(kv, "get_strict", lambda k: None)               # the book itself reads fine
     env.setattr(kv, "_kv_cmd", lambda *a: (_ for _ in ()).throw(RuntimeError("KV down")))
     env.setattr(app, "_kv_book", lambda key: {"s7": dict(r)})
     said = []
@@ -472,6 +474,7 @@ def test_a_close_is_announced_once_then_skipped_without_kv(client, env):
     env.setattr(kv, "kv_enabled", lambda: True)
     env.setattr(kv, "claim", lambda k, ttl_seconds=0: True)
     env.setattr(kv, "release", lambda k: None)
+    env.setattr(kv, "get_strict", lambda k: None)               # the book itself reads fine
     asked = []
     claimed = set()
     env.setattr(kv, "claim_once", lambda k, ttl_seconds=0: asked.append(k) or ((k not in claimed) and (claimed.add(k) or True)))
@@ -501,6 +504,7 @@ def test_an_already_claimed_close_gets_marked_without_a_resend(client, env):
     env.setattr(kv, "kv_enabled", lambda: True)
     env.setattr(kv, "claim", lambda k, ttl_seconds=0: True)
     env.setattr(kv, "release", lambda k: None)
+    env.setattr(kv, "get_strict", lambda k: None)               # the book itself reads fine
     env.setattr(kv, "claim_once", lambda k, ttl_seconds=0: False)    # said before this change
     env.setattr(kv, "exists", lambda k: True)
     env.setattr(kv, "set_value", lambda k, v, ttl_seconds=0: saved.__setitem__(k, v) or True)
@@ -510,3 +514,55 @@ def test_an_already_claimed_close_gets_marked_without_a_resend(client, env):
     app._hl_1d_pass()
     b = app._env_book(None)
     assert said == [] and _json.loads(saved[b["kv"]])["a"]["noted"] is True
+
+
+def test_a_pass_is_skipped_when_the_book_cannot_be_read(client, env):
+    """A KV error must never look like an empty book (which a pass would then
+    save over the real one)."""
+    app, c, store = client
+    calls = _fake_pass(env, app, {"placed": [], "filled": [], "closed": [], "skipped": {}, "errors": []})
+    import kv
+    env.setattr(kv, "kv_enabled", lambda: True)
+    env.setattr(kv, "_kv_cmd", lambda *a: (_ for _ in ()).throw(kv.KVError("KV error: max requests limit exceeded")))
+    b = app._env_book(None)
+    assert app._hl_1d_pass() == {"ran": False, "reason": "KV_ERROR", "net": b["net"]} and calls == []
+
+
+def test_kv_probe_reports_the_stores_error_and_a_missing_book(env):
+    import kv
+    env.setattr(kv, "kv_enabled", lambda: True)
+    env.setattr(kv, "_kv_cmd", lambda *a: (_ for _ in ()).throw(kv.KVError("KV error: max requests limit exceeded")))
+    pr = kv.probe("hl1d:book:x")
+    assert pr == {"configured": True, "ok": False, "error": "KV error: max requests limit exceeded"}
+    vals = {}
+
+    def cmd(*a):
+        if a[0] == "SET":
+            vals[a[1]] = a[2]
+            return "OK"
+        if a[0] == "GET":
+            return vals.get(a[1])
+        return 0                                                  # EXISTS: the book is not there
+    env.setattr(kv, "_kv_cmd", cmd)
+    pr = kv.probe("hl1d:book:x")
+    assert pr["ok"] and pr["key_found"] is False
+    env.setattr(kv, "kv_enabled", lambda: False)
+    assert kv.probe()["configured"] is False
+
+
+def test_kv_cmd_raises_on_an_error_body_without_the_url(env):
+    import kv
+
+    class R:
+        ok, status_code = True, 200
+
+        def json(self):
+            return {"error": "ERR max requests limit exceeded"}
+    env.setattr(kv, "_KV_URL", "https://secret-host.example")
+    env.setattr(kv, "_KV_TOKEN", "tok")
+    env.setattr(kv.requests, "post", lambda *a, **k: R())
+    try:
+        kv._kv_cmd("GET", "x")
+        raise AssertionError("no error")
+    except kv.KVError as exc:
+        assert "max requests" in str(exc) and "secret-host" not in str(exc) and "tok" not in str(exc)
