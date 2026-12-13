@@ -384,7 +384,7 @@ def _fake_pass(env, app, res):
 def _kv_claims(env, claimed):
     import kv
     env.setattr(kv, "kv_enabled", lambda: True)
-    env.setattr(kv, "claim", lambda k, ttl_seconds=0: (k not in claimed) and (claimed.add(k) or True))
+    env.setattr(kv, "claim_durable", lambda k, ttl_seconds=0: (k not in claimed) and (claimed.add(k) or True))
     env.setattr(kv, "claim_once", lambda k, ttl_seconds=0: (k not in claimed) and (claimed.add(k) or True))
     env.setattr(kv, "release", lambda k: claimed.discard(k))
     env.setattr(kv, "get_strict", lambda k: None)
@@ -429,11 +429,10 @@ def test_a_closed_note_is_not_resent_when_kv_fails(client, env):
     _fake_pass(env, app, {"placed": [], "filled": [], "closed": [], "skipped": {}, "errors": []})
     import kv
     env.setattr(kv, "kv_enabled", lambda: True)
-    env.setattr(kv, "claim", lambda k, ttl_seconds=0: True)
+    env.setattr(kv, "claim_durable", lambda k, ttl_seconds=0: True)
     env.setattr(kv, "release", lambda k: None)
-    env.setattr(kv, "get_strict", lambda k: None)               # the book itself reads fine
     env.setattr(kv, "_kv_cmd", lambda *a: (_ for _ in ()).throw(RuntimeError("KV down")))
-    env.setattr(app, "_kv_book", lambda key: {"s7": dict(r)})
+    env.setattr(kv, "get_strict", lambda key: json.dumps({"s7": r}))
     said = []
     env.setattr(app, "_scalp_private", lambda text, *a, **k: said.append(text))
     import hl_1d
@@ -472,15 +471,14 @@ def test_a_close_is_announced_once_then_skipped_without_kv(client, env):
     import kv
     saved = {}
     env.setattr(kv, "kv_enabled", lambda: True)
-    env.setattr(kv, "claim", lambda k, ttl_seconds=0: True)
+    env.setattr(kv, "claim_durable", lambda k, ttl_seconds=0: True)
     env.setattr(kv, "release", lambda k: None)
-    env.setattr(kv, "get_strict", lambda k: None)               # the book itself reads fine
     asked = []
     claimed = set()
     env.setattr(kv, "claim_once", lambda k, ttl_seconds=0: asked.append(k) or ((k not in claimed) and (claimed.add(k) or True)))
     env.setattr(kv, "exists", lambda k: asked.append(k) or k in claimed)
     env.setattr(kv, "set_value", lambda k, v, ttl_seconds=0: saved.__setitem__(k, v) or True)
-    env.setattr(app, "_kv_book", lambda key: _json.loads(saved[key]) if key in saved else _json.loads(_json.dumps(book)))
+    env.setattr(kv, "get_strict", lambda key: saved.get(key, _json.dumps(book)))
     said = []
     env.setattr(app, "_scalp_private", lambda text, *a, **k: said.append(text))
     import hl_1d
@@ -502,13 +500,12 @@ def test_an_already_claimed_close_gets_marked_without_a_resend(client, env):
     import kv
     saved = {}
     env.setattr(kv, "kv_enabled", lambda: True)
-    env.setattr(kv, "claim", lambda k, ttl_seconds=0: True)
+    env.setattr(kv, "claim_durable", lambda k, ttl_seconds=0: True)
     env.setattr(kv, "release", lambda k: None)
-    env.setattr(kv, "get_strict", lambda k: None)               # the book itself reads fine
     env.setattr(kv, "claim_once", lambda k, ttl_seconds=0: False)    # said before this change
     env.setattr(kv, "exists", lambda k: True)
     env.setattr(kv, "set_value", lambda k, v, ttl_seconds=0: saved.__setitem__(k, v) or True)
-    env.setattr(app, "_kv_book", lambda key: {"a": _closed_rec("a", "LINK", now - 3_600_000)})
+    env.setattr(kv, "get_strict", lambda key: _json.dumps({"a": _closed_rec("a", "LINK", now - 3_600_000)}))
     said = []
     env.setattr(app, "_scalp_private", lambda text, *a, **k: said.append(text))
     app._hl_1d_pass()
@@ -516,16 +513,77 @@ def test_an_already_claimed_close_gets_marked_without_a_resend(client, env):
     assert said == [] and _json.loads(saved[b["kv"]])["a"]["noted"] is True
 
 
-def test_a_pass_is_skipped_when_the_book_cannot_be_read(client, env):
-    """A KV error must never look like an empty book (which a pass would then
-    save over the real one)."""
-    app, c, store = client
-    calls = _fake_pass(env, app, {"placed": [], "filled": [], "closed": [], "skipped": {}, "errors": []})
+@pytest.mark.parametrize("raw", [RuntimeError("read failed"), "", "{", "null", "[]", '{"s1":null}'])
+def test_a_failed_authoritative_read_never_processes_or_saves(client, env, raw):
     import kv
-    env.setattr(kv, "kv_enabled", lambda: True)
-    env.setattr(kv, "_kv_cmd", lambda *a: (_ for _ in ()).throw(kv.KVError("KV error: max requests limit exceeded")))
+    app, _, store = client
+    calls = _fake_pass(env, app, {"placed": [], "filled": [], "closed": [], "skipped": {}, "errors": []})
+    claimed = set()
+    _kv_claims(env, claimed)
     b = app._env_book(None)
-    assert app._hl_1d_pass() == {"ran": False, "reason": "KV_ERROR", "net": b["net"]} and calls == []
+    store[b["kv"]] = '{"existing":{}}'
+    reads = []
+
+    def read(key):
+        assert key == b["kv"] and claimed == {f"{key}:pass_lock"}
+        reads.append(key)
+        if isinstance(raw, Exception):
+            raise raw
+        return raw
+
+    env.setattr(kv, "get_strict", read)
+    env.setattr(kv, "set_value", lambda *a, **k: pytest.fail("save after failed book read"))
+    assert app._hl_1d_pass() == {"ran": False, "reason": "KV_ERROR", "net": b["net"]}
+    assert reads == [b["kv"]] and calls == [] and not claimed
+    assert store == {b["kv"]: '{"existing":{}}'}
+
+
+@pytest.mark.parametrize("raw,expected", [(None, {}), ('{"s1":{"state":"waiting"}}', {"s1": {"state": "waiting"}})])
+def test_a_pass_uses_its_single_locked_read(client, env, raw, expected):
+    import hl_1d
+    import kv
+    app, _, store = client
+    _fake_pass(env, app, {"placed": [], "filled": [], "closed": [], "skipped": {}, "errors": []})
+    claimed = set()
+    _kv_claims(env, claimed)
+    b = app._env_book(None)
+    reads, books = [], []
+
+    def read(key):
+        assert key == b["kv"] and claimed == {f"{key}:pass_lock"}
+        reads.append(key)
+        return raw
+
+    env.setattr(kv, "get_strict", read)
+    env.setattr(app, "_kv_book", lambda key: pytest.fail("pass tried a permissive second read"))
+    env.setattr(hl_1d, "step", lambda book, *a, **k: books.append(book) or
+                {"placed": [], "filled": [], "closed": [], "skipped": {}, "errors": []})
+    assert app._hl_1d_pass()["ran"] is True
+    assert reads == [b["kv"]] and books == [expected] and not claimed
+    assert json.loads(store[b["kv"]]) == expected
+
+
+def test_a_pass_does_not_read_when_the_lock_fails(client, env):
+    import kv
+    app, _, store = client
+    env.setattr(kv, "kv_enabled", lambda: True)
+
+    def lock_fails(*a, **k):
+        raise kv.KVError("lock unavailable")
+
+    env.setattr(kv, "claim_durable", lock_fails)
+    env.setattr(kv, "get_strict", lambda key: pytest.fail("read without a lock"))
+    assert app._hl_1d_pass()["reason"] == "KV_ERROR" and store == {}
+
+
+@pytest.mark.parametrize("body", [[], {}, {"unexpected": None}])
+def test_strict_kv_read_rejects_an_invalid_response_envelope(env, body):
+    import kv
+    from types import SimpleNamespace
+    env.setattr(kv, "kv_enabled", lambda: True)
+    env.setattr(kv.requests, "post", lambda *a, **k: SimpleNamespace(ok=True, json=lambda: body))
+    with pytest.raises(kv.KVError, match="Malformed KV response"):
+        kv.get_strict("book")
 
 
 def test_kv_probe_reports_the_stores_error_and_a_missing_book(env):

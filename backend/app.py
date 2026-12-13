@@ -7506,24 +7506,24 @@ def _hl_1d_pass(now_ms=None, net=None, spec=None) -> dict:
     b = spec or _env_book(net)
     if not b["gate"]["ok"]:
         return {"ran": False, "reasons": b["gate"]["reasons"]}
-    try:
-        import kv as _kv
-        if _kv.kv_enabled():
-            _kv.get_strict(b["kv"])                      # the book must be READABLE: an error is not "no trades"
-    except Exception as exc:
-        app.logger.warning("hl 1d pass skipped: KV unreadable (%s)", type(exc).__name__)
-        return {"ran": False, "reason": "KV_ERROR", "net": b["net"]}
     lock, held = f"{b['kv']}:pass_lock", False
     try:
-        import kv as _kv
-        if _kv.kv_enabled():                             # file claims have no expiry: no lock without KV
-            if not _kv.claim(lock, ttl_seconds=HL1D_PASS_LOCK_S):
-                return {"ran": False, "reason": "BUSY", "net": b["net"]}
-            held = True
-    except Exception:
-        pass
-    try:
-        return _hl_1d_pass_run(now_ms, b)
+        try:
+            import kv as _kv
+            if _kv.kv_enabled():                        # no distributed lock in local development
+                if not _kv.claim_durable(lock, ttl_seconds=HL1D_PASS_LOCK_S):
+                    return {"ran": False, "reason": "BUSY", "net": b["net"]}
+                held = True
+            # Load the exact snapshot we will process, after acquiring the lock.
+            # Only an explicitly missing value may initialize an empty book.
+            raw = _kv.get_strict(b["kv"])
+            book = {} if raw is None else json.loads(raw)
+            if not isinstance(book, dict) or any(not isinstance(trade, dict) for trade in book.values()):
+                raise ValueError("invalid 1D book")
+        except Exception as exc:
+            app.logger.warning("hl 1d pass skipped: KV lock/read failed (%s)", type(exc).__name__)
+            return {"ran": False, "reason": "KV_ERROR", "net": b["net"]}
+        return _hl_1d_pass_run(now_ms, b, book)
     finally:
         if held:
             try:
@@ -7549,7 +7549,7 @@ def _hl_1d_note_once(b, kind: str, r: dict) -> bool:
         return False
 
 
-def _hl_1d_pass_run(now_ms, b) -> dict:
+def _hl_1d_pass_run(now_ms, b, book) -> dict:
     import hl_1d as _h1
     net = b["net"]
     g = b["gate"]
@@ -7559,7 +7559,6 @@ def _hl_1d_pass_run(now_ms, b) -> dict:
         now_ms = int(now_ms if now_ms is not None else time.time() * 1000)
         now = datetime.fromtimestamp(now_ms / 1000, timezone.utc)
         picks = list((_close_load(close_publish.close_key(now), close_publish.DAILY) or {}).get("recs") or [])
-        book = _kv_book(b["kv"])
         conf = b["conf"]
         with _hl_execute_lock, _ha.using(b["address"], b["key"], b["tag"]):
             # "test": one real trade (waiting / open / filled), then only follow it
