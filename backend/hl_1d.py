@@ -228,6 +228,37 @@ SHOCK_WINDOW_H, SHOCK_R = 4, 0.5
 M15_MS = 15 * 60_000
 
 
+# ── Re-entry gap (owner, Dec 14 2026; re_entry_test) ────────────────────────
+# No new trade on a coin the SAME way within 48 hours of a filled trade on it
+# that way closing. On 15m replays of the live book (no cooldown, one trade
+# per coin) it passed in BOTH halves: avg R -0.034 -> -0.004 and +0.065 ->
+# +0.098, total R up, drawdown down by about a third; the skipped trades
+# averaged -0.12R / -0.07R. Unfilled orders do not count; the other way is free.
+# HL_1D_REENTRY_GAP_H sets the hours; 0 / off turns it off.
+REENTRY_GAP_H = 48.0
+
+
+def reentry_gap_h() -> float:
+    v = os.getenv("HL_1D_REENTRY_GAP_H", "").strip().lower()
+    if v in ("off", "false", "no"):
+        return 0.0
+    try:
+        return max(0.0, float(v)) if v else REENTRY_GAP_H
+    except ValueError:
+        return REENTRY_GAP_H
+
+
+def closed_recently(book: Dict[str, Dict[str, Any]], coin: str, direction: str, now_ms: int,
+                    gap_h: Optional[float] = None) -> bool:
+    """A FILLED trade on `coin` the same way closed within the gap."""
+    gap = reentry_gap_h() if gap_h is None else gap_h
+    if gap <= 0:
+        return False
+    return any(r.get("coin") == coin and r.get("direction") == direction and r.get("filled_ms")
+               and r.get("state") == "closed" and r.get("closed_ms")
+               and 0 <= now_ms - int(r["closed_ms"]) < gap * HOUR_MS for r in book.values())
+
+
 def shock_mode() -> str:
     m = os.getenv("HL_1D_SHOCK_EXIT", "off").strip().lower()
     return m if m in ("half", "full", "half15") else "off"
@@ -565,6 +596,9 @@ def step(book: Dict[str, Dict[str, Any]], picks: List[Dict[str, Any]], *, io: An
                   "tps": [t * scale for t in lv["tps"]]}
         if coin in busy:
             out["skipped"][sym] = "COIN_BUSY"
+            continue
+        if closed_recently(book, coin, lv["direction"], now_ms):
+            out["skipped"][sym] = "RECENTLY_CLOSED"           # same coin, same way, closed < 48h ago
             continue
         mid = io.mid(coin)
         sgn = 1 if lv["direction"] == "LONG" else -1

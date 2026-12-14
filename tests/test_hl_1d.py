@@ -615,3 +615,34 @@ def test_half15_closes_half_on_15m_drop_once_per_slot(monkeypatch):
 def test_unknown_shock_mode_is_off(monkeypatch):
     monkeypatch.setenv("HL_1D_SHOCK_EXIT", "quarter")
     assert h.shock_mode() == "off"
+
+
+def _gap_rec(coin="SOL", d="LONG", closed_ms=0, filled=True):
+    return {"coin": coin, "direction": d, "state": "closed", "closed_ms": closed_ms,
+            "filled_ms": 1 if filled else None, "signal_id": "old"}
+
+
+def test_reentry_gap_skips_the_same_way_within_48h(monkeypatch):
+    monkeypatch.delenv("HL_1D_REENTRY_GAP_H", raising=False)
+    H = h.HOUR_MS
+    now = 100 * H
+    for rec, placed in ((_gap_rec(closed_ms=now - 47 * H), False),             # 47h ago, same way: skip
+                        (_gap_rec(closed_ms=now - 49 * H), True),              # 49h ago: free
+                        (_gap_rec(d="SHORT", closed_ms=now - 2 * H), True),    # other way: free
+                        (_gap_rec(closed_ms=now - 2 * H, filled=False), True),  # never filled: not a trade
+                        (_gap_rec(coin="ETH", closed_ms=now - 2 * H), True)):  # another coin
+        out = h.step({"old": dict(rec)}, [pick()], io=FakeIO(mids={"SOL": 100.5}), now_ms=now, conf=CONF)
+        assert bool(out["placed"]) is placed, rec
+        if not placed:
+            assert out["skipped"]["SOL"] == "RECENTLY_CLOSED"
+
+
+def test_reentry_gap_switch(monkeypatch):
+    H = h.HOUR_MS
+    book = {"old": _gap_rec(closed_ms=1)}
+    monkeypatch.setenv("HL_1D_REENTRY_GAP_H", "off")
+    assert h.reentry_gap_h() == 0 and not h.closed_recently(book, "SOL", "LONG", H)
+    monkeypatch.setenv("HL_1D_REENTRY_GAP_H", "24")
+    assert h.closed_recently(book, "SOL", "LONG", 23 * H) and not h.closed_recently(book, "SOL", "LONG", 25 * H)
+    monkeypatch.setenv("HL_1D_REENTRY_GAP_H", "junk")
+    assert h.reentry_gap_h() == 48

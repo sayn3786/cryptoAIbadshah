@@ -387,7 +387,7 @@
   // ── render ───────────────────────────────────────────────────────────────
   var SKIP = {
     BAD_LEVELS: "levels not usable", NOT_ON_HYPERLIQUID: "not listed on Hyperliquid",
-    COIN_BUSY: "already trading this coin", ALREADY_PLACED: "another run already placed it",
+    COIN_BUSY: "already trading this coin", RECENTLY_CLOSED: "a trade on this coin the same way closed under 48 hours ago", ALREADY_PLACED: "another run already placed it",
     THIN_BOOK: "order book too thin (spread over 0.5% or under $10k within 1%)", PRICE_MOVED_ON: "price already past the stop or TP1",
     MAX_EXPOSURE: "would go over the max exposure", INSUFFICIENT_MARGIN: "not enough margin",
     BELOW_MIN_NOTIONAL: "size under Hyperliquid's $10 minimum"
