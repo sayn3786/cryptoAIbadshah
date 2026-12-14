@@ -69,7 +69,7 @@ def h8_bars(m15: Sequence[Dict]) -> List[Dict]:
 
 
 def walk(direction: str, entry: float, stop: float, tps: Sequence[float], bars: Sequence[Dict], variant: str,
-         flip: Callable[[int], bool]) -> Dict:
+         flip: Callable[[int], bool], hold_b: int = HOLD_B) -> Dict:
     """`flip(close_ms)`: the coin's 8H signal at the 8H close ending at close_ms
     points the other way at 62+."""
     sgn = 1 if direction == "LONG" else -1
@@ -79,17 +79,19 @@ def walk(direction: str, entry: float, stop: float, tps: Sequence[float], bars: 
     fill = next((k for k, c in enumerate(bars[:FILL_B]) if float(c["low"]) <= entry <= float(c["high"])), None)
     if fill is None:
         return {"result": "not_filled"} if len(bars) >= FILL_B else {"result": "pending"}
-    life = bars[fill:fill + HOLD_B]
-    if len(life) < HOLD_B:
+    life = bars[fill:fill + hold_b]
+    if len(life) < hold_b:
         return {"result": "pending"}
     share = 1.0 / len(tps)
     left, banked, cur, pending, hits, cut, flipped = 1.0, 0.0, stop, list(tps), 0, False, False
     closes: List[float] = []
     tp1_at: List[int] = []                               # bars from the order to the end of the TP1 candle
+    tp_at: List[int] = []                                # the same for every target hit, in order
 
     def done(how, k):
         return {"result": how, "r": banked / risk - bt.COST * entry / risk, "bars": fill + k + 1,
-                "cut": cut, "flipped": flipped, "tp1_bars": tp1_at[0] if tp1_at else None}
+                "cut": cut, "flipped": flipped, "tp1_bars": tp1_at[0] if tp1_at else None,
+                "fill_bars": fill, "tp_bars": list(tp_at)}
 
     for k, c in enumerate(life):
         hi, lo, cl = float(c["high"]), float(c["low"]), float(c["close"])
@@ -105,6 +107,7 @@ def walk(direction: str, entry: float, stop: float, tps: Sequence[float], bars: 
             hits += 1
         if now and not tp1_at:
             tp1_at.append(fill + k + 1)
+        tp_at.extend([fill + k + 1] * len(now))
         if not pending or left <= 1e-12:
             return done("target", k)
         if now and hits >= 1:
@@ -136,7 +139,10 @@ def signal_8h(window: List[Dict], sym: str, fg: Optional[int]) -> Dict:
 
 
 def scan(m15: Sequence[Dict], sym: str, fg: Dict[int, int], *, signal_fn: Callable = tc.signal_at,
-         h8_fn: Callable = signal_8h) -> List[Dict]:
+         h8_fn: Callable = signal_8h, holds: Optional[Dict[str, int]] = None) -> List[Dict]:
+    """`holds` {name: max hold in 15m bars}: walk the live rule (FULL 8H exit)
+    once per hold instead of the three 8H variants; a trade is kept only when
+    every hold has its full history."""
     daily = s15.daily_from_15m(m15)
     h8 = h8_bars(m15)
     h8_end = {int(b["timestamp"]) + H8: i for i, b in enumerate(h8)}
@@ -172,10 +178,16 @@ def scan(m15: Sequence[Dict], sym: str, fg: Dict[int, int], *, signal_fn: Callab
                               and float(hs.get("strength") or 0) >= FLOOR)
             return cache[key]
         j0 = bisect.bisect_left(starts, ts + DAY_MS)
-        bars = m15[j0:j0 + FILL_B + HOLD_B]
-        res = {v: walk(d, entry, stop, tps, bars, v, flip) for v in VARIANTS}
-        if res["NONE"]["result"] in ("skip", "pending"):
-            continue
+        if holds:
+            bars = m15[j0:j0 + FILL_B + max(holds.values())]
+            res = {n: walk(d, entry, stop, tps, bars, "FULL", flip, hold_b=b) for n, b in holds.items()}
+            if any(x["result"] in ("skip", "pending") for x in res.values()):
+                continue
+        else:
+            bars = m15[j0:j0 + FILL_B + HOLD_B]
+            res = {v: walk(d, entry, stop, tps, bars, v, flip) for v in VARIANTS}
+            if res["NONE"]["result"] in ("skip", "pending"):
+                continue
         last[d] = i
         out.append({"symbol": sym, "ts": ts, "direction": d, "strength": s, **res})
     return out
