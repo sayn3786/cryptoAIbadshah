@@ -8020,6 +8020,115 @@ def api_hl_1d_reconcile():
     return jsonify(rep)
 
 
+@app.post("/api/hl/1d/reduce-to-record")
+def api_hl_1d_reduce_to_record():
+    """TESTNET ONLY, admin: cut one coin's position back to the size the 1D
+    book recorded (a duplicate entry), owner-approved Dec 16 2026 for GRAM.
+    JSON {"net": "testnet", "coin": "GRAM", "dry_run": true|false,
+    "confirm": "GRAM", "expect_excess": <from the dry run>}. A dry run (the
+    default) only returns the plan (hl_reconcile.reduce_plan). Executing needs
+    confirm == coin and the dry run's excess, runs under the book's pass lock,
+    re-reads the account, then: a reduce-only market close of the excess; if
+    that filled, cancels the resting take-profit LIMIT orders on the coin and
+    resets the record's target retries so the bot re-places TP1/TP2 for the
+    recorded size. Stops are never touched. Mainnet is refused."""
+    body = request.get_json(silent=True) or {}
+    import hl_1d as _h1
+    net = _h1._net(body.get("net"))
+    if net != "testnet":
+        return jsonify({"error": "testnet only", "error_code": "TESTNET_ONLY"}), 403
+    b, err = _book_for_request(net)
+    if err:
+        return err
+    coin = str(body.get("coin") or "").strip()
+    if not coin or not b["address"]:
+        return jsonify({"error": "coin and a configured testnet account are required"}), 400
+    import hl_account as _ha
+    import hl_exchange as _he
+    import hl_execution as _hx
+    import hl_reconcile as _rc
+    import kv as _kv
+
+    def read():
+        raw = _kv.get_strict(b["kv"])
+        book = {} if raw is None else json.loads(raw)
+        with _ha.using(b["address"], b["key"] or "", b["tag"]):
+            addr = _ha.account_address()
+            st = _ha._post_info({"type": "clearinghouseState", "user": addr}, env=net)
+            od = _ha._post_info({"type": "frontendOpenOrders", "user": addr}, env=net)
+        return book, st, od
+
+    dry = body.get("dry_run", True) is not False
+    if dry:
+        try:
+            book, st, od = read()
+        except Exception as exc:
+            return jsonify({"ok": False, "reason": f"read failed ({type(exc).__name__})"}), 502
+        return jsonify({**_rc.reduce_plan(book, st, od, coin), "dry_run": True})
+    if str(body.get("confirm") or "") != coin:
+        return jsonify({"error": "type the coin name to confirm", "error_code": "CONFIRM"}), 400
+    lock = f"{b['kv']}:pass_lock"
+    try:
+        if not _kv.claim_durable(lock, ttl_seconds=HL1D_PASS_LOCK_S):
+            return jsonify({"ok": False, "reason": "the bot is running a pass - try again in a minute"}), 409
+    except Exception:
+        return jsonify({"ok": False, "reason": "database unavailable - nothing done"}), 503
+    try:
+        try:
+            book, st, od = read()
+        except Exception as exc:
+            return jsonify({"ok": False, "reason": f"read failed ({type(exc).__name__}) - nothing done"}), 502
+        plan = _rc.reduce_plan(book, st, od, coin)
+        if not plan["ok"]:
+            return jsonify({**plan, "done": False}), 409
+        try:
+            expect = float(body.get("expect_excess"))
+        except (TypeError, ValueError):
+            expect = None
+        if expect is None or abs(expect - plan["excess"]) > 10 ** -plan["sz_decimals"] / 2:
+            return jsonify({**plan, "done": False, "reason": "the position changed since the dry run - review again"}), 409
+        out = {**plan, "dry_run": False}
+        cloid = _hx.client_order_id(f"1d-reduce:{plan['signal_id']}", "reduce", f"{plan['excess']:g}")
+        with _ha.using(b["address"], b["key"] or "", b["tag"]):
+            try:
+                resp = _he.send_market_reduce(plan["coin"], plan["excess"], cloid, net)
+                outcome, detail = _h1._tp1_order_outcome(resp, stop=False, requested=plan["excess"])
+            except Exception as exc:
+                outcome, detail = "unknown", type(exc).__name__
+            out["reduce"] = {"outcome": outcome, "detail": str(detail)}
+            if outcome not in ("filled", "partial"):
+                out["done"] = False
+                out["reason"] = "the reduce was not confirmed filled - take-profits left as they were; check the page"
+                return jsonify(out), 502
+            cancelled = []
+            for oid in plan["cancel_oids"]:
+                try:
+                    ok, why = _he.action_ok(_he.cancel_order(plan["coin"], oid, net))
+                except Exception as exc:
+                    ok, why = False, type(exc).__name__
+                cancelled.append({"oid": oid, "ok": ok, "detail": why})
+            out["cancelled"] = cancelled
+        r = book.get(plan["signal_id"]) or {}
+        r.pop("tp_retry_ms", None)
+        r.update(tp_tries={}, tps_ok=False,
+                 reduced_to_record={"ms": int(time.time() * 1000), "excess": plan["excess"],
+                                    "outcome": outcome, "cancelled": sum(1 for c in cancelled if c["ok"])})
+        book[plan["signal_id"]] = r
+        _kv.set_value(b["kv"], json.dumps(_h1.trim(book)), ttl_seconds=HL1D_TTL)
+        try:
+            saved = json.loads(_kv.get_strict(b["kv"]) or "{}").get(plan["signal_id"], {}).get("reduced_to_record")
+        except Exception:
+            saved = None
+        out["book_saved"] = bool(saved)
+        out["done"] = True
+        return jsonify(out)
+    finally:
+        try:
+            _kv.release(lock)
+        except Exception:
+            pass
+
+
 @app.get("/api/hl/1d/check")
 def api_hl_1d_check():
     """PRE-FLIGHT for a 1D book (?net=), read-only - nothing is signed or sent:

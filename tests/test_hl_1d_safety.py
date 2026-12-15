@@ -431,3 +431,30 @@ def test_expected_never_negative_when_extra_entries_were_reduced():
     r = row(rep, "GRAM")
     assert r["expected_size"] == 0 and r["unexplained_diff"] == 834 and r["exchange_consistent"] is True
     assert r["severity"] == "HIGH" and any("1066 more was entered" in i for i in r["issues"])
+
+
+# ── testnet "cut to recorded size" plan ─────────────────────────────────────
+def _gram_orders():
+    return ([stop("GRAM", 1217, 0.78296, 1)] + [tp("GRAM", 280, 0.62465, 100 + k) for k in range(8)]
+            + [tp("GRAM", 280, 0.54631, 200 + k) for k in range(12)])
+
+
+def test_reduce_plan_for_gram():
+    book = {"s1": rec("GRAM", 174)}
+    p = rc.reduce_plan(book, state(("GRAM", 834, "short")), _gram_orders(), "GRAM")
+    assert p["ok"] and p["excess"] == 660 and p["after"] == 174 and p["side"] == "short"
+    assert sorted(p["cancel_oids"]) == list(range(100, 108)) + list(range(200, 212))
+    assert p["keep_oids"] == [1] and p["stop_ok_after"] is True               # the stop is never touched
+
+
+def test_reduce_plan_refuses_anything_unclear():
+    book = {"s1": rec("GRAM", 174)}
+    st = state(("GRAM", 834, "short"))
+    assert not rc.reduce_plan(book, None, _gram_orders(), "GRAM")["ok"]
+    assert not rc.reduce_plan(book, st, None, "GRAM")["ok"]
+    assert not rc.reduce_plan(book, state(("GRAM", 174, "short")), [], "GRAM")["ok"]       # nothing to cut
+    assert not rc.reduce_plan(book, state(("GRAM", 834, "long")), [], "GRAM")["ok"]        # other side
+    assert not rc.reduce_plan({}, st, [], "GRAM")["ok"]                                    # no record
+    two = {"s1": rec("GRAM", 174), "s2": rec("GRAM", 100, sid="s2")}
+    assert not rc.reduce_plan(two, st, [], "GRAM")["ok"]                                   # ambiguous
+    assert not rc.reduce_plan(book, state(("XRP", 5, "short")), [], "GRAM")["ok"]          # no position

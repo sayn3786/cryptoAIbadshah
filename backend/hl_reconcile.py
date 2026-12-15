@@ -378,3 +378,48 @@ def entry_gate(book: Dict[str, Dict[str, Any]], state_ok: bool, positions: Dict[
             reasons.append(f"{coin}: exchange position {size:g} > recorded {rec:g} ({size / rec:.2f}x)")
             level = "BLOCK"
     return {"result": level, "reasons": reasons}
+
+
+# ── testnet-only: cut a position back to the size the book recorded ─────────
+def reduce_plan(book: Dict[str, Dict[str, Any]], state: Any, orders: Any, coin: str) -> Dict[str, Any]:
+    """What `reduce to recorded size` would do for one coin. Pure. Refuses
+    (ok False + reason) unless: the account read is verified, the open orders
+    were read, exactly ONE open 1D record holds the coin, the exchange position
+    is on the record's side and LARGER than recorded by at least one lot.
+    Plan: a reduce-only market close of the excess; cancel the resting
+    reduce-only take-profit LIMIT orders on the coin (the bot re-places TP1/TP2
+    for the recorded size); stops and trigger orders are never touched."""
+    if not state_valid(state):
+        return {"ok": False, "reason": "account state could not be verified"}
+    if not isinstance(orders, list):
+        return {"ok": False, "reason": "open orders could not be read"}
+    pos = {k.upper(): v for k, v in positions_of(state).items()}
+    p = pos.get(str(coin).upper())
+    if not p:
+        return {"ok": False, "reason": f"no {coin} position on the exchange"}
+    recs = [r for r in (book or {}).values() if isinstance(r, dict) and r.get("state") == "open"
+            and str(r.get("coin") or "").upper() == str(coin).upper()]
+    if len(recs) != 1:
+        return {"ok": False, "reason": f"{len(recs)} open 1D records for {coin} (exactly one is required)"}
+    r = recs[0]
+    if ("long" if r.get("direction") == "LONG" else "short") != p["side"]:
+        return {"ok": False, "reason": "the exchange position is on the other side from the record"}
+    dec = int(r.get("sz_decimals") or 0)
+    lot = 10 ** -dec
+    recorded = _num(r.get("size")) or 0.0
+    if recorded <= 0:
+        return {"ok": False, "reason": "the record has no size"}
+    import math
+    excess = math.floor((p["size"] - recorded) / lot + 1e-9) * lot
+    excess = round(excess, dec)
+    if excess < lot:
+        return {"ok": False, "reason": f"nothing to cut: exchange {p['size']:g} vs recorded {recorded:g}"}
+    hl_coin = p["coin"]
+    mine = [o for o in orders if isinstance(o, dict) and str(o.get("coin")).upper() == hl_coin.upper()]
+    cancel = [o.get("oid") for o in mine if o.get("reduceOnly") and not o.get("isTrigger")]
+    keep = [o.get("oid") for o in mine if o.get("oid") not in cancel]
+    stops = stop_check(mine, p["side"], p["size"] - excess, None)
+    return {"ok": True, "coin": hl_coin, "side": p["side"], "signal_id": r.get("signal_id"),
+            "recorded": recorded, "actual": p["size"], "excess": excess, "after": round(p["size"] - excess, dec),
+            "sz_decimals": dec, "cancel_oids": cancel, "keep_oids": keep,
+            "stop_cover_after": stops["cover"], "stop_ok_after": bool(stops["valid_n"]) and (stops["cover"] or 0) >= COVER_MIN}
