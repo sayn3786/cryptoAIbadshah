@@ -429,7 +429,7 @@ def test_expected_never_negative_when_extra_entries_were_reduced():
     rep = rc.reconcile("testnet", book, state(("GRAM", 834, "short")), [stop("GRAM", 1217, 0.78, 1)], fills,
                        {"GRAM": "0.7"})
     r = row(rep, "GRAM")
-    assert r["expected_size"] == 0 and r["unexplained_diff"] == 834 and r["exchange_consistent"] is True
+    assert r["expected_size"] == 174 and r["unexplained_diff"] == 660 and r["exchange_consistent"] is True
     assert r["severity"] == "HIGH" and any("1066 more was entered" in i for i in r["issues"])
 
 
@@ -458,3 +458,21 @@ def test_reduce_plan_refuses_anything_unclear():
     two = {"s1": rec("GRAM", 174), "s2": rec("GRAM", 100, sid="s2")}
     assert not rc.reduce_plan(two, st, [], "GRAM")["ok"]                                   # ambiguous
     assert not rc.reduce_plan(book, state(("XRP", 5, "short")), [], "GRAM")["ok"]          # no position
+
+
+def test_after_the_cut_history_is_a_resolved_note_and_raw_margin_is_shown():
+    book = {"s1": rec("GRAM", 174)}
+    fills = ([fill("GRAM", 310, k, T0 + k * 1000) for k in range(4)]
+             + [fill("GRAM", 1066, 50, T0 + 9 * H, d="Close Short")])
+    st = state(("GRAM", 174, "short"))
+    rep = rc.reconcile("testnet", book, st, [stop("GRAM", 1217, 0.78, 1)], fills, {"GRAM": "0.7"},
+                       [hist(k, "0xabc") for k in range(4)], spot={"total": 1153.4, "hold": 961.55})
+    r = row(rep, "GRAM")
+    assert r["severity"] == "OK" and r["unexplained_diff"] == 0 and not r["issues"]
+    assert any("resolved" in n for n in r["notes"])
+    raw = rep["account"]["raw"]
+    assert raw["perps_margin_used"] == 91.4 and raw["positions_margin_sum"] == 5 and raw["spot_usdc_hold"] == 961.55
+    # still oversized: stays HIGH
+    rep = rc.reconcile("testnet", book, state(("GRAM", 834, "short")), [stop("GRAM", 1217, 0.78, 1)], fills[:4],
+                       {"GRAM": "0.7"}, [hist(k, "0xabc") for k in range(4)])
+    assert row(rep, "GRAM")["severity"] == "HIGH"
