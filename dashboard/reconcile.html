@@ -63,15 +63,16 @@
       '<div class="kpi">Overall<b>' + sev(d.severity) + "</b></div>" +
       '<div class="kpi">Evidence<b>' + (d.verified ? "verified" : "INCOMPLETE") + "</b></div>" +
       '<div class="kpi">Positions<b>' + n(a.positions, 0) + " " + esc((a.directions || []).join("/")) + "</b></div>" +
-      '<div class="kpi">Margin used<b>' + (a.margin_used_pct == null ? "—" : a.margin_used_pct + "%") + "</b></div>" +
-      '<div class="kpi">Account value<b>$' + n(a.value_usd, 2) + "</b></div>" +
+      '<div class="kpi">Balance<b>$' + n(a.balance_usd, 2) + "</b></div>" +
+      '<div class="kpi">In use<b>$' + n(a.in_use_usd, 2) + " · " + (a.margin_used_pct == null ? "—" : a.margin_used_pct + "%") + "</b></div>" +
+      '<div class="kpi">Free<b>$' + n(a.free_usd, 2) + "</b></div>" +
       '<div class="kpi">Unrealized P&amp;L<b>$' + n(a.upnl_usd, 2) + "</b></div>" +
       '<div class="kpi">Read at<b style="font-size:13px">' + when(d.as_of_ms) + "</b></div>" +
       '<div class="kpi">Last bot pass<b style="font-size:13px">' + esc((d.last_pass || {}).at || "—") + "</b></div>" +
       "</div>");
     h.push('<div class="note" style="margin-top:8px">Account ' + esc(d.account_masked) + " · fills window " + n(d.fills_days, 0) +
       " days · severity counts: " + Object.keys(c).map(function (k) { return esc(k) + " " + c[k]; }).join(", ") +
-      " · safety guard " + (d.safety_guard ? "ON" : "off") + "</div>");
+      " · safety guard " + (d.safety_guard ? "ON" : "off") + " · margin basis: " + esc(a.margin_basis || "—") + "</div>");
     if ((d.unavailable || []).length) h.push('<div class="card" style="border-color:var(--warn)">Unavailable: <b>' +
       esc(d.unavailable.join(", ")) + "</b> — anything depending on it is marked UNKNOWN.</div>");
     var rows = d.rows || [];
@@ -89,6 +90,7 @@
           '</td><td class="mono">' + (r.tps ? n(t.n, 0) + " at " + n(t.prices, 0) + " px · qty " + n(t.qty) : "—") +
           '</td><td class="mono">' + (r.entry_orders ? r.entry_orders.length : "—") +
           '</td><td class="wrapc"><ul>' + (r.issues || []).map(function (x) { return "<li>" + esc(x) + "</li>"; }).join("") +
+          (r.notes || []).map(function (x) { return '<li class="muted">' + esc(x) + "</li>"; }).join("") +
           "</ul></td></tr>";
       }).join("") + "</tbody></table></div>");
     if ((d.orphan_orders || []).length) h.push('<div class="card">Orphan reduce-only orders (no position, no resting entry): ' +

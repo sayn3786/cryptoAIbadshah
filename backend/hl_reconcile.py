@@ -164,7 +164,11 @@ def _worst(levels: Iterable[str]) -> str:
 
 def reconcile(net: str, book: Dict[str, Dict[str, Any]], state: Any, orders: Any = None, fills: Any = None,
               mids: Any = None, hist: Any = None, now_ms: Optional[int] = None,
-              unavailable: Optional[List[str]] = None) -> Dict[str, Any]:
+              unavailable: Optional[List[str]] = None, spot: Any = None) -> Dict[str, Any]:
+    """`spot`: {"total", "hold"} spot USDC (hl_account.spot_usdc_detail). On a
+    UNIFIED account the spot USDC is the whole balance and the perps account
+    value only the part tied up, so margin use is judged as the 1D page does
+    (hl_account.balance_view); without it, perps only (and said so)."""
     unavailable = list(unavailable or [])
     ok_state = state_valid(state)
     if not ok_state and "positions" not in unavailable:
@@ -288,8 +292,10 @@ def reconcile(net: str, book: Dict[str, Dict[str, Any]], state: Any, orders: Any
                         f"{x['count']}x @ {x['px']:g}" for x in tc["suspect_repeats"]))
                     levels.append("MEDIUM")
                 if tc["over"]:
-                    row["issues"].append(f"take-profits total {tc['qty']:g} > position {p['size']:g}")
-                    levels.append("MEDIUM")
+                    # by design the final target is attached for the full entry and TP1/TP2 sit on
+                    # top of it; all are reduce-only, so they can never close more than is held
+                    row["notes"] = row.get("notes", []) + [
+                        f"take-profits total {tc['qty']:g} vs position {p['size']:g} (reduce-only: cannot over-close)"]
         if not ok_state:
             levels.append("UNKNOWN")
         row["severity"] = _worst(levels)
@@ -309,11 +315,22 @@ def reconcile(net: str, book: Dict[str, Dict[str, Any]], state: Any, orders: Any
     acct = _num(margin.get("accountValue"))
     used = _num(margin.get("totalMarginUsed"))
     ntl = _num(margin.get("totalNtlPos"))
+    bal = None
+    if ok_state and isinstance(spot, dict):
+        import hl_account as _ha
+        bal = _ha.balance_view(acct, _num((state or {}).get("withdrawable")), _num(spot.get("total")),
+                               _num(spot.get("hold")))
     levels = [r["severity"] for r in rows] + (["MEDIUM"] if orphans else []) + (["UNKNOWN"] if unavailable else [])
     return {"network": net, "verified": ok_state and orders is not None and fills is not None,
             "unavailable": unavailable, "as_of_ms": now_ms, "rows": rows, "orphan_orders": orphans,
             "account": {"value_usd": acct, "margin_used_usd": used, "notional_usd": ntl,
-                        "margin_used_pct": round(used / acct * 100, 1) if acct and used is not None else None,
+                        "margin_used_pct": (round(bal["in_use_usd"] / bal["total_usd"] * 100, 1) if bal and bal["total_usd"]
+                                            else round(used / acct * 100, 1) if acct and used is not None else None),
+                        "margin_basis": "whole balance (spot USDC included)" if bal else "perps account only",
+                        "balance_usd": bal["total_usd"] if bal else acct,
+                        "in_use_usd": bal["in_use_usd"] if bal else used,
+                        "free_usd": bal["free_usd"] if bal else None,
+                        "unified": bal["unified"] if bal else None,
                         "upnl_usd": round(sum(p["upnl"] or 0 for p in pos.values()), 2) if pos else 0.0,
                         "positions": len(pos),
                         "directions": sorted({p["side"] for p in pos.values()})},
