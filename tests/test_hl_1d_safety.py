@@ -398,3 +398,25 @@ def test_explicit_flag_only_for_an_exchange_rejection():
     for resp in ({"status": "err", "response": "timeout"}, None, {"status": "ok", "response": {}}):
         st = he.entry_status(resp)
         assert st["state"] == "error" and not st.get("explicit")
+
+
+def test_unified_account_margin_uses_the_whole_balance():
+    st = state(("ADA", 188, "short"))
+    st["marginSummary"] = {"accountValue": "88.82", "totalMarginUsed": "91.5"}
+    st["withdrawable"] = "0"
+    rep = rc.reconcile("mainnet", {"s1": rec("ADA", 188)}, st, [stop("ADA", 188, 0.75, 1)], [], {"ADA": "0.66"},
+                       spot={"total": 300.0, "hold": 88.82})
+    a = rep["account"]
+    assert a["unified"] is True and a["balance_usd"] == 300.0 and a["free_usd"] == 211.18
+    assert a["margin_used_pct"] == 29.6 and a["margin_basis"].startswith("whole balance")
+    rep = rc.reconcile("mainnet", {"s1": rec("ADA", 188)}, st, [stop("ADA", 188, 0.75, 1)], [], {"ADA": "0.66"})
+    assert rep["account"]["margin_basis"] == "perps account only" and rep["account"]["margin_used_pct"] == 103.0
+
+
+def test_take_profits_above_the_position_by_design_are_a_note_not_a_warning():
+    book = {"s1": rec("AAVE", 0.36, tps=(80, 75, 71))}
+    orders = [stop("AAVE", 0.36, 95.8, 1), tp("AAVE", 0.18, 75, 2), tp("AAVE", 0.36, 71, 3, trigger=True)]
+    rep = rc.reconcile("mainnet", book, state(("AAVE", 0.36, "short")), orders, [fill("AAVE", 0.36, 9, T0 + 1)],
+                       {"AAVE": "85"})
+    r = row(rep, "AAVE")
+    assert r["severity"] == "OK" and r["tps"]["over"] and r["notes"]

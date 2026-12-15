@@ -7999,6 +7999,7 @@ def api_hl_1d_reconcile():
             "fills": lambda: _ha.fills_paged(addr, now_ms - days * 86_400_000, env=net),
             "mids": lambda: _ha.all_mids(env=net),
             "order_history": lambda: _ha._post_info({"type": "historicalOrders", "user": addr}, env=net),
+            "spot": lambda: _ha.spot_usdc_detail(env=net),
         }
         got = {}
         for name, fn in reads.items():
@@ -8012,7 +8013,8 @@ def api_hl_1d_reconcile():
     if orders is not None and not isinstance(orders, list):
         orders = None
         unavailable.append("orders")
-    rep = _rc.reconcile(net, book, state, orders, fills, mids, hist, now_ms=now_ms, unavailable=unavailable)
+    rep = _rc.reconcile(net, book, state, orders, fills, mids, hist, now_ms=now_ms, unavailable=unavailable,
+                        spot=got.get("spot"))
     rep.update(account_masked=_ha._mask(b["address"]), fills_days=days, read_only=True,
                last_pass=_hl_1d_last(spec=b), safety_guard=bool(getattr(__import__("hl_1d"), "safety_guard_on", lambda: False)()))
     return jsonify(rep)
