@@ -233,26 +233,41 @@ def reconcile(net: str, book: Dict[str, Dict[str, Any]], state: Any, orders: Any
                        exchange_consistent=(abs(entry_sz - reduced - (pos[coin]["size"] if coin in pos else 0.0))
                                             <= max(1e-9, SIZE_TOL * max(entry_sz, 1e-12))) if entry_sz else None)
             n_expected = max(1, len(open_rs))
+            lot0 = 10 ** -int((rs[0].get("sz_decimals") or 0))
+            # history (duplicates in the fill window) matters only while the position is still too big
+            oversized = bool(p and recorded and p["size"] > recorded * (1 + SIZE_TOL) + lot0 / 2)
+
+            def flag(text):
+                if oversized or not p:
+                    row["issues"].append(text)
+                    levels.append("HIGH")
+                else:
+                    row.setdefault("notes", []).append(f"{text} - resolved: the position is now within the recorded size")
             if len(oids) > n_expected:
                 same = [c for c, lst in cl.items() if len(lst) > 1]
                 why = ("distinct exchange orders used the SAME client order id"
                        if any(c in rec_cloids for c in same) else
                        "more entry orders filled than the book placed" + (" (client ids unknown)" if not cl else ""))
-                row["issues"].append(f"duplicate entry: {len(oids)} entry orders filled for {n_expected} record(s) - {why}")
+                flag(f"duplicate entry: {len(oids)} entry orders filled for {n_expected} record(s) - {why}")
                 row["duplicate_entry"] = {"orders": len(oids), "records": n_expected, "same_cloid": same}
-                levels.append("HIGH")
             if entry_sz and recorded and entry_sz > recorded * (1 + SIZE_TOL):
-                row["issues"].append(f"exchange entry fills {entry_sz:g} > recorded entry {recorded:g} "
-                                     f"({entry_sz / recorded:.2f}x): {entry_sz - recorded:g} more was entered than "
-                                     "the book placed")
-                levels.append("HIGH")
+                row["over_entered"] = True
+                flag(f"exchange entry fills {entry_sz:g} > recorded entry {recorded:g} "
+                     f"({entry_sz / recorded:.2f}x): {entry_sz - recorded:g} more was entered than the book placed")
         else:
             row.update(entry_fills=None, entry_orders=None, reductions=None, expected_size=None)
         # size difference
         if p and rs:
             exp = row.get("expected_size") if row.get("expected_size") is not None else recorded
             lot = 10 ** -int((rs[0].get("sz_decimals") or 0))
+            if row.get("over_entered"):
+                # the fills include entries the book never placed (and their exits): the reliable
+                # test is whether the position is still LARGER than the record
+                exp = recorded
+                row["expected_size"] = recorded
             diff = round(p["size"] - exp, 10)
+            if row.get("over_entered") and diff < 0:
+                diff = 0.0
             row["unexplained_diff"] = diff if abs(diff) > max(lot, SIZE_TOL * max(recorded, 1e-12)) else 0.0
             if row["unexplained_diff"]:
                 ratio = p["size"] / exp if exp else None
@@ -335,6 +350,12 @@ def reconcile(net: str, book: Dict[str, Dict[str, Any]], state: Any, orders: Any
                         "in_use_usd": bal["in_use_usd"] if bal else used,
                         "free_usd": bal["free_usd"] if bal else None,
                         "unified": bal["unified"] if bal else None,
+                        # Hyperliquid's own numbers, side by side, so each can be checked on its screen
+                        "raw": {"perps_account_value": acct, "perps_margin_used": used,
+                                "positions_margin_sum": round(sum(p["margin_used"] or 0 for p in pos.values()), 2),
+                                "perps_withdrawable": _num((state or {}).get("withdrawable")) if ok_state else None,
+                                "spot_usdc_total": _num((spot or {}).get("total")) if isinstance(spot, dict) else None,
+                                "spot_usdc_hold": _num((spot or {}).get("hold")) if isinstance(spot, dict) else None},
                         "upnl_usd": round(sum(p["upnl"] or 0 for p in pos.values()), 2) if pos else 0.0,
                         "positions": len(pos),
                         "directions": sorted({p["side"] for p in pos.values()})},

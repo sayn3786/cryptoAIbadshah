@@ -80,6 +80,11 @@
     h.push('<div class="note" style="margin-top:8px">Account ' + esc(d.account_masked) + " · fills window " + n(d.fills_days, 0) +
       " days · severity counts: " + Object.keys(c).map(function (k) { return esc(k) + " " + c[k]; }).join(", ") +
       " · safety guard " + (d.safety_guard ? "ON" : "off") + " · margin basis: " + esc(a.margin_basis || "—") + "</div>");
+    var raw = a.raw || {};
+    h.push('<div class="note">Raw from Hyperliquid: perps account value $' + n(raw.perps_account_value, 2) +
+      " · perps margin used $" + n(raw.perps_margin_used, 2) + " · margin of open positions (sum) $" +
+      n(raw.positions_margin_sum, 2) + " · perps withdrawable $" + n(raw.perps_withdrawable, 2) +
+      " · spot USDC $" + n(raw.spot_usdc_total, 2) + " (on hold $" + n(raw.spot_usdc_hold, 2) + ")</div>");
     if ((d.unavailable || []).length) h.push('<div class="card" style="border-color:var(--warn)">Unavailable: <b>' +
       esc(d.unavailable.join(", ")) + "</b> — anything depending on it is marked UNKNOWN.</div>");
     var rows = d.rows || [];
