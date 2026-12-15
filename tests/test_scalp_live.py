@@ -252,9 +252,9 @@ def hl_fake(app_mod, monkeypatch):
     monkeypatch.setattr(hl_account, "account_state", lambda: {
         "open_positions": [p for p in st["positions"]
                            if st.get("partial_close") or p.get("coin") not in st["closed"]],
-        "withdrawable_usd": 1000.0, "account_value_usd": 1000.0})
+        "address": "0xabc", "env": "testnet", "withdrawable_usd": 1000.0, "account_value_usd": 1000.0})
     monkeypatch.setattr(hl_account, "spot_usdc", lambda: 0.0)
-    monkeypatch.setattr(hl_account, "_post_info", lambda *a, **k: st["orders"])
+    monkeypatch.setattr(hl_account, "_post_info", lambda body, **k: "disabled" if body["type"] == "userAbstraction" else st["orders"])
     monkeypatch.setattr(hl_account, "account_address", lambda: "0xabc")
     monkeypatch.setattr(hl_account, "all_mids", lambda env=None: {"ETH": "100"})
     monkeypatch.setattr(hl_account, "order_known", lambda cloid, env=None: st["known"])
@@ -620,7 +620,7 @@ def test_capture_flush_follows_emergency_protection(app_mod, monkeypatch, closed
     monkeypatch.setattr(hl_account, "_env", lambda *args: "testnet")
     monkeypatch.setattr(hl_meta, "resolve_coin", lambda *args: "ETH")
     monkeypatch.setattr(app_mod, "_scalp_size", lambda *a, **kw:
-                        ({"notional_usd": 20, "leverage": 2}, None))
+                        ({"notional_usd": 20, "leverage": 2, "scalp_free_usd": 100}, None))
     monkeypatch.setattr(hl_exchange, "caps", lambda: {})
     order = []
     monkeypatch.setattr(observation, "order_wrappers", lambda **kw:
@@ -744,8 +744,13 @@ def test_plan_update_moves_the_target_and_never_widens_the_stop():
     assert sl.plan_update(_aave(), {**new, "sl": 145.0}, AAVE_POS, be, 143.0)["new_sl"] is None
 
 
-def test_running_scalp_gets_new_levels_on_hl(app_mod, hl_fake, monkeypatch):
+@pytest.mark.parametrize("margin_timeout", [False, True])
+def test_running_scalp_gets_new_levels_on_hl(app_mod, hl_fake, monkeypatch, margin_timeout):
     import hl_account
+    if margin_timeout:
+        def timeout(state):
+            raise TimeoutError
+        monkeypatch.setattr(hl_account, "scalp_testnet_free_usd", timeout)
     import hl_exchange
     calls = []
     monkeypatch.setattr(hl_exchange, "send_stop", lambda coin, buy, size, px, cloid=None,

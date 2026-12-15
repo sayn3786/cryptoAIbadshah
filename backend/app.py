@@ -9081,7 +9081,7 @@ def _scalp_size(sym, coin, setup, *, acct, table, recs):
             owned = False
         if not owned:
             return None, {"symbol": sym, "ok": False, "reason": "LEASE_LOST"}
-    free = acct.get("withdrawable_usd")
+    free = acct.get("_scalp_free_usd")
     if type(free) not in (int, float) or not math.isfinite(free) or free < 0:
         return None, {"symbol": sym, "ok": False, "reason": "MARGIN_UNKNOWN"}
     free = max(0.0, free - acct.get("_scalp_reserved_usd", 0.0))
@@ -9106,6 +9106,7 @@ def _scalp_size(sym, coin, setup, *, acct, table, recs):
     margin = plan["notional_usd"] / plan["leverage"]
     if not math.isfinite(margin) or margin <= 0 or margin > free:
         return None, {"symbol": sym, "ok": False, "reason": "INSUFFICIENT_MARGIN"}
+    plan["scalp_free_usd"] = free  # before reserving this order
     return plan, None
 
 
@@ -9161,7 +9162,8 @@ def _scalp_market(setup, *, acct, table, recs, now_ms, orders=None,
     # Per-scalp size; the scalp book's exposure cap was checked above, so the
     # 4h book's cap must not apply to it.
     cfg = {**_he.caps(), "notional_usd": plan["notional_usd"], "leverage": plan["leverage"],
-           "max_exposure_usd": 1e12, "max_orders_per_run": 1_000}
+           "max_exposure_usd": 1e12, "max_orders_per_run": 1_000,
+           "scalp_free_usd": plan["scalp_free_usd"]}
     observe_kwargs = {}
     if observation_order_functions is not None and _he.hl_account._env() == "testnet":
         observe_kwargs = dict(open_fn=observation_order_functions[0],
@@ -9777,9 +9779,10 @@ def _scalp_hl(setups, now_ms, reads=None, *, observation_pilot=None) -> dict:
                 return {"ran": False, "reason": "POSITIONS_UNKNOWN"}
             acct["_scalp_lease"] = (lock, token)
             try:
-                acct["spot_usdc_usd"] = _ha.spot_usdc()
+                acct["_scalp_free_usd"] = _ha.scalp_testnet_free_usd(acct)
             except Exception:
-                pass
+                # Losing collateral evidence blocks new risk, not management.
+                acct["_scalp_free_usd"] = None
             positions = acct.get("open_positions") or []
             try:
                 orders = _ha._post_info({"type": "frontendOpenOrders",
