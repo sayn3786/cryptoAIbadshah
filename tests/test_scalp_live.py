@@ -10,6 +10,9 @@ import sys
 
 import pytest
 
+STOP_OK = {"status": "ok", "response": {"data": {"statuses": [{"resting": {"oid": 123}}]}}}
+
+
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "backend"))
 
 import scalp_live as sl                                                # noqa: E402
@@ -178,6 +181,23 @@ def app_mod(monkeypatch):
     monkeypatch.setattr(kv, "claim", lambda k, ttl_seconds=0: (k not in mem)
                         and (mem.__setitem__(k, "1") or True))
     monkeypatch.setattr(kv, "release", lambda k: mem.pop(k, None))
+    def redis(command, *args, **kwargs):
+        if command == "SET":
+            key, token, nx, ex, ttl = args
+            assert (nx, ex, ttl) == ("NX", "EX", app.SCALP_LOCK_TTL_S)
+            if key not in mem:
+                mem[key] = token
+                return "OK"
+            return None
+        assert command == "EVAL"
+        script, count, key, token = args
+        if mem.get(key) == token:
+            del mem[key]
+            return 1
+        return 0
+    monkeypatch.setattr(kv, "kv_enabled", lambda: True)
+    monkeypatch.setattr(kv, "_kv_cmd", redis)
+    monkeypatch.setattr(kv, "get_strict", mem.get)
     sent = []
     monkeypatch.setattr(app, "_scalp_private", lambda t: sent.append(t))
     import hl_meta
@@ -232,7 +252,7 @@ def hl_fake(app_mod, monkeypatch):
     monkeypatch.setattr(hl_account, "account_state", lambda: {
         "open_positions": [p for p in st["positions"]
                            if st.get("partial_close") or p.get("coin") not in st["closed"]],
-        "account_value_usd": 1000.0})
+        "withdrawable_usd": 1000.0, "account_value_usd": 1000.0})
     monkeypatch.setattr(hl_account, "spot_usdc", lambda: 0.0)
     monkeypatch.setattr(hl_account, "_post_info", lambda *a, **k: st["orders"])
     monkeypatch.setattr(hl_account, "account_address", lambda: "0xabc")
@@ -493,7 +513,7 @@ def test_engine_scalp_opens_at_market_risk_sized(app_mod, hl_fake, monkeypatch, 
     def execute(signals, **kw):
         seen.update(sig=signals[0], cfg=kw["cfg"], observed="open_fn" in kw)
         return {"results": [{"ok": True, "coin": "ETH", "mark_px": 103.1, "size": 2.4,
-                             "notional_usd": 247.4, "exits_ok": True}]}
+                             "notional_usd": 247.4, "exits": {"sl": STOP_OK}, "sl_ack": "accepted", "exits_ok": True}]}
     monkeypatch.setattr(hl_autoexec, "execute", execute)
     import hl_account
     monkeypatch.setattr(hl_account, "all_mids", lambda env=None: {"ETH": "103"})
@@ -513,7 +533,7 @@ def test_engine_scalp_opens_at_market_risk_sized(app_mod, hl_fake, monkeypatch, 
         monkeypatch.setattr(hl_account, "account_address", lambda: address)
         monkeypatch.setattr(hl_account, "account_state", lambda: dict(
             configured=True, env="testnet", address=address,
-            open_positions=[], account_value_usd=1000))
+            open_positions=[], withdrawable_usd=1000, account_value_usd=1000))
         monkeypatch.setattr(deploy_context, "environment", lambda: "research")
         claim = Mock(return_value=pilot_mode != "duplicate")
         if pilot_mode == "claim_failed":
@@ -729,7 +749,7 @@ def test_running_scalp_gets_new_levels_on_hl(app_mod, hl_fake, monkeypatch):
     import hl_exchange
     calls = []
     monkeypatch.setattr(hl_exchange, "send_stop", lambda coin, buy, size, px, cloid=None,
-                        env=None: calls.append(("sl", coin, buy, size, px)) or {"status": "ok"})
+                        env=None: calls.append(("sl", coin, buy, size, px)) or STOP_OK)
     monkeypatch.setattr(hl_exchange, "send_take_profit", lambda coin, buy, size, px, cloid=None,
                         env=None: calls.append(("tp", coin, buy, size, px)) or {"status": "ok"})
     monkeypatch.setattr(hl_account, "all_mids", lambda env=None: {"AAVE": "144.1"})
@@ -766,7 +786,7 @@ def test_opposite_signal_flips_the_scalp(app_mod, hl_fake, monkeypatch):
     def execute(signals, **kw):
         seen.update(sig=signals[0], acct=kw["account_state"], orders=kw["open_orders"])
         return {"results": [{"ok": True, "coin": "AAVE", "mark_px": 144.1, "size": 0.8,
-                             "notional_usd": 115.3, "exits_ok": True}]}
+                             "notional_usd": 115.3, "exits": {"sl": STOP_OK}, "sl_ack": "accepted", "exits_ok": True}]}
     monkeypatch.setattr(hl_autoexec, "execute", execute)
     app_mod._scalp_save({"AAVE": _aave(opened_ms=0, placed_ms=0)})
     long_ = {"kind": "engine", "symbol": "AAVE", "direction": "LONG", "strength": 88.0,
@@ -793,7 +813,7 @@ def _flip_setup(app_mod, hl_fake, monkeypatch, opened):
     monkeypatch.setattr(hl_account, "all_mids", lambda env=None: {"AAVE": "144.1"})
     monkeypatch.setattr(hl_autoexec, "execute", lambda signals, **kw: opened.append(signals) or {
         "results": [{"ok": True, "coin": "AAVE", "mark_px": 144.1, "size": 0.8,
-                     "notional_usd": 115.3, "exits_ok": True}]})
+                     "notional_usd": 115.3, "exits": {"sl": STOP_OK}, "sl_ack": "accepted", "exits_ok": True}]})
     hl_fake["positions"] = AAVE_POS
     hl_fake["orders"] = AAVE_ORDERS
     app_mod._scalp_save({"AAVE": _aave(opened_ms=0, placed_ms=0)})
@@ -935,7 +955,7 @@ def test_add_averages_in_and_relays_the_exits(app_mod, hl_fake, monkeypatch):
         return {"status": "ok"}
     monkeypatch.setattr(hl_exchange, "send_market_open", _open)
     monkeypatch.setattr(hl_exchange, "send_stop", lambda coin, buy, size, px, cloid=None,
-                        env=None: calls.append(("sl", coin, buy, size, px)) or {"status": "ok"})
+                        env=None: calls.append(("sl", coin, buy, size, px)) or STOP_OK)
     monkeypatch.setattr(hl_exchange, "send_take_profit", lambda coin, buy, size, px, cloid=None,
                         env=None: calls.append(("tp", coin, buy, size, px)) or {"status": "ok"})
     hl_fake["positions"] = pos
@@ -1004,7 +1024,7 @@ def test_engine_scalp_uses_the_hl_close(app_mod, hl_fake, monkeypatch):
     def execute(signals, **kw):
         seen.update(sig=signals[0])
         return {"results": [{"ok": True, "coin": "ETH", "mark_px": 103.3, "size": 2.4,
-                             "notional_usd": 247.9, "exits_ok": True}]}
+                             "notional_usd": 247.9, "exits": {"sl": STOP_OK}, "sl_ack": "accepted", "exits_ok": True}]}
     monkeypatch.setattr(hl_autoexec, "execute", execute)
     hl_fake["hl_close"] = 103.25                                           # HL 0.24% above
     import hl_account
@@ -1055,7 +1075,7 @@ def test_fixed_scalp_opens_50_margin_with_one_target(app_mod, hl_fake, monkeypat
     def execute(signals, **kw):
         seen.update(sig=signals[0], cfg=kw["cfg"])
         return {"results": [{"ok": True, "coin": "ETH", "mark_px": 100.0, "size": 5.0,
-                             "notional_usd": 500.0, "exits_ok": True}]}
+                             "notional_usd": 500.0, "exits": {"sl": STOP_OK}, "sl_ack": "accepted", "exits_ok": True}]}
     monkeypatch.setattr(hl_autoexec, "execute", execute)
     setup = sl.fix_levels({"kind": "engine", "symbol": "ETH", "direction": "LONG",
                            "strength": 80.0, "entry": 100.0, "limit": 100.0, "sl": 97.0,
@@ -1086,7 +1106,7 @@ def test_fixed_same_way_signal_adds_50_and_refixes(app_mod, hl_fake, monkeypatch
         return {"status": "ok"}
     monkeypatch.setattr(hl_exchange, "send_market_open", _open)
     monkeypatch.setattr(hl_exchange, "send_stop", lambda coin, buy, size, px, cloid=None,
-                        env=None: calls.append(("sl", size, px)) or {"status": "ok"})
+                        env=None: calls.append(("sl", size, px)) or STOP_OK)
     monkeypatch.setattr(hl_exchange, "send_take_profit", lambda coin, buy, size, px, cloid=None,
                         env=None: calls.append(("tp", size, px)) or {"status": "ok"})
     hl_fake["positions"] = pos
@@ -1193,7 +1213,7 @@ def test_fixed_scalp_adds_only_while_in_profit(app_mod, hl_fake, monkeypatch):
         return {"status": "ok"}
     monkeypatch.setattr(hl_exchange, "send_market_open", _open)
     monkeypatch.setattr(hl_exchange, "send_stop", lambda coin, buy, size, px, cloid=None,
-                        env=None: calls.append(("sl", size, px)) or {"status": "ok"})
+                        env=None: calls.append(("sl", size, px)) or STOP_OK)
     monkeypatch.setattr(hl_exchange, "send_take_profit", lambda coin, buy, size, px, cloid=None,
                         env=None: calls.append(("tp", size, px)) or {"status": "ok"})
     hl_fake["positions"] = pos                                       # SHORT avg 144.17
