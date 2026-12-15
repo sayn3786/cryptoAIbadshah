@@ -1247,6 +1247,7 @@ def real_io(*, status_fn: Callable[[str], Optional[str]], net: Optional[str] = N
                 self._state = ha.account_state(env=ENV)
             self._orders = None
             self._mids = None
+            self._placed_margin = 0.0
 
         def positions(self):
             return self._state.get("open_positions") or []
@@ -1276,7 +1277,22 @@ def real_io(*, status_fn: Callable[[str], Optional[str]], net: Optional[str] = N
                 sd = {"total": None, "hold": 0.0}
             if a is None and sd["total"] is None:
                 return None
-            return ha.balance_view(a, self._state.get("withdrawable_usd"), sd["total"], sd["hold"])["free_usd"]
+            return ha.balance_view(a, self._state.get("withdrawable_usd"), sd["total"], sd["hold"],
+                                   perps_used=self._state.get("total_margin_used_usd"),
+                                   reserved=self._reserved())["free_usd"]
+
+        def _reserved(self):
+            """Margin our resting ENTRY orders hold (notional / leverage), plus what
+            this pass placed since the account was read. A failed read counts as
+            the whole perps value reserved, so free money is never over-counted."""
+            lev = max(1.0, float(cfg(ENV).get("leverage") or DEFAULT_LEVERAGE))
+            try:
+                od = ha._post_info({"type": "frontendOpenOrders", "user": ha.account_address()}, env=ENV) or []
+                held = sum(float(o.get("sz") or 0) * float(o.get("limitPx") or 0) for o in od
+                           if isinstance(o, dict) and not o.get("reduceOnly") and not o.get("isTrigger"))
+            except Exception:                            # noqa: BLE001
+                return float(self._state.get("account_value_usd") or 0)
+            return held / lev + self._placed_margin
 
         def mid(self, coin):
             if self._mids is None:
@@ -1332,6 +1348,7 @@ def real_io(*, status_fn: Callable[[str], Optional[str]], net: Optional[str] = N
             return book_liquidity(data.get("levels"))
 
         def place(self, coin, is_buy, size, px, sl, tp, cl, lev):
+            self._placed_margin += float(size) * float(px) / max(1.0, float(lev or 1))
             return he.entry_status(he.send_limit_open_with_tpsl(
                 coin, is_buy, size, px, sl, tp, cloid=cl["open"], sl_cloid=cl["sl"], tp_cloid=cl["tp3"],
                 env=ENV, leverage=lev))
@@ -1350,7 +1367,7 @@ def real_io(*, status_fn: Callable[[str], Optional[str]], net: Optional[str] = N
                 self._orders = ha._post_info({"type": "frontendOpenOrders", "user": ha.account_address()},
                                              env=ENV) or []
             for o in self._orders:
-                if str(o.get("coin") or "").upper() == coin and o.get("reduceOnly"):
+                if _ckey(o.get("coin")) == _ckey(coin) and o.get("reduceOnly"):
                     try:
                         he.cancel_order(coin, o.get("oid"), ENV)
                     except Exception:                    # noqa: BLE001

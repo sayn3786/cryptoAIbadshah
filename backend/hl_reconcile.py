@@ -334,18 +334,14 @@ def reconcile(net: str, book: Dict[str, Dict[str, Any]], state: Any, orders: Any
     acct = _num(margin.get("accountValue"))
     used = _num(margin.get("totalMarginUsed"))
     ntl = _num(margin.get("totalNtlPos"))
-    bal = None
-    if ok_state and isinstance(spot, dict):
-        import hl_account as _ha
-        bal = _ha.balance_view(acct, _num((state or {}).get("withdrawable")), _num(spot.get("total")),
-                               _num(spot.get("hold")))
+    bal = margin_view(acct, used, spot) if ok_state and isinstance(spot, dict) else None
     levels = [r["severity"] for r in rows] + (["MEDIUM"] if orphans else []) + (["UNKNOWN"] if unavailable else [])
     return {"network": net, "verified": ok_state and orders is not None and fills is not None,
             "unavailable": unavailable, "as_of_ms": now_ms, "rows": rows, "orphan_orders": orphans,
             "account": {"value_usd": acct, "margin_used_usd": used, "notional_usd": ntl,
                         "margin_used_pct": (round(bal["in_use_usd"] / bal["total_usd"] * 100, 1) if bal and bal["total_usd"]
                                             else round(used / acct * 100, 1) if acct and used is not None else None),
-                        "margin_basis": "whole balance (spot USDC included)" if bal else "perps account only",
+                        "margin_basis": ("perps value + free spot USDC; in use = perps margin used" if bal else "perps account only"),
                         "balance_usd": bal["total_usd"] if bal else acct,
                         "in_use_usd": bal["in_use_usd"] if bal else used,
                         "free_usd": bal["free_usd"] if bal else None,
@@ -361,6 +357,23 @@ def reconcile(net: str, book: Dict[str, Dict[str, Any]], state: Any, orders: Any
                         "directions": sorted({p["side"] for p in pos.values()})},
             "severity": _worst(levels),
             "counts": {s: sum(1 for r in rows if r["severity"] == s) for s in SEVERITY_ORDER}}
+
+
+def margin_view(perps_value: Optional[float], perps_used: Optional[float], spot: Dict[str, Any]) -> Dict[str, Any]:
+    """Total / in use / free from Hyperliquid's own numbers. On a UNIFIED account
+    the spot USDC "hold" is the money backing the perps side (it equals the perps
+    account value), NOT margin in use - the margin in use is the perps
+    totalMarginUsed (= the open positions' margins added up; testnet Dec 16:
+    $187.72 used, while the hold was $961.23). So:
+      unified   total = perps value + spot not on hold; in use = perps margin used
+      separate  total = perps value + spot;             in use = perps margin used
+      free = total - in use."""
+    pv, pu = perps_value or 0.0, perps_used or 0.0
+    st, sh = _num(spot.get("total")) or 0.0, _num(spot.get("hold")) or 0.0
+    unified = sh > 0.005
+    total = pv + (max(0.0, st - sh) if unified else st)
+    return {"unified": unified, "total_usd": round(total, 2), "in_use_usd": round(pu, 2),
+            "free_usd": round(max(0.0, total - pu), 2)}
 
 
 # ── pre-entry gate ───────────────────────────────────────────────────────────

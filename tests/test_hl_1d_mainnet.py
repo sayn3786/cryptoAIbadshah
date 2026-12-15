@@ -745,3 +745,14 @@ def test_cut_to_record_unconfirmed_reduce_cancels_nothing(cut):
     r = c.post("/api/hl/1d/reduce-to-record", json=body, headers=HDR)
     assert r.status_code == 502 and calls["reduce"] and not calls["cancel"]
     assert json.loads(store[app._hl_1d_key()])["s1"]["tp_tries"] == {"1": 3, "2": 3}   # book untouched
+
+
+def test_unified_balance_counts_perps_margin_not_the_hold():
+    import hl_account as ha
+    # testnet, Dec 16: perps value 964.33, margin used 187.72, spot 1154.88 of which 961.23 "on hold"
+    v = ha.balance_view(964.33, 10.76, 1154.88, 961.23, perps_used=187.72)
+    assert v == {"unified": True, "total_usd": 1157.98, "in_use_usd": 187.72, "free_usd": 970.26}
+    # a resting entry order reserves margin too
+    assert ha.balance_view(964.33, 10.76, 1154.88, 961.23, perps_used=187.72, reserved=70.0)["free_usd"] == 900.26
+    # without the perps margin, the old (stricter) reading stays
+    assert ha.balance_view(964.33, 10.76, 1154.88, 961.23)["free_usd"] == 193.65
