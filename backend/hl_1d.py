@@ -552,6 +552,10 @@ def step(book: Dict[str, Dict[str, Any]], picks: List[Dict[str, Any]], *, io: An
                 continue
         except Exception as exc:                         # noqa: BLE001 - never blocks the exits below
             out["errors"].append({"coin": coin, "step": "fast-drop exit", "error": type(exc).__name__})
+        try:
+            _tp1_watch(r, io, positions, now_ms, out)
+        except Exception as exc:                         # noqa: BLE001 - never blocks the exits below
+            out["errors"].append({"coin": coin, "step": "tp1 watch", "error": type(exc).__name__})
         why = None
         if now_ms - (r.get("filled_ms") or r["placed_ms"]) >= HOLD_MS:
             why = "held 7 days (the time limit) - closed at market"
@@ -717,6 +721,60 @@ def _add_tps(r: Dict[str, Any], io: Any, table: Dict[str, Any], out: Dict[str, A
             out["errors"].append({"coin": r["coin"], "step": f"tp{i}", "error": type(exc).__name__})
             _note_err(r, f"tp{i}", type(exc).__name__)
     r["tps_ok"] = ok_all
+
+
+# ── TP1 watch for a trade with no TP1 order (owner, Dec 15 2026) ────────────
+# A small position cannot rest a TP1 order (Hyperliquid's $10 minimum: ICP,
+# Dec 15, held only its final target), so nothing ever took TP1 and the stop
+# never moved to entry - not the tested rule. For such a trade the pass watches
+# TP1 itself: once the price reaches it, half is closed at market when that half
+# is worth >= the minimum (the break-even manager then moves the stop to entry,
+# as after any TP1 fill); otherwise a stop at the entry is placed for the whole
+# position (the manager cancels the old one). Once per trade; 3 tries.
+TP1W_TRIES = 3
+
+
+def _tp1_watch(r: Dict[str, Any], io: Any, positions: Dict[str, Any], now_ms: int,
+               out: Dict[str, Any]) -> None:
+    tps = r.get("tps") or []
+    if r.get("tp_split") != 1 or len(tps) < 2 or r.get("tp1w_ms") or int(r.get("tp1w_tries") or 0) >= TP1W_TRIES:
+        return
+    coin = r["coin"]
+    p = positions.get(str(coin).upper()) or {}
+    live = _live_size(r, positions)
+    mid = io.mid(coin)
+    if not live or not mid:
+        return
+    sgn = 1 if r["direction"] == "LONG" else -1
+    if sgn * (float(mid) - float(tps[0])) < 0:
+        return                                           # TP1 not reached yet
+    dec = int(r.get("sz_decimals") or 0)
+    r["tp1w_tries"] = int(r.get("tp1w_tries") or 0) + 1
+    half = io.round_sz(live / 2, dec)
+    try:
+        if half and half * float(mid) >= MIN_ORDER_USD:
+            how = "half"
+            ok, detail = io.accepted(io.reduce(coin, half, io.cloid(r["signal_id"], "tp1w")))
+            what = "closed half at market; the stop moves to entry"
+        else:
+            how = "stop"
+            try:
+                be = float(p.get("entry_px") or r.get("fill_px") or r["entry"])
+            except (TypeError, ValueError):
+                be = float(r.get("fill_px") or r["entry"])
+            px = io.round_px(be, dec)
+            ok, detail = io.accepted(io.be_stop(coin, r["direction"] != "LONG", live, px,
+                                                io.cloid(r["signal_id"], "tp1w")))
+            what = f"stop moved to entry ({_px(px)}); too small to take a part"
+    except Exception as exc:                             # noqa: BLE001
+        ok, detail = False, type(exc).__name__
+    if not ok:
+        out["errors"].append({"coin": coin, "step": "tp1 watch", "error": str(detail)[:120]})
+        return
+    r.update(tp1w_ms=now_ms, tp1w=how)
+    out.setdefault("tp1_watch", []).append(
+        f"{r.get('symbol') or coin} {r['direction']} reached TP1 ~{_px(mid)} (no TP1 order - the position "
+        f"was under Hyperliquid's $10 minimum to split): {what}.")
 
 
 LIVE_ORDER = ("open", "filled", "triggered")
@@ -1041,6 +1099,9 @@ def real_io(*, status_fn: Callable[[str], Optional[str]], net: Optional[str] = N
 
         def reduce(self, coin, size, cloid):
             return he.send_market_reduce(coin, size, cloid, ENV)
+
+        def be_stop(self, coin, exit_buy, size, px, cloid):
+            return he.send_stop(coin, exit_buy, size, px, cloid=cloid, env=ENV)
 
         def mark_shock(self, coin, ms):
             """Tell the break-even manager this coin's reduction was a fast-drop

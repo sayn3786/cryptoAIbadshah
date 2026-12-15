@@ -646,3 +646,61 @@ def test_reentry_gap_switch(monkeypatch):
     assert h.closed_recently(book, "SOL", "LONG", 23 * H) and not h.closed_recently(book, "SOL", "LONG", 25 * H)
     monkeypatch.setenv("HL_1D_REENTRY_GAP_H", "junk")
     assert h.reentry_gap_h() == 48
+
+
+class WatchIO(FakeIO):
+    def reduce(self, coin, size, cloid):
+        self.calls.append(("reduce", coin, size))
+        return {"status": "ok"}
+
+    def be_stop(self, coin, exit_buy, size, px, cloid):
+        self.calls.append(("be_stop", coin, exit_buy, size, px))
+        return {"status": "ok"}
+
+
+def _watch_book(size, split=1):
+    return _open_long(size=size, tp_split=split)
+
+
+def _watch_pos(size):
+    return [{"coin": "SOL", "side": "long", "size": size, "entry_px": 100.2}]
+
+
+def test_tp1_watch_moves_the_stop_when_too_small_to_take_a_part():
+    book = _watch_book(0.15)
+    io = WatchIO(positions=_watch_pos(0.15), mids={"SOL": 105.5})
+    out = h.step(book, [], io=io, now_ms=1 * H, conf=CONF)
+    assert ("be_stop", "SOL", False, 0.15, 100.2) in io.calls and not any(c[0] == "reduce" for c in io.calls)
+    assert book["s1"]["tp1w"] == "stop" and "reached TP1" in out["tp1_watch"][0]
+    n = len(io.calls)
+    h.step(book, [], io=io, now_ms=2 * H, conf=CONF)                    # once per trade
+    assert not any(c[0] in ("be_stop", "reduce") for c in io.calls[n:])
+
+
+def test_tp1_watch_closes_half_when_the_half_is_big_enough():
+    book = _watch_book(0.25)
+    io = WatchIO(positions=_watch_pos(0.25), mids={"SOL": 105.5})
+    out = h.step(book, [], io=io, now_ms=1 * H, conf=CONF)
+    assert ("reduce", "SOL", 0.12) in io.calls and book["s1"]["tp1w"] == "half" and out["tp1_watch"]
+
+
+def test_tp1_watch_waits_for_tp1_and_skips_trades_with_a_tp1_order():
+    io = WatchIO(positions=_watch_pos(0.15), mids={"SOL": 104.0})
+    book = _watch_book(0.15)
+    out = h.step(book, [], io=io, now_ms=1 * H, conf=CONF)
+    assert not out.get("tp1_watch") and not book["s1"].get("tp1w")
+    io = WatchIO(positions=_watch_pos(2.0), mids={"SOL": 106.0})
+    out = h.step(_watch_book(2.0, split=3), [], io=io, now_ms=1 * H, conf=CONF)
+    assert not out.get("tp1_watch") and not any(c[0] in ("be_stop", "reduce") for c in io.calls)
+
+
+def test_tp1_watch_retries_a_rejection_three_times():
+    class Rej(WatchIO):
+        @staticmethod
+        def accepted(resp):
+            return False, "rejected"
+    book = _watch_book(0.15)
+    io = Rej(positions=_watch_pos(0.15), mids={"SOL": 105.5})
+    for k in range(5):
+        h.step(book, [], io=io, now_ms=(k + 1) * H, conf=CONF)
+    assert sum(1 for c in io.calls if c[0] == "be_stop") == 3 and not book["s1"].get("tp1w")
