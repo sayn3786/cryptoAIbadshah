@@ -496,6 +496,29 @@ def test_cap(book: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
     return {"cap": 1, "used_by": None}
 
 
+# ── Execution safety guard (P0, Dec 15 2026) ─────────────────────────────────
+# OFF unless HL_1D_SAFETY_GUARD is on. When on, a pass:
+#  * does nothing at all when the exchange account read is not verified (a
+#    null / partial clearinghouseState is not a flat account: without this the
+#    pass would mark every open trade closed and cancel its stop);
+#  * re-reads the account before treating a missing position as closed;
+#  * takes the entry claim fail-CLOSED (no local-file fallback: on a new
+#    serverless instance that file is empty, so a KV error allowed a re-send);
+#  * never releases the claim when the entry's outcome is UNKNOWN (timeout,
+#    unreadable reply): it records the entry and reconciles it by client id;
+#  * runs the pre-entry gate (hl_reconcile.entry_gate): no NEW entries while the
+#    account state, margin or prices are unknown, or a position is larger than
+#    the book recorded. Existing trades are always still managed.
+def safety_guard_on() -> bool:
+    return _flag("HL_1D_SAFETY_GUARD")
+
+
+def _ckey(coin: Any) -> str:
+    """Positions are keyed upper-case; records keep Hyperliquid's own name
+    (kSHIB). Every lookup goes through this so the two always match."""
+    return str(coin or "").upper()
+
+
 def step(book: Dict[str, Dict[str, Any]], picks: List[Dict[str, Any]], *, io: Any,
          now_ms: int, conf: Optional[Dict[str, float]] = None, max_new: Optional[int] = None) -> Dict[str, Any]:
     """One pass. `book` {signal_id: record} is updated in place. `io` supplies:
@@ -511,7 +534,13 @@ def step(book: Dict[str, Dict[str, Any]], picks: List[Dict[str, Any]], *, io: An
     Returns {"placed": [...], "filled": [...], "closed": [...], "skipped": {...}, "errors": [...]}."""
     conf = conf or cfg()
     out: Dict[str, Any] = {"placed": [], "filled": [], "closed": [], "skipped": {}, "errors": []}
-    positions = {str(p.get("coin") or "").upper(): p for p in io.positions()}
+    guard = safety_guard_on()
+    if guard and not _call(io, "state_ok", True):
+        out["blocked_by"] = "STATE_UNKNOWN"
+        out["errors"].append({"step": "account read", "error": "account state not verified - pass skipped, "
+                                                               "nothing changed"})
+        return out
+    positions = {_ckey(p.get("coin")): p for p in io.positions()}
     table = io.table()
 
     # 1) the trades already in the book
@@ -522,14 +551,17 @@ def step(book: Dict[str, Dict[str, Any]], picks: List[Dict[str, Any]], *, io: An
         st = io.status(sid)
         if r["state"] == "pending":
             o = io.order(r["cloid"])
-            if o and o.get("status") == "filled" or coin in positions:
+            if guard and r.get("outcome_unknown") and _resolve_unknown(r, o, now_ms, out):
+                continue
+            if o and o.get("status") == "filled" or _ckey(coin) in positions:
                 r.update(state="open", filled_ms=now_ms)
                 _add_tps(r, io, table, out, _live_size(r, positions))
                 out["filled"].append(r)
             elif now_ms - r["placed_ms"] >= FILL_MS or (st and st not in WORKING):
                 try:
-                    if r.get("oid") is not None:
-                        io.cancel(coin, r["oid"])
+                    oid = r.get("oid") if r.get("oid") is not None else ((o or {}).get("oid") if guard else None)
+                    if oid is not None:
+                        io.cancel(coin, oid)
                     r.update(state="cancelled", closed_ms=now_ms,
                              reason="our limit order did not fill within 24 hours - cancelled" if now_ms - r["placed_ms"] >= FILL_MS
                              else ended_text(st, _detail(io, sid), filled=False))
@@ -538,7 +570,11 @@ def step(book: Dict[str, Dict[str, Any]], picks: List[Dict[str, Any]], *, io: An
                     out["errors"].append({"coin": coin, "step": "cancel", "error": type(exc).__name__})
             continue
         # open
-        if coin not in positions:                        # the stop or the last target filled
+        if _ckey(coin) not in positions:                 # the stop or the last target filled
+            if guard and not _call(io, "confirm_flat", True, coin):
+                out["errors"].append({"coin": coin, "step": "close check",
+                                      "error": "position missing from one read but not confirmed flat - kept open"})
+                continue
             r.update(state="closed", closed_ms=now_ms, reason=hl_exit_text(r, io))
             io.cancel_exits(coin)
             out["closed"].append(r)
@@ -575,7 +611,21 @@ def step(book: Dict[str, Dict[str, Any]], picks: List[Dict[str, Any]], *, io: An
                 out["errors"].append({"coin": coin, "step": "close", "error": type(exc).__name__})
 
     # 2) new picks, strongest first, sized by what is already open the same way
-    busy = {r["coin"] for r in book.values() if _active(r)} | set(positions)
+    busy = {_ckey(r["coin"]) for r in book.values() if _active(r)} | set(positions)
+    if guard:
+        import hl_reconcile as _rc
+        try:
+            free = io.free_usd()
+        except Exception:                                # noqa: BLE001
+            free = None
+        gate = _rc.entry_gate(book, True, positions, free, now_ms=now_ms)
+        out["gate"] = gate
+        if gate["result"] in ("BLOCK", "UNKNOWN"):
+            for p in picks:
+                sym = str(p.get("symbol") or "").upper()
+                if sym and str(p.get("signal_id") or "") not in book:
+                    out["skipped"][sym] = f"SAFETY_GATE_{gate['result']}"
+            return out
     exposure = sum(float(r.get("notional_usd") or 0) for r in book.values() if _active(r))
     for p in sorted(picks, key=lambda x: -float(x.get("strength") or 0)):
         if max_new is not None and len(out["placed"]) >= max_new:
@@ -599,7 +649,7 @@ def step(book: Dict[str, Dict[str, Any]], picks: List[Dict[str, Any]], *, io: An
         if scale != 1.0:                                 # kSHIB etc.: prices per 1,000 coins
             lv = {**lv, "entry": lv["entry"] * scale, "sl": lv["sl"] * scale,
                   "tps": [t * scale for t in lv["tps"]]}
-        if coin in busy:
+        if _ckey(coin) in busy:
             out["skipped"][sym] = "COIN_BUSY"
             continue
         if closed_recently(book, coin, lv["direction"], now_ms):
@@ -639,9 +689,17 @@ def step(book: Dict[str, Dict[str, Any]], picks: List[Dict[str, Any]], *, io: An
         px, sl, last = (io.round_px(v, dec) for v in (lv["entry"], lv["sl"], lv["tps"][-1]))
         cl = {k: io.cloid(sid, k) for k in ("open", "sl", "tp3")}
         claim = getattr(io, "claim", None)
+        if guard and getattr(io, "claim_strict", None) is not None:
+            claim = io.claim_strict
         release = getattr(io, "release", lambda _s: None)
         res = None
-        if claim is not None and not claim(sid):
+        try:
+            claimed = True if claim is None else claim(sid)
+        except Exception as exc:                         # noqa: BLE001 - fail closed: never send unclaimed
+            out["skipped"][sym] = "CLAIM_UNAVAILABLE"
+            out["errors"].append({"coin": coin, "step": "claim", "error": type(exc).__name__})
+            continue
+        if not claimed:
             # Claimed already. If Hyperliquid HAS this entry but the book does not
             # (the save after placing failed), take it into the book so it is
             # managed; otherwise another run is placing it - skip.
@@ -657,20 +715,27 @@ def step(book: Dict[str, Dict[str, Any]], picks: List[Dict[str, Any]], *, io: An
                 res = io.place(coin, lv["direction"] == "LONG", size, px, sl, last, cl, lev)
             except Exception as exc:                     # noqa: BLE001
                 out["errors"].append({"coin": coin, "step": "place", "error": type(exc).__name__})
-                release(sid)
-                continue
-            if res.get("state") == "error":
+                if not guard:
+                    release(sid)
+                    continue
+                res = {"state": "unknown", "error": type(exc).__name__}
+            if res.get("state") == "error" and (not guard or res.get("explicit")):
                 out["errors"].append({"coin": coin, "step": "place", "error": str(res.get("error"))[:120]})
-                release(sid)
+                release(sid)                             # the exchange said no: safe to try again
                 continue
+            if guard and res.get("state") not in ("resting", "filled"):
+                # sent, outcome unknown: keep the claim, record it, reconcile by client id
+                out.setdefault("unknown", []).append(coin)
+                res = {"state": "unknown", "oid": None}
         r = {"signal_id": sid, "symbol": sym, "coin": coin, "direction": lv["direction"],
              "entry": px, "sl": sl, "tps": [io.round_px(t, dec) for t in lv["tps"]], "size": size,
              "sz_decimals": dec, "notional_usd": round(size * px, 2), "leverage": lev, "size_cap": factor,
              "risk_usd": round(conf["risk_usd"] * factor, 2), "cloid": cl["open"], "oid": res.get("oid"),
              "placed_ms": now_ms, "state": "pending", "strength": p.get("strength"),
+             **({"outcome_unknown": True} if res.get("state") == "unknown" else {}),
              **({"px_scale": scale} if scale != 1.0 else {})}
         book[sid] = r
-        busy.add(coin)
+        busy.add(_ckey(coin))
         exposure += r["notional_usd"]
         out["placed"].append(r)
         if res.get("state") == "filled":
@@ -678,6 +743,35 @@ def step(book: Dict[str, Dict[str, Any]], picks: List[Dict[str, Any]], *, io: An
             _add_tps(r, io, table, out)
             out["filled"].append(r)
     return out
+
+
+def _call(io: Any, name: str, default: Any, *a: Any) -> Any:
+    fn = getattr(io, name, None)
+    return default if fn is None else fn(*a)
+
+
+UNKNOWN_GRACE_MS = 10 * 60_000
+
+
+def _resolve_unknown(r: Dict[str, Any], o: Optional[Dict[str, Any]], now_ms: int, out: Dict[str, Any]) -> bool:
+    """An entry sent with an unknown outcome, looked up by its client id.
+    True when this pass settled it here (the caller moves on)."""
+    if o is None:
+        return True                                      # lookup failed: wait, never re-send
+    if not o.get("known"):
+        if now_ms - int(r.get("placed_ms") or 0) >= UNKNOWN_GRACE_MS:
+            r.update(state="cancelled", closed_ms=now_ms, outcome_unknown=False,
+                     reason="the entry never reached the exchange (no order with its client id) - not re-sent")
+            out["closed"].append(r)
+        return True
+    r["outcome_unknown"] = False
+    if o.get("oid") is not None:
+        r["oid"] = o["oid"]
+    if o.get("status") in ("canceled", "cancelled", "rejected", "marginCanceled"):
+        r.update(state="cancelled", closed_ms=now_ms, reason=f"the exchange {o.get('status')} the entry")
+        out["closed"].append(r)
+        return True
+    return False                                         # open / filled: the normal pending path
 
 
 MIN_ORDER_USD = 10.5          # Hyperliquid rejects orders under $10 (valued at THEIR price)
@@ -1112,12 +1206,32 @@ def real_io(*, status_fn: Callable[[str], Optional[str]], net: Optional[str] = N
 
     class IO:
         def __init__(self):
-            self._state = ha.account_state(env=ENV)
+            addr = ha.account_address()
+            if addr:
+                raw = ha._post_info({"type": "clearinghouseState", "user": addr}, env=ENV)
+                import hl_reconcile as _rc
+                self._state_ok = _rc.state_valid(raw)
+                self._state = ha.parse_state(raw, addr, ENV)
+            else:
+                self._state_ok = False
+                self._state = ha.account_state(env=ENV)
             self._orders = None
             self._mids = None
 
         def positions(self):
             return self._state.get("open_positions") or []
+
+        def state_ok(self):
+            return self._state_ok
+
+        def confirm_flat(self, coin):
+            """A second, verified read: True only if it parses AND has no position on `coin`."""
+            try:
+                import hl_reconcile as _rc
+                raw = ha._post_info({"type": "clearinghouseState", "user": ha.account_address()}, env=ENV)
+                return _rc.state_valid(raw) and _ckey(coin) not in {_ckey(k) for k in _rc.positions_of(raw)}
+            except Exception:                            # noqa: BLE001
+                return False
 
         def table(self):
             return hm.asset_table(env=ENV)
@@ -1232,6 +1346,12 @@ def real_io(*, status_fn: Callable[[str], Optional[str]], net: Optional[str] = N
             first order is still OPEN, so an entry that filled at once could be
             sent twice (ADA / BNB doubled, Dec 9 2026)."""
             return hx.claim_order(self._claim_id(sid), "open1d", "")
+
+        def claim_strict(self, sid):
+            """The entry claim with no local-file fallback: raises when KV cannot answer."""
+            import kv as _kv
+            return _kv.claim_durable(hx.order_ledger_key(self._claim_id(sid), "open1d", ""),
+                                     ttl_seconds=120 * 86_400)
 
         def claim_tp1_watch(self, sid, intent):
             import kv as _kv
