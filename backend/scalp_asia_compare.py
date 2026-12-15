@@ -35,7 +35,7 @@ import scalp_struct_compare as ss
 
 DAY_MS = slf.DAY_MS
 ASIA = (0, 8)
-LIVE = (sl.SESSION_START_H, sl.SESSION_END_H)
+LIVE = (13, 21)  # Preserve the original study reference window.
 MIN_TRADES, MIN_PF = 30, 1.10
 
 

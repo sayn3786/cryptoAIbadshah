@@ -88,12 +88,10 @@ def enabled() -> bool:
     return not _off("SCALP_ENABLED")
 
 
-# ── trading session (the owner, Nov 22 2026) ────────────────────────────────
-# New scalps only Monday-Friday 13:00-21:00 UTC (London afternoon + New York
-# to its close). Outside it - every weekday from 21:00, and all weekend - the
-# book is FLAT: open scalps are closed and resting entries cancelled
-# (sweep). SCALP_SESSION=off trades around the clock as before.
-SESSION_START_H, SESSION_END_H = 13, 21
+# Singapore noon to 08:00 the next morning, Monday-Friday starts.
+# In UTC each session fits one weekday. 24 is the exclusive midnight boundary.
+# Outside the window sweep closes positions and cancels pending entries.
+SESSION_START_H, SESSION_END_H = 4, 24
 
 
 def lean_filter_enabled() -> bool:

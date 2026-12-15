@@ -8,7 +8,7 @@ already tight - an early exit can cut more winners than it saves.
 
 The live scalp, replayed exactly as it trades now (scalp_lean_filter_compare):
 score >= 100, the daily money-lean filter (agree-only), the session (entries
-Mon-Fri 13:00-21:00 UTC, flat at 21:00), the engine's exits (scalp_live.exits
+Mon-Fri 04:00-24:00 UTC, flat at midnight), the engine's exits (scalp_live.exits
 on the 15m candles), $10 at the stop, one position per coin. Each trade is
 walked on 5m candles after the entry close (stop first inside a candle):
   none        stop / target / session close only (as now)
@@ -31,7 +31,7 @@ from __future__ import annotations
 import argparse
 import bisect
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Callable, Dict, List, Optional, Sequence
 
 import scalp_chop_compare as cc
@@ -77,7 +77,8 @@ def signal_5m(window: Sequence[Dict], sym: str) -> Dict:
 
 def session_close_ms(t_ms: int) -> int:
     t = datetime.fromtimestamp(t_ms / 1000, tz=timezone.utc)
-    return int(t.replace(hour=sl.SESSION_END_H, minute=0, second=0, microsecond=0).timestamp() * 1000)
+    midnight = t.replace(hour=0, minute=0, second=0, microsecond=0)
+    return int((midnight + timedelta(hours=sl.SESSION_END_H)).timestamp() * 1000)
 
 
 def walk(direction: str, entry: float, stop: float, target: float, m5: Sequence[Dict], start: int,

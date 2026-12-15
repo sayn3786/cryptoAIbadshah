@@ -9,7 +9,7 @@ where money is flowing, skipping scalps against it might turn the book.
 
 The live scalp, replayed: the 15m score as live (divergence only at extremes),
 entry threshold 100, the live exits (swing / ATR stop, swing or 1.5R target),
-the trading SESSION (entries Mon-Fri 13:00-21:00 UTC, flat at 21:00), $10 risk,
+the trading SESSION (entries Mon-Fri 04:00-24:00 UTC, flat at midnight), $10 risk,
 one position per coin. The lean is the PREVIOUS closed day's (as live: it is
 computed after the daily close), from macro_lean_test's own functions.
 
@@ -36,7 +36,7 @@ from __future__ import annotations
 
 import argparse
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Callable, Dict, List, Optional, Sequence
 
 import entry_exit_compare as ee
@@ -76,7 +76,8 @@ def keep(book: str, direction: str, ln: Dict[str, Optional[str]]) -> bool:
 
 def _hours_to_close(slot_ms: int, end_h: Optional[int] = None) -> float:
     t = datetime.fromtimestamp(slot_ms / 1000, tz=timezone.utc)
-    close = t.replace(hour=sl.SESSION_END_H if end_h is None else end_h, minute=0, second=0, microsecond=0)
+    midnight = t.replace(hour=0, minute=0, second=0, microsecond=0)
+    close = midnight + timedelta(hours=sl.SESSION_END_H if end_h is None else end_h)
     return max(0.25, (close - t).total_seconds() / 3600)
 
 

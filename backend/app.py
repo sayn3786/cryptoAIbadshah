@@ -9873,8 +9873,7 @@ def _scalp_hl(setups, now_ms, reads=None, *, observation_pilot=None) -> dict:
                     res = {**res, "pnl_usd": None}     # not known yet: not a "fees only" loss
                 _ss.closed(env, rec, at_ms=now_ms, result=res or {"exit_reason": "timeout"})
                 _ended(rec, res, "timeout")
-                notes.append((f"closed {rec['symbol']} at the session end (Mon-Fri "
-                              f"{_sl.SESSION_START_H:02d}:00-{_sl.SESSION_END_H:02d}:00 UTC)"
+                notes.append((f"closed {rec['symbol']} at the session end (12:00 to 08:00 next day SGT, Mon-Fri starts)"
                               if not _sl.in_session(now_ms) else
                               f"closed {rec['symbol']} after {_sl.max_hold_ms() // 3_600_000}h")
                              + (f" (${res['pnl_usd']:+.2f})"
@@ -10139,7 +10138,7 @@ def _scalp_run(now_ms=None, *, fetch_fn=None, read_fn=None, observation_pilot=No
     # higher score, then the less stretched entry. R:R is the same 1.5 for
     # every fixed-exit scalp, so sorting by it left the coin list to decide.
     found.sort(key=_sg.rank_key)
-    # Trading session (the owner, Nov 22): new scalps only Mon-Fri 13:00-21:00
+    # New scalps only Mon-Fri 04:00-24:00
     # UTC; outside it nothing new is alerted or opened (sweep closes the rest).
     if not _sl.in_session(now_ms):
         rejected.append("OUTSIDE_SESSION")
@@ -10376,6 +10375,8 @@ def api_hl_scalp():
                                    "regime": "reported in each setup's score_detail, not applied"},
                     "max_hold_hours": _sl.max_hold_ms() / 3_600_000,
                     "max_open": _sl.max_open(),
+                    "session": {"enabled": _sl.session_enforced(), "start_hour_utc": _sl.SESSION_START_H,
+                                "end_hour_utc_exclusive": _sl.SESSION_END_H, "weekdays_only": True},
                     "confirm": (_sl.confirm_mode() if _sl.mode() == "sweep_fvg"
                                 else "none: the 1H read is +/-5 points"),
                     "sizing": {"risk_usd": _sl.risk_usd(), "margin_usd": _sl.margin_usd(),

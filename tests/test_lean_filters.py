@@ -21,7 +21,8 @@ def test_scalp_uses_the_previous_days_lean_and_the_books():
 
 def test_scalp_hold_ends_at_the_session_close():
     t = int(datetime(2026, 11, 23, 19, 30, tzinfo=timezone.utc).timestamp() * 1000)
-    assert slf._hours_to_close(t) == 1.5
+    assert slf._hours_to_close(t) == 4.5  # 03:30 to 08:00 SGT
+    assert slf._hours_to_close(t, 21) == 1.5  # historical reference window
 
 
 def test_scalp_verdict():
