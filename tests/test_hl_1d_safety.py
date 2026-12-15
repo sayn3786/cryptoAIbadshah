@@ -460,6 +460,95 @@ def test_reduce_plan_refuses_anything_unclear():
     assert not rc.reduce_plan(book, state(("XRP", 5, "short")), [], "GRAM")["ok"]          # no position
 
 
+class MainIO(GIO):
+    network = "mainnet"
+
+    def table(self):
+        return {coin: {"sz_decimals": 4} for coin in ("ADA", "BNB", "SOL")}
+
+    def claim(self, sid):
+        pytest.fail("mainnet must never fall back to a local claim")
+
+
+@pytest.mark.parametrize("coin,delay", [("ADA", 44206), ("BNB", 44444)])
+@pytest.mark.parametrize("status", ["open", "filled", "canceled", "rejected"])
+def test_mainnet_replay_after_loss_of_book_and_claim(guard, coin, delay, status):
+    signal = pick(coin, "SHORT", sl=105, tps=(95, 90, 85))
+    first = MainIO(mids={coin: 100}, orders={"s1:open": {"known": False}})
+    h.step({}, [signal], io=first, now_ms=T0, conf=CONF)
+    assert places(first) == 1
+    prior = dict(known=True, status=status, oid=7, side="A", coin=coin, orig_sz=first.calls[0][3])
+    retry = MainIO(mids={coin: 100}, orders={"s1:open": prior})
+    book = {}
+    result = h.step(book, [signal], io=retry, now_ms=T0 + delay, conf=CONF)
+    assert retry.calls == []
+    if status == "open":
+        assert result["adopted"] == [coin] and book["s1"]["oid"] == 7
+    else:
+        assert not book and result["skipped"][coin] == "ALREADY_PLACED"
+
+
+@pytest.mark.parametrize("answer", [None, {}, {"known": 0}, TimeoutError()])
+def test_mainnet_lookup_unverified_blocks_before_claim(monkeypatch, answer):
+    monkeypatch.delenv("HL_1D_SAFETY_GUARD", raising=False)
+    io = MainIO(mids={"SOL": 100})
+    def lookup(_):
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+    io.order = lookup
+    result = h.step({}, [pick()], io=io, now_ms=T0, conf=CONF)
+    assert result["skipped"]["SOL"] == "ENTRY_LOOKUP_UNKNOWN"
+    assert not io.calls and not io.claims.taken
+
+
+def test_mainnet_guard_off_timeout_and_stale_exchange_cannot_replay(monkeypatch):
+    monkeypatch.delenv("HL_1D_SAFETY_GUARD", raising=False)
+    claims = Claims()
+    args = dict(claims=claims, mids={"SOL": 100}, orders={"s1:open": {"known": False}})
+    first = MainIO(**args, place_exc=TimeoutError())
+    h.step({}, [pick()], io=first, now_ms=T0, conf=CONF)
+    assert places(first) == 1 and not first.released
+    again = MainIO(**args)
+    h.step({}, [pick()], io=again, now_ms=T0 + 45000, conf=CONF)
+    assert not again.calls
+    claims.fail = True
+    assert h.step({}, [pick()], io=again, now_ms=T0, conf=CONF)["skipped"]["SOL"] == "CLAIM_UNAVAILABLE"
+    assert not again.calls
+
+
+def test_mainnet_concurrent_stale_books_one_sender(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier, Lock
+
+    monkeypatch.delenv("HL_1D_SAFETY_GUARD", raising=False)
+    barrier, lock, claims = Barrier(16, timeout=10), Lock(), Claims()
+
+    class Worker(MainIO):
+        def claim_strict(self, sid):
+            # Every worker has already seen unknownOid and an empty book.
+            barrier.wait()
+            with lock:
+                return super().claim_strict(sid)
+
+    def run(_):
+        io = Worker(claims=claims, mids={"SOL": 100}, orders={"s1:open": {"known": False}})
+        h.step({}, [pick()], io=io, now_ms=T0, conf=CONF)
+        return places(io)
+
+    with ThreadPoolExecutor(max_workers=16) as pool:
+        assert sum(pool.map(run, range(16))) == 1
+
+
+@pytest.mark.parametrize("change", [{"coin": "ETH"}, {"side": "A"}, {"orig_sz": 99}, {"oid": None}])
+def test_mainnet_mismatched_resting_order_never_adopted_or_resent(guard, change):
+    prior = dict(known=True, status="open", oid=7, coin="SOL", side="B", orig_sz=2)
+    io = MainIO(mids={"SOL": 100}, orders={"s1:open": {**prior, **change}})
+    book = {}
+    h.step(book, [pick()], io=io, now_ms=T0, conf=CONF)
+    assert not book and not io.calls
+
+
 def test_after_the_cut_history_is_a_resolved_note_and_raw_margin_is_shown():
     book = {"s1": rec("GRAM", 174)}
     fills = ([fill("GRAM", 310, k, T0 + k * 1000) for k in range(4)]

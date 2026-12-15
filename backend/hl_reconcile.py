@@ -245,7 +245,7 @@ def reconcile(net: str, book: Dict[str, Dict[str, Any]], state: Any, orders: Any
                     row.setdefault("notes", []).append(f"{text} - resolved: the position is now within the recorded size")
             if len(oids) > n_expected:
                 same = [c for c, lst in cl.items() if len(lst) > 1]
-                why = ("the SAME client order id was accepted again after the first order filled"
+                why = ("distinct exchange orders used the SAME client order id"
                        if any(c in rec_cloids for c in same) else
                        "more entry orders filled than the book placed" + (" (client ids unknown)" if not cl else ""))
                 flag(f"duplicate entry: {len(oids)} entry orders filled for {n_expected} record(s) - {why}")

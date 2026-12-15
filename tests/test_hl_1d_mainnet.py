@@ -284,6 +284,10 @@ def test_preflight_dry_run_sends_nothing_and_flags_margin(client, env):
     app, c, store = client
     import hl_exchange
     _preflight_env(env, app, agents=True)
+    import hl_account
+    import kv
+    env.setattr(hl_account, "order_status", lambda *a, **kw: {"known": False})
+    env.setattr(kv, "claim_durable", lambda *a, **kw: pytest.fail("dry run claimed a live entry"))
     env.setattr(hl_exchange, "_exchange", lambda *a, **k: (_ for _ in ()).throw(AssertionError("signed!")))
     j = c.get("/api/hl/1d/check?net=mainnet", headers=HDR).get_json()
     by = {x["name"]: x for x in j["checks"]}
