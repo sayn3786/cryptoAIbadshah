@@ -158,6 +158,32 @@ def cfg(net: Optional[str] = None) -> Dict[str, float]:
     return c
 
 
+# ── Risk scaled with the balance (owner, Dec 16 2026) ───────────────────────
+# OFF unless HL_1D_RISK_BASE_BALANCE_USD is set (mainnet: HL_1D_MAINNET_RISK_BASE_
+# BALANCE_USD) = the total USDC at which the base risk (HL_1D_[MAINNET_]RISK_USD,
+# e.g. $11) applies. Each pass: factor = total USDC now / base balance, never
+# below 1 - so the risk follows the balance up AND back down, but never under
+# the base; no ceiling (owner's choice). Whole balance (a deposit raises it too).
+# The daily loss limit scales by the same factor. If the balance cannot be read,
+# the base risk is used.
+def risk_scale(conf: Dict[str, float], total_usd: Optional[float], net: Optional[str] = None):
+    """(conf with the scaled risk, info). Pure apart from reading the base env."""
+    n = _net(net)
+    base = _num_env(_var("HL_1D_RISK_BASE_BALANCE_USD", n), 0.0)
+    info: Dict[str, Any] = {"base_balance_usd": base or None, "total_usd": total_usd,
+                            "base_risk_usd": conf.get("risk_usd")}
+    if not base or base <= 0:
+        return conf, {**info, "factor": 1.0, "on": False, "why": "no base balance set"}
+    if total_usd is None:
+        return conf, {**info, "factor": 1.0, "on": True, "why": "balance unreadable - base risk used"}
+    factor = max(1.0, float(total_usd) / base)
+    out = {**conf, "risk_usd": round(float(conf["risk_usd"]) * factor, 2)}
+    if conf.get("daily_loss_usd") is not None:
+        out["daily_loss_usd"] = round(float(conf["daily_loss_usd"]) * factor, 2)
+    return out, {**info, "factor": round(factor, 4), "on": True, "risk_usd": out["risk_usd"],
+                 "daily_loss_usd": out.get("daily_loss_usd")}
+
+
 def loss_24h(book: Dict[str, Dict[str, Any]], now_ms: int) -> float:
     """$ lost by trades CLOSED in the last 24 hours (net of their wins; >= 0)."""
     pnl = sum(float(r["pnl_usd"]) for r in book.values() if r.get("pnl_usd") is not None
@@ -1280,6 +1306,18 @@ def real_io(*, status_fn: Callable[[str], Optional[str]], net: Optional[str] = N
             return ha.balance_view(a, self._state.get("withdrawable_usd"), sd["total"], sd["hold"],
                                    perps_used=self._state.get("total_margin_used_usd"),
                                    reserved=self._reserved())["free_usd"]
+
+        def total_usd(self):
+            """Total USDC (perps value + spot not on hold on a unified account), or None."""
+            a = self._state.get("account_value_usd")
+            try:
+                sd = ha.spot_usdc_detail(env=ENV)
+            except Exception:                            # noqa: BLE001
+                return None
+            if a is None and sd["total"] is None:
+                return None
+            return ha.balance_view(a, self._state.get("withdrawable_usd"), sd["total"], sd["hold"],
+                                   perps_used=self._state.get("total_margin_used_usd"))["total_usd"]
 
         def _reserved(self):
             """Margin our resting ENTRY orders hold (notional / leverage), plus what

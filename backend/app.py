@@ -7565,6 +7565,12 @@ def _hl_1d_pass_run(now_ms, b, book) -> dict:
             tc = _h1.test_cap(book) if g["mode"] == "test" else {"cap": None, "used_by": None}
             cap = tc["cap"]
             since = _book_resumed_ms(b)
+            io = _h1.real_io(status_fn=_hl_1d_status_fn(), net=net)
+            try:
+                total = io.total_usd()
+            except Exception:
+                total = None
+            conf, scale = _h1.risk_scale(conf, total, net)
             block = _h1.new_trades_block(book, now_ms, net=net, paused=_book_paused(b), conf=conf, drift_since=since)
             if block:
                 cap = 0                                  # paused / daily loss stop / drift: follow, open nothing
@@ -7579,8 +7585,8 @@ def _hl_1d_pass_run(now_ms, b, book) -> dict:
                             f"ON again from the dashboard to resume (the count then restarts).")
                 except Exception:
                     pass
-            res = _h1.step(book, picks, io=_h1.real_io(status_fn=_hl_1d_status_fn(), net=net), now_ms=now_ms,
-                           conf=conf, max_new=cap)
+            res = _h1.step(book, picks, io=io, now_ms=now_ms, conf=conf, max_new=cap)
+            res["risk_scale"] = scale
             try:
                 import kv as _kv
                 _kv.set_value(b["kv"], json.dumps(_h1.trim(book)), ttl_seconds=HL1D_TTL)
@@ -7644,6 +7650,7 @@ def _hl_1d_pass_run(now_ms, b, book) -> dict:
                 "picks_today": [f"{p.get('symbol')} {p.get('direction')}" for p in picks],
                 "placed": len(res["placed"]), "skipped": res["skipped"], "errors": res["errors"],
                 "blocked": block, "mode": g["mode"], "test_used_by": tc["used_by"],
+                "risk_scale": res.get("risk_scale"),
                 "manager": {"actions": mng.get("actions"), "reason": mng.get("reason")}}
         try:
             import kv as _kv
