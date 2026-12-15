@@ -177,7 +177,10 @@ def entry_status(resp: Any) -> Dict[str, Any]:
         f = st["filled"]
         return {"state": "filled", "oid": f.get("oid"), "avg_px": _num(f.get("avgPx"))}
     err = st.get("error") if isinstance(st, dict) else st
-    return {"state": "error", "error": str(err)[:200]}
+    # "explicit": the exchange itself said no (a status with an error string) -
+    # the only case in which the order certainly does not exist
+    return {"state": "error", "error": str(err)[:200],
+            "explicit": isinstance(st, dict) and isinstance(st.get("error"), str) and bool(st["error"].strip())}
 
 
 def send_market_close(coin: str, cloid_str: str, env: Optional[str] = None) -> Any:

@@ -1,0 +1,400 @@
+"""P0 regression tests (Dec 15 2026): 1D book <-> Hyperliquid discrepancies,
+duplicate entries, stop coverage, unknown order outcomes and the safety guard.
+Deterministic; no network."""
+import os
+import sys
+
+import pytest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "backend"))
+sys.path.insert(0, os.path.dirname(__file__))
+
+import hl_1d as h                                                    # noqa: E402
+import hl_manage                                                     # noqa: E402
+import hl_reconcile as rc                                            # noqa: E402
+from test_hl_1d import CONF, FakeIO, pick                            # noqa: E402
+
+H = 3_600_000
+T0 = 1_765_000_000_000                                               # Dec 2025-ish, any fixed ms
+
+
+# ── exchange payload builders ───────────────────────────────────────────────
+def state(*pos):
+    return {"marginSummary": {"accountValue": "100", "totalMarginUsed": "91.4", "totalNtlPos": "450"},
+            "assetPositions": [{"position": {"coin": c, "szi": str(-s if d == "short" else s), "entryPx": "1",
+                                             "unrealizedPnl": "0.5", "marginUsed": "5"}} for c, s, d in pos]}
+
+
+def stop(coin, sz, px, oid, side="B", whole=False):
+    return {"coin": coin, "side": side, "sz": str(sz), "oid": oid, "isTrigger": True, "reduceOnly": True,
+            "triggerPx": str(px), "orderType": "Stop Market", "isPositionTpsl": whole, "limitPx": str(px)}
+
+
+def tp(coin, sz, px, oid, side="B", trigger=False):
+    return {"coin": coin, "side": side, "sz": str(sz), "oid": oid, "isTrigger": trigger, "reduceOnly": True,
+            "triggerPx": str(px), "limitPx": str(px), "orderType": "Take Profit Limit" if trigger else "Limit"}
+
+
+def fill(coin, sz, oid, t, d="Open Short"):
+    return {"coin": coin, "sz": str(sz), "oid": oid, "time": t, "dir": d}
+
+
+def hist(oid, cloid):
+    return {"order": {"oid": oid, "cloid": cloid}, "status": "filled"}
+
+
+def rec(coin, size, sid="s1", d="SHORT", tps=(0.9, 0.8, 0.7), dec=0, state_="open", cloid="0xabc", oid=1):
+    return {"signal_id": sid, "symbol": coin, "coin": coin, "direction": d, "state": state_, "size": size,
+            "sz_decimals": dec, "tps": list(tps), "entry": 1.0, "sl": 1.1, "cloid": cloid, "oid": oid,
+            "placed_ms": T0, "filled_ms": T0 + 1000}
+
+
+def row(rep, coin):
+    return next(r for r in rep["rows"] if r["coin"] == coin)
+
+
+# ── the three discrepancies seen on Dec 15 ──────────────────────────────────
+def test_mainnet_ada_188_vs_376_is_a_duplicate_entry_with_one_client_id():
+    book = {"s1": rec("ADA", 188, tps=(0.6, 0.55, 0.5))}
+    orders = [stop("ADA", 188, 0.75, 11), stop("ADA", 188, 0.75, 12),        # each bracket's own stop
+              tp("ADA", 188, 0.5, 21, trigger=True), tp("ADA", 188, 0.5, 22, trigger=True)]
+    fills = [fill("ADA", 188, 1, T0 + 500), fill("ADA", 188, 2, T0 + 40_000)]
+    rep = rc.reconcile("mainnet", book, state(("ADA", 376, "short")), orders, fills, {"ADA": "0.66"},
+                       [hist(1, "0xabc"), hist(2, "0xabc")], now_ms=T0 + H)
+    r = row(rep, "ADA")
+    assert r["severity"] == "HIGH" and r["actual_size"] == 376 and r["recorded_size"] == 188
+    assert r["unexplained_diff"] == 188 and r["entry_fills"] == 376
+    assert r["duplicate_entry"]["same_cloid"] == ["0xabc"]
+    assert any("SAME client order id" in i for i in r["issues"])
+    assert r["stops"]["cover"] == 1.0                                       # 2 x 188 covers 376: protected
+    assert any(x["px"] == 0.5 and not x["legit"] for x in r["tps"]["repeated"])  # repeated final TP
+
+
+def test_mainnet_bnb_0064_vs_0128():
+    book = {"s1": rec("BNB", 0.064, dec=3, tps=(880, 850, 820))}
+    orders = [stop("BNB", 0.064, 960, 11), stop("BNB", 0.064, 960, 12),
+              tp("BNB", 0.064, 820, 21, trigger=True), tp("BNB", 0.064, 820, 22, trigger=True)]
+    fills = [fill("BNB", 0.064, 1, T0 + 500), fill("BNB", 0.064, 2, T0 + 900)]
+    rep = rc.reconcile("mainnet", book, state(("BNB", 0.128, "short")), orders, fills, {"BNB": "900"},
+                       [hist(1, "0xabc"), hist(2, "0xabc")])
+    r = row(rep, "BNB")
+    assert r["severity"] == "HIGH" and r["unexplained_diff"] == pytest.approx(0.064)
+    assert r["stops"]["cover"] == 1.0
+
+
+def test_testnet_gram_174_vs_834_with_twenty_take_profits():
+    book = {"s1": rec("GRAM", 174, tps=(0.9, 0.8, 0.7))}
+    orders = [stop("GRAM", 834, 1.2, 1, whole=False)]
+    orders += [tp("GRAM", 58, 0.9, 100 + k) for k in range(10)] + [tp("GRAM", 58, 0.8, 200 + k) for k in range(10)]
+    fills = [fill("GRAM", s, k, T0 + k * 1000) for k, s in enumerate((174, 174, 174, 174, 138))]
+    rep = rc.reconcile("testnet", book, state(("GRAM", 834, "short")), orders, fills, {"GRAM": "1.0"})
+    r = row(rep, "GRAM")
+    assert r["severity"] == "HIGH" and round(r["actual_size"] / r["recorded_size"], 2) == 4.79
+    assert r["tps"]["n"] == 20 and r["tps"]["prices"] == 2 and len(r["tps"]["suspect_repeats"]) == 2
+    assert r["tps"]["over"] is True                                         # 20 x 58 = 1160 > 834
+    assert any("duplicate entry: 5 entry orders" in i for i in r["issues"])
+    assert rep["account"]["margin_used_pct"] == 91.4
+
+
+# ── protection ──────────────────────────────────────────────────────────────
+def test_partially_protected_position_is_critical():
+    book = {"s1": rec("ADA", 188)}
+    rep = rc.reconcile("mainnet", book, state(("ADA", 376, "short")), [stop("ADA", 188, 0.75, 11)], [], {"ADA": "0.66"})
+    r = row(rep, "ADA")
+    assert r["severity"] == "CRITICAL" and r["stops"]["cover"] == 0.5
+    assert any("cover only 50.0%" in i for i in r["issues"])
+
+
+def test_no_stop_is_critical_and_a_position_wide_stop_covers_everything():
+    book = {"s1": rec("ADA", 188)}
+    rep = rc.reconcile("mainnet", book, state(("ADA", 188, "short")), [], [], {"ADA": "0.66"})
+    assert row(rep, "ADA")["severity"] == "CRITICAL"
+    rep = rc.reconcile("mainnet", book, state(("ADA", 188, "short")), [stop("ADA", 0, 0.75, 9, whole=True)], [],
+                       {"ADA": "0.66"})
+    assert row(rep, "ADA")["stops"]["cover"] == 1.0 and row(rep, "ADA")["severity"] == "OK"
+
+
+def test_wrong_side_stop_is_not_counted():
+    book = {"s1": rec("ADA", 188)}
+    rep = rc.reconcile("mainnet", book, state(("ADA", 188, "short")), [stop("ADA", 188, 0.75, 9, side="A")], [],
+                       {"ADA": "0.66"})
+    r = row(rep, "ADA")
+    assert r["stops"]["valid_n"] == 0 and r["severity"] == "CRITICAL"
+
+
+def test_legitimate_same_price_targets_are_not_flagged():
+    book = {"s1": rec("SOL", 3, tps=(90, 80, 80))}                           # TP2 == TP3 in the plan
+    orders = [stop("SOL", 3, 110, 1), tp("SOL", 1, 90, 2), tp("SOL", 1, 80, 3), tp("SOL", 1, 80, 4, trigger=True)]
+    rep = rc.reconcile("mainnet", book, state(("SOL", 3, "short")), orders, [fill("SOL", 3, 1, T0 + 1)], {"SOL": "100"})
+    r = row(rep, "SOL")
+    assert r["tps"]["repeated"] and not r["tps"]["suspect_repeats"] and r["severity"] == "OK"
+
+
+# ── fills: partial entries, partial targets, manual changes ─────────────────
+def test_partial_entry_fill_is_not_a_discrepancy():
+    book = {"s1": rec("SOL", 3, state_="pending")}
+    rep = rc.reconcile("mainnet", book, state(("SOL", 1.2, "short")), [stop("SOL", 3, 110, 1)],
+                       [fill("SOL", 1.2, 1, T0 + 1)], {"SOL": "100"})
+    r = row(rep, "SOL")
+    assert r["expected_size"] == 1.2 and r["unexplained_diff"] == 0 and r["severity"] == "OK"
+
+
+def test_partial_take_profit_fill_reduces_the_expected_size():
+    book = {"s1": rec("SOL", 3)}
+    fills = [fill("SOL", 3, 1, T0 + 1), fill("SOL", 1, 7, T0 + H, d="Close Short")]
+    rep = rc.reconcile("mainnet", book, state(("SOL", 2, "short")), [stop("SOL", 2, 100, 1)], fills, {"SOL": "95"})
+    r = row(rep, "SOL")
+    assert r["reductions"] == 1 and r["expected_size"] == 2 and r["severity"] == "OK"
+
+
+def test_manual_add_is_reported_not_acted_on():
+    book = {"s1": rec("SOL", 3)}
+    fills = [fill("SOL", 3, 1, T0 + 1), fill("SOL", 2, 99, T0 + H)]          # someone added 2 by hand
+    rep = rc.reconcile("mainnet", book, state(("SOL", 5, "short")), [stop("SOL", 5, 110, 1)], fills, {"SOL": "100"})
+    r = row(rep, "SOL")
+    assert r["severity"] == "HIGH" and r["unexplained_diff"] == 2
+    assert "client ids unknown" in " ".join(r["issues"])
+
+
+def test_position_without_record_and_orphan_orders():
+    rep = rc.reconcile("mainnet", {}, state(("XRP", 10, "short")), [stop("XRP", 10, 3, 1), stop("DOT", 5, 9, 2)],
+                       [], {"XRP": "2"})
+    assert row(rep, "XRP")["severity"] == "HIGH"
+    assert rep["orphan_orders"] == [{"coin": "DOT", "oids": [2]}]
+
+
+# ── missing data is UNKNOWN, never "flat" ───────────────────────────────────
+def test_missing_exchange_data_is_unknown_not_empty():
+    book = {"s1": rec("ADA", 188)}
+    rep = rc.reconcile("mainnet", book, None, None, None, None)
+    assert rep["severity"] == "UNKNOWN" and "positions" in rep["unavailable"] and not rep["verified"]
+    r = row(rep, "ADA")
+    assert r["actual_size"] is None and r["unexplained_diff"] is None        # not "0 / closed"
+    rep = rc.reconcile("mainnet", book, state(("ADA", 188, "short")), None, [], {"ADA": "0.66"})
+    assert row(rep, "ADA")["severity"] == "UNKNOWN" and row(rep, "ADA")["stops"] is None
+    assert not rc.state_valid({"assetPositions": []}) and not rc.state_valid(None)
+
+
+def test_repeated_reconciliation_is_pure():
+    book = {"s1": rec("ADA", 188)}
+    args = ("mainnet", book, state(("ADA", 376, "short")), [stop("ADA", 376, 0.75, 1)], [], {"ADA": "0.66"})
+    import copy
+    snap = copy.deepcopy(book)
+    a, b = rc.reconcile(*args), rc.reconcile(*args)
+    assert a == b and book == snap
+
+
+# ── pre-entry gate ──────────────────────────────────────────────────────────
+def test_entry_gate_results():
+    book = {"s1": rec("ADA", 188)}
+    pos = {"ADA": {"size": 376}}
+    assert rc.entry_gate(book, False, pos, 100)["result"] == "UNKNOWN"
+    assert rc.entry_gate(book, True, pos, None)["result"] == "UNKNOWN"
+    assert rc.entry_gate(book, True, {"ADA": {"size": 188}}, 100, mid_ok=False)["result"] == "UNKNOWN"
+    assert rc.entry_gate(book, True, pos, 100)["result"] == "BLOCK"
+    assert rc.entry_gate(book, True, {"ADA": {"size": 188}}, 100)["result"] == "PASS"
+    assert rc.entry_gate(book, True, {"ADA": {"size": 188}, "XRP": {"size": 1}}, 100)["result"] == "WARNING"
+
+
+# ── the guarded pass ────────────────────────────────────────────────────────
+class Claims:
+    """A shared fake KV for claims: one per account, like the real key."""
+    def __init__(self, fail=False):
+        self.taken, self.fail = set(), fail
+
+    def claim(self, key):
+        if self.fail:
+            raise RuntimeError("KV down")
+        if key in self.taken:
+            return False
+        self.taken.add(key)
+        return True
+
+
+class GIO(FakeIO):
+    def __init__(self, claims=None, place_exc=None, place_res=None, state_ok=True, flat=True, acct="0xA", **kw):
+        super().__init__(**kw)
+        self.claims = claims or Claims()
+        self.place_exc, self.place_res = place_exc, place_res
+        self._ok, self._flat, self.acct = state_ok, flat, acct
+        self.released = []
+
+    def state_ok(self):
+        return self._ok
+
+    def confirm_flat(self, coin):
+        return self._flat
+
+    def claim_strict(self, sid):
+        return self.claims.claim(f"{self.acct}:{sid}")
+
+    def release(self, sid):
+        self.released.append(sid)
+        self.claims.taken.discard(f"{self.acct}:{sid}")
+
+    def place(self, *a):
+        self.calls.append(("place",) + a[:5])
+        if self.place_exc:
+            raise self.place_exc
+        return self.place_res or {"state": "resting", "oid": 7}
+
+
+@pytest.fixture
+def guard(monkeypatch):
+    monkeypatch.setenv("HL_1D_SAFETY_GUARD", "1")
+
+
+def places(io):
+    return sum(1 for c in io.calls if c[0] == "place")
+
+
+def test_guard_is_off_by_default(monkeypatch):
+    monkeypatch.delenv("HL_1D_SAFETY_GUARD", raising=False)
+    assert not h.safety_guard_on()
+
+
+def test_unverified_account_read_changes_nothing(guard):
+    book = {"s1": {**rec("SOL", 2.0, d="LONG"), "sz_decimals": 2}}
+    io = GIO(positions=[], state_ok=False, mids={"SOL": 100.0})              # API answered nonsense
+    out = h.step(book, [pick(sid="s2")], io=io, now_ms=T0 + H, conf=CONF)
+    assert out["blocked_by"] == "STATE_UNKNOWN" and book["s1"]["state"] == "open" and not io.calls
+
+
+def test_missing_position_not_confirmed_flat_keeps_the_trade_and_its_stop(guard):
+    book = {"s1": {**rec("SOL", 2.0, d="LONG"), "sz_decimals": 2}}
+    io = GIO(positions=[], flat=False, mids={"SOL": 100.0})
+    h.step(book, [], io=io, now_ms=T0 + H, conf=CONF)
+    assert book["s1"]["state"] == "open" and ("cancel_exits", "SOL") not in io.calls
+    io = GIO(positions=[], flat=True, mids={"SOL": 100.0})                    # really flat: closes as before
+    h.step(book, [], io=io, now_ms=T0 + H, conf=CONF)
+    assert book["s1"]["state"] == "closed" and ("cancel_exits", "SOL") in io.calls
+
+
+def test_accepted_but_timed_out_entry_is_never_resent(guard):
+    claims, book = Claims(), {}
+    io = GIO(claims=claims, place_exc=TimeoutError(), mids={"SOL": 100.5})
+    out = h.step(book, [pick()], io=io, now_ms=T0, conf=CONF)
+    assert places(io) == 1 and not io.released and book["s1"]["outcome_unknown"] and out["unknown"] == ["SOL"]
+    # next pass: the exchange shows the order FILLED under our client id -> adopted, not re-sent
+    io2 = GIO(claims=claims, mids={"SOL": 100.5}, orders={"s1:open": {"known": True, "status": "filled", "oid": 55}},
+              positions=[{"coin": "SOL", "side": "long", "size": 2.0, "entry_px": 100}])
+    h.step(book, [pick()], io=io2, now_ms=T0 + 60_000, conf=CONF)
+    assert places(io2) == 0 and book["s1"]["state"] == "open" and book["s1"]["oid"] == 55
+
+
+def test_unknown_entry_that_never_reached_the_exchange_is_cancelled_not_resent(guard):
+    claims, book = Claims(), {}
+    h.step(book, [pick()], io=GIO(claims=claims, place_res={"state": "error", "error": "502"}, mids={"SOL": 100.5}),
+           now_ms=T0, conf=CONF)
+    assert book["s1"]["outcome_unknown"]
+    io = GIO(claims=claims, mids={"SOL": 100.5}, orders={"s1:open": {"known": False}})
+    h.step(book, [pick()], io=io, now_ms=T0 + 5 * 60_000, conf=CONF)
+    assert book["s1"]["state"] == "pending"                                  # within the grace: wait
+    h.step(book, [pick()], io=io, now_ms=T0 + 11 * 60_000, conf=CONF)
+    assert book["s1"]["state"] == "cancelled" and places(io) == 0
+
+
+def test_explicit_rejection_releases_the_claim_for_a_retry(guard):
+    claims = Claims()
+    io = GIO(claims=claims, place_res={"state": "error", "error": "Insufficient margin", "explicit": True},
+             mids={"SOL": 100.5})
+    h.step({}, [pick()], io=io, now_ms=T0, conf=CONF)
+    assert io.released == ["s1"]
+
+
+def test_kv_unavailable_blocks_the_entry(guard):
+    io = GIO(claims=Claims(fail=True), mids={"SOL": 100.5})
+    out = h.step({}, [pick()], io=io, now_ms=T0, conf=CONF)
+    assert places(io) == 0 and out["skipped"]["SOL"] == "CLAIM_UNAVAILABLE"
+
+
+def test_successful_order_then_failed_book_save_does_not_double_enter(guard):
+    claims = Claims()
+    io = GIO(claims=claims, mids={"SOL": 100.5})
+    h.step({}, [pick()], io=io, now_ms=T0, conf=CONF)                         # the book save is then LOST
+    io2 = GIO(claims=claims, mids={"SOL": 100.5}, orders={"s1:open": {"known": True, "status": "open", "oid": 7}})
+    out = h.step({}, [pick()], io=io2, now_ms=T0 + 60_000, conf=CONF)
+    assert places(io) + places(io2) == 1 and out.get("adopted") == ["SOL"]
+
+
+def test_concurrent_or_lock_expired_passes_enter_once(guard):
+    claims = Claims()                                                         # two runs, each with its own book copy
+    a, b = GIO(claims=claims, mids={"SOL": 100.5}), GIO(claims=claims, mids={"SOL": 100.5})
+    h.step({}, [pick()], io=a, now_ms=T0, conf=CONF)
+    out = h.step({}, [pick()], io=b, now_ms=T0, conf=CONF)
+    assert places(a) + places(b) == 1 and out["skipped"]["SOL"] == "ALREADY_PLACED"
+
+
+def test_cross_account_claims_are_isolated(guard):
+    claims = Claims()
+    a, b = GIO(claims=claims, acct="0xA", mids={"SOL": 100.5}), GIO(claims=claims, acct="0xB", mids={"SOL": 100.5})
+    h.step({}, [pick()], io=a, now_ms=T0, conf=CONF)
+    h.step({}, [pick()], io=b, now_ms=T0, conf=CONF)
+    assert places(a) == 1 and places(b) == 1                                 # each account places its own
+
+
+def test_gate_blocks_new_entries_but_still_manages_open_trades(guard):
+    old = T0 - 8 * 24 * H
+    book = {"s0": {**rec("ADA", 188), "placed_ms": T0 - H, "filled_ms": T0 - H},
+            "s9": {**rec("BNB", 0.064, sid="s9", dec=3), "placed_ms": old, "filled_ms": old}}
+    io = GIO(positions=[{"coin": "ADA", "side": "short", "size": 376, "entry_px": 1},
+                        {"coin": "BNB", "side": "short", "size": 0.064, "entry_px": 900}],
+             mids={"SOL": 100.5, "ADA": 0.9, "BNB": 880})
+    out = h.step(book, [pick()], io=io, now_ms=T0, conf=CONF)
+    assert out["gate"]["result"] == "BLOCK" and out["skipped"]["SOL"] == "SAFETY_GATE_BLOCK" and places(io) == 0
+    assert ("close", "BNB") in io.calls and book["s9"]["state"] == "closed"  # the 7-day close still ran
+
+
+def test_stale_prices_and_unknown_margin_block_entries(guard):
+    io = GIO(mids={"SOL": 100.5}, free=None)
+    out = h.step({}, [pick()], io=io, now_ms=T0, conf=CONF)
+    assert out["gate"]["result"] == "UNKNOWN" and places(io) == 0
+
+
+def test_repeated_guarded_passes_produce_no_duplicate_actions(guard):
+    claims, book = Claims(), {}
+    for k in range(3):
+        io = GIO(claims=claims, mids={"SOL": 100.5},
+                 orders={"s1:open": {"known": True, "status": "open", "oid": 7}} if k else {})
+        h.step(book, [pick()], io=io, now_ms=T0 + k * 60_000, conf=CONF)
+        assert places(io) == (1 if k == 0 else 0)
+
+
+# ── kSHIB: the record keeps Hyperliquid's case, positions are upper-cased ───
+class KIO(FakeIO):
+    def table(self):
+        return {"kSHIB": {"sz_decimals": 0, "max_leverage": 10}}
+
+
+def test_k_coin_open_trade_is_not_closed_and_keeps_its_stop(monkeypatch):
+    monkeypatch.delenv("HL_1D_SAFETY_GUARD", raising=False)                  # a plain bug fix: no switch
+    book = {"s1": {**rec("kSHIB", 1000, d="LONG", tps=(1.05, 1.1, 1.15)), "symbol": "SHIB"}}
+    io = KIO(positions=[{"coin": "kSHIB", "side": "long", "size": 1000, "entry_px": 1}], mids={"kSHIB": 1.0})
+    h.step(book, [], io=io, now_ms=T0 + H, conf=CONF)
+    assert book["s1"]["state"] == "open" and ("cancel_exits", "kSHIB") not in io.calls
+
+
+def test_k_coin_with_a_position_is_busy():
+    book = {}
+    io = KIO(positions=[{"coin": "kSHIB", "side": "long", "size": 1000, "entry_px": 1}], mids={"kSHIB": 1.0})
+    io.resolve = staticmethod(lambda sym, table: None)                     # SHIB resolves only as kSHIB
+    out = h.step(book, [pick(sym="SHIB", entry=0.001, sl=0.0009, tps=(0.0011, 0.0012, 0.0013))], io=io,
+                 now_ms=T0, conf=CONF)
+    assert out["skipped"].get("SHIB") == "COIN_BUSY" and not any(c[0] == "place" for c in io.calls)
+
+
+# ── emergency protection does not depend on the 1D pass ─────────────────────
+def test_manager_still_protects_an_unprotected_position_whatever_the_pass_did():
+    pos = [{"coin": "ADA", "side": "short", "size": 376, "entry_px": 0.7}]
+    acts = hl_manage.plan(pos, [], {"ADA": "0.66"}, {"ADA": {"sz_decimals": 0}}, [], trigger="tp1",
+                          now_ms=T0 + 10 * 60_000, unprotected_since={"ADA": T0})
+    assert any(a["action"] == "protect" and a["size"] == 376 for a in acts)
+
+
+def test_explicit_flag_only_for_an_exchange_rejection():
+    import hl_exchange as he
+    rej = he.entry_status({"status": "ok", "response": {"data": {"statuses": [{"error": "Insufficient margin"}]}}})
+    assert rej["state"] == "error" and rej["explicit"] is True
+    for resp in ({"status": "err", "response": "timeout"}, None, {"status": "ok", "response": {}}):
+        st = he.entry_status(resp)
+        assert st["state"] == "error" and not st.get("explicit")
