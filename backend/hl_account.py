@@ -432,6 +432,7 @@ def positions_detail(address: Optional[str] = None, *, env: Optional[str] = None
         "account_value_usd": state["account_value_usd"],
         "total_notional_usd": state["total_notional_usd"],
         "withdrawable_usd": state["withdrawable_usd"],
+        "total_margin_used_usd": state["total_margin_used_usd"],
         "unrealized_pnl_usd": round(sum(p.get("unrealized_pnl_usd") or 0
                                         for p in state["open_positions"]), 2),
         "positions": enrich_positions(state, orders, mids),
@@ -624,7 +625,8 @@ def scalp_testnet_free_usd(state: Dict[str, Any]) -> Optional[float]:
 
 
 def balance_view(perps_value: Optional[float], perps_free: Optional[float],
-                 spot_total: Optional[float], spot_hold: Optional[float]) -> Dict[str, Any]:
+                 spot_total: Optional[float], spot_hold: Optional[float],
+                 perps_used: Optional[float] = None, reserved: float = 0.0) -> Dict[str, Any]:
     """One honest picture of the money. On a UNIFIED account (Hyperliquid shows
     ONE USDC balance) the spot USDC is the whole balance and the perps account
     value is only the part tied up by orders / positions - so it shows up as
@@ -632,6 +634,14 @@ def balance_view(perps_value: Optional[float], perps_free: Optional[float],
     perps and spot are different money and add up. Pure."""
     pv, pf = perps_value or 0.0, perps_free or 0.0
     st, sh = spot_total or 0.0, spot_hold or 0.0
+    if sh > 0.005 and perps_used is not None:
+        # UNIFIED, with the perps margin known (Dec 16 2026): the spot "hold" is the
+        # money backing the perps side (= the perps account value), not margin in
+        # use. In use = the positions' margin + what resting entry orders reserve.
+        total = pv + max(0.0, st - sh)
+        in_use = max(0.0, perps_used) + max(0.0, reserved or 0.0)
+        return {"unified": True, "total_usd": round(total, 2), "in_use_usd": round(in_use, 2),
+                "free_usd": round(max(0.0, total - in_use), 2)}
     if sh > 0.005 or (pv <= 0.005 and st > 0):
         return {"unified": sh > 0.005, "total_usd": round(st, 2), "in_use_usd": round(sh, 2),
                 "free_usd": round(max(0.0, st - sh), 2)}

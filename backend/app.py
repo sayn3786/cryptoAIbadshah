@@ -7955,7 +7955,8 @@ def api_hl_1d_live():
                 sd = _ha.spot_usdc_detail(env=net)
             except Exception:
                 sd = {"total": None, "hold": 0.0}
-        bal = _ha.balance_view(d.get("account_value_usd"), d.get("withdrawable_usd"), sd["total"], sd["hold"])
+        bal = _ha.balance_view(d.get("account_value_usd"), d.get("withdrawable_usd"), sd["total"], sd["hold"],
+                               perps_used=d.get("total_margin_used_usd"))
         return jsonify({**d, "spot_usdc": sd["total"], "spot_hold": sd["hold"], "balance": bal, "network": net})
     except Exception:
         app.logger.exception("hl 1d live read failed")
@@ -8210,7 +8211,8 @@ def api_hl_1d_check():
             except Exception:
                 sd = {"total": None, "hold": 0.0}
             perps, spot = st.get("account_value_usd"), sd["total"]
-            bal = _ha.balance_view(perps, st.get("withdrawable_usd"), spot, sd["hold"])
+            bal = _ha.balance_view(perps, st.get("withdrawable_usd"), spot, sd["hold"],
+                                   perps_used=st.get("total_margin_used_usd"))
             out["balance"] = {"perps_usd": perps, "spot_usdc": spot, **bal}
             check("Account has USDC", bal["total_usd"] > 0,
                   f"total ${bal['total_usd']:,.2f} · in orders / positions ${bal['in_use_usd']:,.2f} · "
