@@ -25,10 +25,15 @@
     .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 14px; margin: 12px 0; }
     .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
     .kpi b { display: block; font-size: 18px; font-family: var(--mono); }
-    .scroll { overflow-x: auto; }
+    /* the table scrolls inside its own box, so the left/right bar is always on screen;
+       the header row and the coin column stay put while scrolling */
+    .scroll { overflow: auto; max-height: 72vh; padding: 0; }
+    .scroll thead th { position: sticky; top: 0; background: var(--card); z-index: 2; }
+    .scroll .stick { position: sticky; left: 0; background: var(--card); z-index: 1; }
+    .scroll thead th.stick { z-index: 3; }
     table { border-collapse: collapse; width: 100%; font-size: 13px; }
     th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--border); vertical-align: top; white-space: nowrap; }
-    td.wrapc { white-space: normal; min-width: 260px; }
+    td.wrapc { white-space: normal; min-width: 300px; max-width: 420px; }
     th { color: var(--muted2); font-weight: 600; }
     .mono { font-family: var(--mono); }
     .sev { font-weight: 700; padding: 2px 8px; border-radius: 6px; font-size: 12px; }
@@ -76,22 +81,22 @@
     if ((d.unavailable || []).length) h.push('<div class="card" style="border-color:var(--warn)">Unavailable: <b>' +
       esc(d.unavailable.join(", ")) + "</b> — anything depending on it is marked UNKNOWN.</div>");
     var rows = d.rows || [];
-    h.push('<div class="card scroll"><table><thead><tr><th>Severity</th><th>Coin</th><th>Dir</th><th>Recorded</th>' +
-      "<th>Entry fills</th><th>Reductions</th><th>Expected</th><th>Actual</th><th>Unexplained</th>" +
-      "<th>Stop cover</th><th>Stops</th><th>TPs</th><th>Entry orders</th><th>Issues</th></tr></thead><tbody>" +
+    h.push('<div class="card scroll"><table><thead><tr><th class="stick">Coin</th><th>Severity</th><th>Dir</th><th>Issues</th><th>Stop cover</th>' +
+      "<th>Recorded</th><th>Entry fills</th><th>Reductions</th><th>Expected</th><th>Actual</th><th>Unexplained</th>" +
+      "<th>Stops</th><th>TPs</th><th>Entry orders</th></tr></thead><tbody>" +
       rows.map(function (r) {
         var s = r.stops || {}, t = r.tps || {};
-        return "<tr><td>" + sev(r.severity) + "</td><td><b>" + esc(r.coin) + "</b></td><td>" + esc(r.direction) +
+        return '<tr><td class="stick"><b>' + esc(r.coin) + "</b></td><td>" + sev(r.severity) + "</td><td>" + esc(r.direction) +
+          '</td><td class="wrapc"><ul>' + (r.issues || []).map(function (x) { return "<li>" + esc(x) + "</li>"; }).join("") +
+          (r.notes || []).map(function (x) { return '<li class="muted">' + esc(x) + "</li>"; }).join("") +
+          ((r.issues || []).length || (r.notes || []).length ? "" : '<li class="muted">none</li>') +
+          '</ul></td><td class="mono">' + (r.stops ? pct(s.cover) + (s.position_wide ? " (position-wide)" : "") : "UNKNOWN") +
           '</td><td class="mono">' + n(r.recorded_size) + '</td><td class="mono">' + n(r.entry_fills) +
           '</td><td class="mono">' + n(r.reductions) + '</td><td class="mono">' + n(r.expected_size) +
           '</td><td class="mono">' + n(r.actual_size) + '</td><td class="mono">' + n(r.unexplained_diff) +
-          '</td><td class="mono">' + (r.stops ? pct(s.cover) + (s.position_wide ? " (position-wide)" : "") : "UNKNOWN") +
           '</td><td class="mono">' + (r.stops ? n(s.valid_n, 0) + "/" + n(s.n, 0) + " · qty " + n(s.qty) + " · @" + n(s.furthest_px) : "—") +
           '</td><td class="mono">' + (r.tps ? n(t.n, 0) + " at " + n(t.prices, 0) + " px · qty " + n(t.qty) : "—") +
-          '</td><td class="mono">' + (r.entry_orders ? r.entry_orders.length : "—") +
-          '</td><td class="wrapc"><ul>' + (r.issues || []).map(function (x) { return "<li>" + esc(x) + "</li>"; }).join("") +
-          (r.notes || []).map(function (x) { return '<li class="muted">' + esc(x) + "</li>"; }).join("") +
-          "</ul></td></tr>";
+          '</td><td class="mono">' + (r.entry_orders ? r.entry_orders.length : "—") + "</td></tr>";
       }).join("") + "</tbody></table></div>");
     if ((d.orphan_orders || []).length) h.push('<div class="card">Orphan reduce-only orders (no position, no resting entry): ' +
       d.orphan_orders.map(function (o) { return esc(o.coin) + " (" + o.oids.length + ")"; }).join(", ") + "</div>");
