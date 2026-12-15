@@ -407,8 +407,8 @@ def test_unified_account_margin_uses_the_whole_balance():
     rep = rc.reconcile("mainnet", {"s1": rec("ADA", 188)}, st, [stop("ADA", 188, 0.75, 1)], [], {"ADA": "0.66"},
                        spot={"total": 300.0, "hold": 88.82})
     a = rep["account"]
-    assert a["unified"] is True and a["balance_usd"] == 300.0 and a["free_usd"] == 211.18
-    assert a["margin_used_pct"] == 29.6 and a["margin_basis"].startswith("whole balance")
+    assert a["unified"] is True and a["balance_usd"] == 300.0 and a["in_use_usd"] == 91.5 and a["free_usd"] == 208.5
+    assert a["margin_used_pct"] == 30.5 and a["margin_basis"].startswith("perps value + free spot")
     rep = rc.reconcile("mainnet", {"s1": rec("ADA", 188)}, st, [stop("ADA", 188, 0.75, 1)], [], {"ADA": "0.66"})
     assert rep["account"]["margin_basis"] == "perps account only" and rep["account"]["margin_used_pct"] == 103.0
 
@@ -476,3 +476,9 @@ def test_after_the_cut_history_is_a_resolved_note_and_raw_margin_is_shown():
     rep = rc.reconcile("testnet", book, state(("GRAM", 834, "short")), [stop("GRAM", 1217, 0.78, 1)], fills[:4],
                        {"GRAM": "0.7"}, [hist(k, "0xabc") for k in range(4)])
     assert row(rep, "GRAM")["severity"] == "HIGH"
+
+
+def test_margin_view_matches_testnet_dec16():
+    m = rc.margin_view(964.33, 187.72, {"total": 1154.88, "hold": 961.23})
+    assert m == {"unified": True, "total_usd": 1157.98, "in_use_usd": 187.72, "free_usd": 970.26}
+    assert rc.margin_view(100.0, 20.0, {"total": 50.0, "hold": 0.0})["free_usd"] == 130.0   # separate balances
