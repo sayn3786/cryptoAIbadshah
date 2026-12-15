@@ -49,6 +49,7 @@ from __future__ import annotations
 import json
 import os
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal, InvalidOperation
 from typing import Any, Callable, Dict, List, Optional
 
 import size_cap
@@ -734,12 +735,55 @@ def _add_tps(r: Dict[str, Any], io: Any, table: Dict[str, Any], out: Dict[str, A
 TP1W_TRIES = 3
 
 
+def _tp1_order_outcome(resp, *, stop, requested):
+    """Classify one order response without confusing acknowledgement with execution."""
+    if not isinstance(resp, dict) or resp.get("status") != "ok":
+        return "unknown", None
+    envelope = resp.get("response")
+    if not isinstance(envelope, dict) or envelope.get("type") != "order":
+        return "unknown", None
+    data = envelope.get("data")
+    statuses = data.get("statuses") if isinstance(data, dict) else None
+    if not isinstance(statuses, list) or len(statuses) != 1 or not isinstance(statuses[0], dict):
+        return "unknown", None
+    status = statuses[0]
+    if set(status) == {"error"} and isinstance(status["error"], str) and status["error"].strip():
+        return "rejected", status["error"]
+    if stop and set(status) == {"resting"} and isinstance(status["resting"], dict):
+        oid = status["resting"].get("oid")
+        if type(oid) is int and oid > 0:
+            return "stop_placed", oid
+    filled = status.get("filled")
+    if set(status) == {"filled"} and isinstance(filled, dict):
+        try:
+            size = Decimal(str(filled.get("totalSz")))
+            want = Decimal(str(requested))
+            if size.is_finite() and want.is_finite() and 0 < size <= want:
+                return ("filled" if size == want else "partial"), size
+        except (InvalidOperation, ValueError):
+            pass
+    return "unknown", None
+
+
 def _tp1_watch(r: Dict[str, Any], io: Any, positions: Dict[str, Any], now_ms: int,
                out: Dict[str, Any]) -> None:
     tps = r.get("tps") or []
-    if r.get("tp_split") != 1 or len(tps) < 2 or r.get("tp1w_ms") or int(r.get("tp1w_tries") or 0) >= TP1W_TRIES:
+    tries = int(r.get("tp1w_tries") or 0)
+    if (r.get("tp_split") != 1 or len(tps) < 2 or r.get("tp1w_ms")
+            or r.get("tp1w_state") == "unknown" or tries >= TP1W_TRIES):
         return
     coin = r["coin"]
+
+    def error(detail):
+        out["errors"].append({"coin": coin, "step": "tp1 watch", "error": str(detail)[:120]})
+
+    def unknown(detail, cloid=None):
+        r.update(tp1w_state="unknown", tp1w_cloid=cloid)
+        error(f"{detail}; reconcile before retry")
+
+    if tries and r.get("tp1w_state") != "rejected":
+        unknown("Prior attempt has no confirmed outcome")
+        return
     p = positions.get(str(coin).upper()) or {}
     live = _live_size(r, positions)
     mid = io.mid(coin)
@@ -749,32 +793,56 @@ def _tp1_watch(r: Dict[str, Any], io: Any, positions: Dict[str, Any], now_ms: in
     if sgn * (float(mid) - float(tps[0])) < 0:
         return                                           # TP1 not reached yet
     dec = int(r.get("sz_decimals") or 0)
-    r["tp1w_tries"] = int(r.get("tp1w_tries") or 0) + 1
     half = io.round_sz(live / 2, dec)
+    stop = not (half and half * float(mid) >= MIN_ORDER_USD)
+    requested = live if stop else half
+    if stop:
+        try:
+            be = float(p.get("entry_px") or r.get("fill_px") or r["entry"])
+        except (TypeError, ValueError):
+            be = float(r.get("fill_px") or r["entry"])
+        px = io.round_px(be, dec)
+
+    attempt = tries + 1
+    intent = f"tp1w:{attempt}"
+    cloid = io.cloid(r["signal_id"], intent)
+    # Persist the claim before the exchange call. If saving the book fails
+    # afterwards, this same attempt cannot place a second order on the next pass.
     try:
-        if half and half * float(mid) >= MIN_ORDER_USD:
-            how = "half"
-            ok, detail = io.accepted(io.reduce(coin, half, io.cloid(r["signal_id"], "tp1w")))
-            what = "closed half at market; the stop moves to entry"
-        else:
-            how = "stop"
-            try:
-                be = float(p.get("entry_px") or r.get("fill_px") or r["entry"])
-            except (TypeError, ValueError):
-                be = float(r.get("fill_px") or r["entry"])
-            px = io.round_px(be, dec)
-            ok, detail = io.accepted(io.be_stop(coin, r["direction"] != "LONG", live, px,
-                                                io.cloid(r["signal_id"], "tp1w")))
-            what = f"stop moved to entry ({_px(px)}); too small to take a part"
-    except Exception as exc:                             # noqa: BLE001
-        ok, detail = False, type(exc).__name__
-    if not ok:
-        out["errors"].append({"coin": coin, "step": "tp1 watch", "error": str(detail)[:120]})
+        fresh = io.claim_tp1_watch(r["signal_id"], intent)
+    except Exception as exc:
+        error(f"Attempt not sent: claim unavailable ({type(exc).__name__})")
         return
-    r.update(tp1w_ms=now_ms, tp1w=how)
+    if not fresh:
+        unknown("Previous attempt outcome unknown", cloid)
+        return
+    r.update(tp1w_tries=attempt, tp1w_cloid=cloid, tp1w_requested_sz=requested)
+    try:
+        resp = (io.be_stop(coin, r["direction"] != "LONG", requested, px, cloid) if stop
+                else io.reduce(coin, requested, cloid))
+        outcome, detail = _tp1_order_outcome(resp, stop=stop, requested=requested)
+    except Exception as exc:                             # noqa: BLE001
+        unknown(f"Exchange outcome unknown ({type(exc).__name__})", cloid)
+        return
+    if outcome == "unknown":
+        unknown("Exchange outcome unknown", cloid)
+        return
+    r["tp1w_state"] = outcome
+    if outcome == "rejected":
+        error(detail)
+        return
+    r.update(tp1w_ms=now_ms, tp1w="stop" if stop else ("partial" if outcome == "partial" else "half"))
+    if outcome == "stop_placed":
+        r["tp1w_stop_oid"] = detail
+        what = f"exchange confirmed a new stop at entry ({_px(px)}); removal of the previous stop is not confirmed"
+    else:
+        r["tp1w_filled_sz"] = str(detail)
+        order = "entry stop" if stop else "market reduction"
+        what = (f"{order} filled {detail:f} of {requested:g} {coin}"
+                + ("; no automatic top-up" if outcome == "partial" else "")
+                + ("; any separate stop move is not confirmed here" if not stop else ""))
     out.setdefault("tp1_watch", []).append(
-        f"{r.get('symbol') or coin} {r['direction']} reached TP1 ~{_px(mid)} (no TP1 order - the position "
-        f"was under Hyperliquid's $10 minimum to split): {what}.")
+        f"{r.get('symbol') or coin} {r['direction']} reached TP1 ~{_px(mid)} (no TP1 order): {what}.")
 
 
 LIVE_ORDER = ("open", "filled", "triggered")
@@ -1164,6 +1232,11 @@ def real_io(*, status_fn: Callable[[str], Optional[str]], net: Optional[str] = N
             first order is still OPEN, so an entry that filled at once could be
             sent twice (ADA / BNB doubled, Dec 9 2026)."""
             return hx.claim_order(self._claim_id(sid), "open1d", "")
+
+        def claim_tp1_watch(self, sid, intent):
+            import kv as _kv
+            key = hx.order_ledger_key(self._claim_id(sid), intent, "")
+            return _kv.claim_durable(key, ttl_seconds=120 * 86_400)
 
         def release(self, sid):
             try:

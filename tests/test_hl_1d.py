@@ -648,14 +648,36 @@ def test_reentry_gap_switch(monkeypatch):
     assert h.reentry_gap_h() == 48
 
 
+def _watch_response(status):
+    return {"status": "ok", "response": {"type": "order", "data": {"statuses": [status]}}}
+
+
 class WatchIO(FakeIO):
+    def __init__(self, *args, claimed=None, reduction=None, stop_order=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.claimed = set() if claimed is None else claimed
+        self.reduction = reduction
+        self.stop_order = stop_order
+        self.order_ids = []
+
+    def claim_tp1_watch(self, sid, intent):
+        item = sid, intent
+        if item in self.claimed:
+            return False
+        self.claimed.add(item)
+        return True
+
     def reduce(self, coin, size, cloid):
         self.calls.append(("reduce", coin, size))
-        return {"status": "ok"}
+        self.order_ids.append(cloid)
+        if isinstance(self.reduction, Exception):
+            raise self.reduction
+        return self.reduction if self.reduction is not None else _watch_response({"filled": {"totalSz": str(size)}})
 
     def be_stop(self, coin, exit_buy, size, px, cloid):
         self.calls.append(("be_stop", coin, exit_buy, size, px))
-        return {"status": "ok"}
+        self.order_ids.append(cloid)
+        return self.stop_order if self.stop_order is not None else _watch_response({"resting": {"oid": 7}})
 
 
 def _watch_book(size, split=1):
@@ -671,7 +693,8 @@ def test_tp1_watch_moves_the_stop_when_too_small_to_take_a_part():
     io = WatchIO(positions=_watch_pos(0.15), mids={"SOL": 105.5})
     out = h.step(book, [], io=io, now_ms=1 * H, conf=CONF)
     assert ("be_stop", "SOL", False, 0.15, 100.2) in io.calls and not any(c[0] == "reduce" for c in io.calls)
-    assert book["s1"]["tp1w"] == "stop" and "reached TP1" in out["tp1_watch"][0]
+    assert book["s1"]["tp1w"] == "stop" and book["s1"]["tp1w_stop_oid"] == 7
+    assert "confirmed a new stop" in out["tp1_watch"][0] and "previous stop is not confirmed" in out["tp1_watch"][0]
     n = len(io.calls)
     h.step(book, [], io=io, now_ms=2 * H, conf=CONF)                    # once per trade
     assert not any(c[0] in ("be_stop", "reduce") for c in io.calls[n:])
@@ -681,7 +704,9 @@ def test_tp1_watch_closes_half_when_the_half_is_big_enough():
     book = _watch_book(0.25)
     io = WatchIO(positions=_watch_pos(0.25), mids={"SOL": 105.5})
     out = h.step(book, [], io=io, now_ms=1 * H, conf=CONF)
-    assert ("reduce", "SOL", 0.12) in io.calls and book["s1"]["tp1w"] == "half" and out["tp1_watch"]
+    assert ("reduce", "SOL", 0.12) in io.calls and book["s1"]["tp1w"] == "half"
+    assert "filled 0.12 of 0.12 SOL" in out["tp1_watch"][0]
+    assert "stop move is not confirmed" in out["tp1_watch"][0]
 
 
 def test_tp1_watch_waits_for_tp1_and_skips_trades_with_a_tp1_order():
@@ -694,13 +719,83 @@ def test_tp1_watch_waits_for_tp1_and_skips_trades_with_a_tp1_order():
     assert not out.get("tp1_watch") and not any(c[0] in ("be_stop", "reduce") for c in io.calls)
 
 
-def test_tp1_watch_retries_a_rejection_three_times():
-    class Rej(WatchIO):
-        @staticmethod
-        def accepted(resp):
-            return False, "rejected"
+def test_tp1_watch_retries_a_definitive_rejection_with_a_distinct_id_up_to_three_times():
     book = _watch_book(0.15)
-    io = Rej(positions=_watch_pos(0.15), mids={"SOL": 105.5})
+    io = WatchIO(positions=_watch_pos(0.15), mids={"SOL": 105.5},
+                 stop_order=_watch_response({"error": "definitive rejection"}))
     for k in range(5):
-        h.step(book, [], io=io, now_ms=(k + 1) * H, conf=CONF)
+        out = h.step(book, [], io=io, now_ms=(k + 1) * H, conf=CONF)
+        assert not out.get("tp1_watch")
     assert sum(1 for c in io.calls if c[0] == "be_stop") == 3 and not book["s1"].get("tp1w")
+    assert len(set(io.order_ids)) == 3 and book["s1"]["tp1w_state"] == "rejected"
+
+
+def test_tp1_watch_reports_the_confirmed_partial_fill_without_topping_up():
+    book = _watch_book(0.25)
+    io = WatchIO(positions=_watch_pos(0.25), mids={"SOL": 105.5},
+                 reduction=_watch_response({"filled": {"totalSz": "0.04"}}))
+    out = h.step(book, [], io=io, now_ms=H, conf=CONF)
+    assert "filled 0.04 of 0.12 SOL" in out["tp1_watch"][0] and "closed half" not in out["tp1_watch"][0]
+    assert book["s1"]["tp1w_state"] == "partial" and book["s1"]["tp1w_filled_sz"] == "0.04"
+    out = h.step(book, [], io=io, now_ms=2 * H, conf=CONF)
+    assert not out.get("tp1_watch") and len(io.order_ids) == 1
+
+
+def test_tp1_watch_does_not_retry_ambiguous_or_inconsistent_outcomes():
+    for reply in (TimeoutError("timeout after submit"), {"status": "ok"}, {"status": "err"},
+                  _watch_response({"filled": {"totalSz": "NaN"}}),
+                  _watch_response({"filled": {"totalSz": "0"}}),
+                  _watch_response({"filled": {"totalSz": "0.13"}}),
+                  _watch_response({"filled": {"totalSz": "0.04"}, "error": "contradictory"}),
+                  _watch_response({"resting": {"oid": 7}})):
+        book = _watch_book(0.25)
+        io = WatchIO(positions=_watch_pos(0.25), mids={"SOL": 105.5}, reduction=reply)
+        out = h.step(book, [], io=io, now_ms=H, conf=CONF)
+        assert not out.get("tp1_watch") and book["s1"]["tp1w_state"] == "unknown"
+        assert any("reconcile before retry" in error["error"] for error in out["errors"])
+        h.step(book, [], io=io, now_ms=2 * H, conf=CONF)
+        assert len(io.order_ids) == 1
+
+
+def test_tp1_watch_sent_order_is_not_repeated_if_the_book_save_was_lost():
+    claimed = set()
+    before = _watch_book(0.25)
+    first_io = WatchIO(positions=_watch_pos(0.25), mids={"SOL": 105.5}, claimed=claimed)
+    first = h.step(before, [], io=first_io, now_ms=H, conf=CONF)
+    assert first.get("tp1_watch") and len(first_io.order_ids) == 1
+    # New process loaded the pre-order book, but the durable claim survived.
+    stale = _watch_book(0.25)
+    second_io = WatchIO(positions=_watch_pos(0.21), mids={"SOL": 105.5}, claimed=claimed)
+    second = h.step(stale, [], io=second_io, now_ms=2 * H, conf=CONF)
+    assert not second.get("tp1_watch") and not second_io.order_ids
+    assert stale["s1"]["tp1w_state"] == "unknown"
+
+
+def test_tp1_watch_never_sends_when_it_cannot_claim_an_attempt():
+    class NoStorage(WatchIO):
+        def claim_tp1_watch(self, sid, intent):
+            raise RuntimeError("KV unavailable")
+
+    book = _watch_book(0.25)
+    io = NoStorage(positions=_watch_pos(0.25), mids={"SOL": 105.5})
+    out = h.step(book, [], io=io, now_ms=H, conf=CONF)
+    assert not io.order_ids and not book["s1"].get("tp1w_tries")
+    assert any("claim unavailable" in error["error"] for error in out["errors"])
+
+
+def test_tp1_watch_does_not_retry_an_unclassified_legacy_attempt():
+    book = _watch_book(0.25)
+    book["s1"]["tp1w_tries"] = 1
+    io = WatchIO(positions=_watch_pos(0.25), mids={"SOL": 105.5})
+    out = h.step(book, [], io=io, now_ms=H, conf=CONF)
+    assert not io.order_ids and book["s1"]["tp1w_state"] == "unknown"
+    assert any("Prior attempt" in error["error"] for error in out["errors"])
+
+
+def test_tp1_watch_does_not_call_a_filled_stop_resting():
+    book = _watch_book(0.15)
+    io = WatchIO(positions=_watch_pos(0.15), mids={"SOL": 105.5},
+                 stop_order=_watch_response({"filled": {"totalSz": "0.15"}}))
+    out = h.step(book, [], io=io, now_ms=H, conf=CONF)
+    assert "entry stop filled 0.15 of 0.15 SOL" in out["tp1_watch"][0]
+    assert "new stop" not in out["tp1_watch"][0] and "tp1w_stop_oid" not in book["s1"]
