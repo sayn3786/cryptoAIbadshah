@@ -8686,56 +8686,34 @@ def _scalp_save(records) -> None:
 
 
 # ── portfolio / re-entry state (scalp_guard), kept in the same KV as the book ──
-SCALP_LOCK_TTL_S = 110             # one HL pass at a time; outlives a slow run
+SCALP_LOCK_TTL_S = 330  # exceeds the deployed 300-second invocation limit
 
 
-def _scalp_lock_take(lock: str, now_ms: int) -> bool:
-    """Take the one-pass lock. kv.claim expires after SCALP_LOCK_TTL_S in
-    Upstash, but its local-file fallback (no KV, or a failed KV call) never
-    expires: a pass killed before its `finally` would leave every later pass
-    BUSY for good. So the taking time is stored next to it, and a lock older
-    than the TTL is stale and taken over. Never raises."""
-    import kv as _kv
+def _scalp_lock_take(lock: str):
+    import kv
+    import secrets
+    token = secrets.token_hex(16)
+    if not kv.kv_enabled():
+        return None
     try:
-        got = _kv.claim(lock, ttl_seconds=SCALP_LOCK_TTL_S)
+        if kv._kv_cmd("SET", lock, token, "NX", "EX", SCALP_LOCK_TTL_S,
+                      require_result=True) == "OK":
+            return token
     except Exception:
-        got = False
-    if not got:
-        try:
-            raw = _kv.get_value(lock + ":at")
-        except Exception:
-            return False
-        try:
-            at = int(raw or 0)
-        except (TypeError, ValueError):
-            at = 0
-        if at <= 0:
-            # Held, but no time beside it (taken an instant ago, or left by an
-            # older pass): start its clock now and wait one TTL.
-            try:
-                _kv.set_value(lock + ":at", str(int(now_ms)), ttl_seconds=SCALP_LOCK_TTL_S * 10)
-            except Exception:
-                pass
-            return False
-        if now_ms - at < SCALP_LOCK_TTL_S * 1000:
-            return False                                 # a live pass holds it
-    try:
-        _kv.set_value(lock + ":at", str(int(now_ms)), ttl_seconds=SCALP_LOCK_TTL_S * 10)
-    except Exception:
-        pass
-    return True
+        app.logger.warning("Scalp lease unavailable")
+    return None
 
 
-def _scalp_lock_drop(lock: str) -> None:
-    import kv as _kv
+def _scalp_lock_drop(lock: str, token: str) -> None:
+    import kv
+    # A delayed worker must never delete its successor's lease.
+    script = "if redis.call('GET',KEYS[1]) == ARGV[1] then return redis.call('DEL',KEYS[1]) end return 0"
     try:
-        _kv.release(lock)
+        kv._kv_cmd("EVAL", script, 1, lock, token, require_result=True)
     except Exception:
-        pass
-    try:            # cleared, not deleted: the file fallback keeps values
-        _kv.set_value(lock + ":at", "0", ttl_seconds=60)
-    except Exception:
-        pass
+        app.logger.warning("Scalp lease release failed, awaiting expiry")
+
+
 SCALP_AUDIT_CAP = 200
 
 
@@ -8980,9 +8958,24 @@ def _scalp_size(sym, coin, setup, *, acct, table, recs):
     the setup's leverage, or (fixed margin off) risk-sized."""
     import scalp_live as _sl
     import hl_meta as _hm
-    free = acct.get("account_value_usd")
-    spot = acct.get("spot_usdc_usd")
-    free = None if (free is None and spot is None) else max(free or 0.0, spot or 0.0)
+    import math
+    if any(r.get("protection") in ("UNPROTECTED_OPEN", "ADD_UNWIND_FAILED", "STOP_UNVERIFIED")
+           for r in recs.values()):
+        return None, {"symbol": sym, "ok": False, "reason": "UNRESOLVED_PROTECTION"}
+    lease = acct.get("_scalp_lease")
+    if lease:
+        import kv
+        lock, owner = lease
+        try:
+            owned = kv.get_strict(lock) == owner
+        except Exception:
+            owned = False
+        if not owned:
+            return None, {"symbol": sym, "ok": False, "reason": "LEASE_LOST"}
+    free = acct.get("withdrawable_usd")
+    if type(free) not in (int, float) or not math.isfinite(free) or free < 0:
+        return None, {"symbol": sym, "ok": False, "reason": "MARGIN_UNKNOWN"}
+    free = max(0.0, free - acct.get("_scalp_reserved_usd", 0.0))
     if setup.get("leverage") and _sl.fixed_margin_usd() > 0:
         lev = int(setup["leverage"])
         size = {"notional_usd": round(_sl.fixed_margin_usd() * lev, 2), "leverage": lev}
@@ -9001,7 +8994,31 @@ def _scalp_size(sym, coin, setup, *, acct, table, recs):
     if book + plan["notional_usd"] > _sl.max_exposure_usd() + 1e-9:
         return None, {"symbol": sym, "ok": False, "reason": "MAX_EXPOSURE",
                       "scalp_exposure_usd": round(book, 2)}
+    margin = plan["notional_usd"] / plan["leverage"]
+    if not math.isfinite(margin) or margin <= 0 or margin > free:
+        return None, {"symbol": sym, "ok": False, "reason": "INSUFFICIENT_MARGIN"}
     return plan, None
+
+
+def _scalp_reserve_margin(acct, plan):
+    """Reserve after admission, retaining the reservation on uncertain sends."""
+    margin = plan["notional_usd"] / plan["leverage"]
+    acct["_scalp_reserved_usd"] = acct.get("_scalp_reserved_usd", 0.0) + margin
+
+
+def _scalp_stop_ack(response):
+    """Only an identified resting stop authorizes replacing existing protection."""
+    try:
+        statuses = response["response"]["data"]["statuses"]
+        if response["status"] == "ok" and isinstance(statuses, list) and len(statuses) == 1:
+            status = statuses[0]
+            if isinstance(status, dict) and set(status) == {"resting"}:
+                oid = status["resting"]["oid"]
+                if type(oid) is int and oid > 0:
+                    return True, None
+    except (KeyError, TypeError):
+        pass
+    return False, "stop resting order not confirmed"
 
 
 def _scalp_market(setup, *, acct, table, recs, now_ms, orders=None,
@@ -9040,12 +9057,18 @@ def _scalp_market(setup, *, acct, table, recs, now_ms, orders=None,
     if observation_order_functions is not None and _he.hl_account._env() == "testnet":
         observe_kwargs = dict(open_fn=observation_order_functions[0],
                               exit_fn=observation_order_functions[1])
+    _scalp_reserve_margin(acct, plan)
     out = _ax.execute([sig], account_state=acct, table=table, cfg=cfg, open_orders=orders,
                       **observe_kwargs)
     r = (out.get("results") or [{}])[0]
     if not r.get("ok"):
         return {"symbol": sym, "ok": False, "reason": r.get("reason"),
                 **{k: r[k] for k in ("drift_pct", "allowed_pct") if r.get(k) is not None}}
+    exits = r.get("exits")
+    confirmed, detail = _scalp_stop_ack(exits.get("sl") if isinstance(exits, dict) else None)
+    if not confirmed or r.get("sl_ack") != "accepted" or r.get("exits_ok") is not True:
+        r = {**r, "exits_ok": False, "exits_error": r.get("exits_error") or detail or "stop unverified",
+             "sl_ack": "rejected" if r.get("sl_ack") == "rejected" else "unverified"}
     px = r.get("mark_px") or setup["entry"]
     placed_sl = (r.get("exit_prices") or {}).get("sl") or setup["sl"]
     q = setup.get("quality") or {}
@@ -9069,8 +9092,7 @@ def _scalp_market(setup, *, acct, table, recs, now_ms, orders=None,
                   **({"tps": [setup["target"]]} if setup.get("fixed") else {}),
                   **({} if r.get("exits_ok", True) else {"exits_error": r.get("exits_error")})}
     import scalp_store as _ss
-    _ss.placed(_deploy_env(), recs[coin], rr=setup.get("rr"))
-    if not r.get("exits_ok", True):
+    if not r["exits_ok"]:
         # The stop was not confirmed: an unprotected scalp is closed at once
         # rather than left to run (the 4h book only alerts; a scalp has no
         # reason to be held without its stop).
@@ -9082,6 +9104,7 @@ def _scalp_market(setup, *, acct, table, recs, now_ms, orders=None,
         left = _scalp_left_open(coin) if closed else None
         outcome = "UNPROTECTED_CLOSED" if closed and left == 0 else "UNPROTECTED_OPEN"
         recs[coin]["protection"] = outcome
+        _ss.placed(_deploy_env(), recs[coin], rr=setup.get("rr"))
         _scalp_audit({"at_ms": now_ms, "event": "entry", "symbol": sym, "coin": coin,
                       "direction": setup["direction"], **audit, "protection": outcome,
                       "exits_error": r.get("exits_error")})
@@ -9093,7 +9116,8 @@ def _scalp_market(setup, *, acct, table, recs, now_ms, orders=None,
         return {"symbol": sym, "ok": False, "reason": outcome, "entered": True,
                 "exits_error": r.get("exits_error"), "notional_usd": plan["notional_usd"],
                 "leverage": plan["leverage"]}
-    recs[coin]["protection"] = "STOP_CONFIRMED" if r.get("sl_ack") == "accepted" else "STOP_UNVERIFIED"
+    recs[coin]["protection"] = "STOP_CONFIRMED"
+    _ss.placed(_deploy_env(), recs[coin], rr=setup.get("rr"))
     _scalp_audit({"at_ms": now_ms, "event": "entry", "symbol": sym, "coin": coin,
                   "direction": setup["direction"], **audit,
                   "protection": recs[coin]["protection"]})
@@ -9106,9 +9130,13 @@ def _scalp_left_open(coin: str) -> Optional[float]:
     the account can't be read."""
     try:
         import hl_account as _ha
-        for p in _ha.account_state().get("open_positions") or []:
+        state = _ha.account_state()
+        positions = state.get("open_positions")
+        if state.get("positions_incomplete") or not isinstance(positions, list) or state.get("account_value_usd") is None:
+            return None
+        for p in positions:
             if str(p.get("coin") or "").upper() == coin.upper():
-                return abs(float(p.get("size") or 0))
+                return abs(float(p["size"]))
         return 0.0
     except Exception:
         return None
@@ -9222,7 +9250,7 @@ def _scalp_protect_add(coin, *, long, before, added, stop_px, stops, sid, ts) ->
     if total is None:
         total = before + added                       # account unreadable: the planned size
     try:
-        ok, detail = _he.order_accepted(_he.send_stop(
+        ok, detail = _scalp_stop_ack(_he.send_stop(
             coin, not long, total, stop_px, cloid=_hx.client_order_id(sid, "sl-add", ts)))
     except Exception as exc:
         ok, detail = False, type(exc).__name__
@@ -9289,6 +9317,7 @@ def _scalp_add_fixed(rec, setup, st, *, mark, table, acct, recs, batch=None,
     if why:
         return {"symbol": sym, "ok": False, "reason": why}
     sid, ts = _sl.signal_id(sym), setup["slot_ms"]
+    _scalp_reserve_margin(acct, plan)
     try:
         ok, _d = _he.order_accepted(_he.send_market_open(
             coin, long, plan["size"], _hx.client_order_id(sid, "add", ts), leverage=lev))
@@ -9369,6 +9398,7 @@ def _scalp_add(rec, setup, st, add, *, mark, table, acct, recs, batch=None,
         return {"symbol": sym, "ok": False, "reason": why}
     long = st["side"] == "long"
     sid, ts = _sl.signal_id(sym), setup["slot_ms"]
+    _scalp_reserve_margin(acct, plan)
     try:
         ok, _d = _he.order_accepted(_he.send_market_open(
             coin, long, plan["size"], _hx.client_order_id(sid, "add", ts),
@@ -9474,7 +9504,7 @@ def _scalp_update(rec, setup, *, positions, orders, mids, table, acct=None, recs
         return _hm.round_price(v, sz)
     try:
         if plan["new_sl"] is not None:
-            ok, _d = _he.order_accepted(_he.send_stop(
+            ok, _d = _scalp_stop_ack(_he.send_stop(
                 coin, exit_buy, plan["size"], _px(plan["new_sl"]),
                 cloid=_hx.client_order_id(sid, "sl-upd", ts)))
             if ok:
@@ -9545,6 +9575,7 @@ def _scalp_place(setup, *, acct, table, recs, now_ms, orders=None) -> dict:
         return reject
     sz = int((table.get(coin) or {}).get("sz_decimals") or 0)
     px, sl, tp = (_hm.round_price(v, sz) for v in (setup["limit"], setup["sl"], setup["target"]))
+    _scalp_reserve_margin(acct, plan)
     try:
         resp = _he.send_limit_open_with_tpsl(
             coin, setup["direction"] == "LONG", plan["size"], px, sl, tp, cloid=cloid,
@@ -9626,12 +9657,16 @@ def _scalp_hl(setups, now_ms, reads=None, *, observation_pilot=None) -> dict:
     if not _hx.arm_status()["armed"]:
         return {"ran": False, "reason": "DISARMED"}
     lock = f"scalp:lock:{_deploy_env()}"
-    if not _scalp_lock_take(lock, int(time.time() * 1000)):
+    token = _scalp_lock_take(lock)
+    if not token:
         return {"ran": False, "reason": "BUSY"}         # another pass holds the book
     out: dict = {"ran": True}
     try:
         with _hl_execute_lock:
-            acct = _ha.account_state()
+            acct = dict(_ha.account_state())
+            if acct.get("positions_incomplete"):
+                return {"ran": False, "reason": "POSITIONS_UNKNOWN"}
+            acct["_scalp_lease"] = (lock, token)
             try:
                 acct["spot_usdc_usd"] = _ha.spot_usdc()
             except Exception:
@@ -9877,7 +9912,7 @@ def _scalp_hl(setups, now_ms, reads=None, *, observation_pilot=None) -> dict:
     except Exception as exc:
         out.update({"ok": False, "error": type(exc).__name__})
     finally:
-        _scalp_lock_drop(lock)
+        _scalp_lock_drop(lock, token)
     return out
 
 

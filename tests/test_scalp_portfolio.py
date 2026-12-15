@@ -7,6 +7,9 @@ import sys
 
 import pytest
 
+STOP_OK = {"status": "ok", "response": {"data": {"statuses": [{"resting": {"oid": 123}}]}}}
+
+
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "backend"))
 sys.path.insert(0, os.path.dirname(__file__))
 
@@ -65,7 +68,7 @@ def market(app_mod, hl_fake, monkeypatch):
         return {"results": [{"ok": True, "coin": s["symbol"], "mark_px": px,
                              "size": round(kw["cfg"]["notional_usd"] / px, 4),
                              "notional_usd": kw["cfg"]["notional_usd"], "exits_ok": True,
-                             "sl_ack": "accepted", "exit_prices": {"sl": s["sl"]}}]}
+                             "exits": {"sl": STOP_OK}, "sl_ack": "accepted", "exit_prices": {"sl": s["sl"]}}]}
     monkeypatch.setattr(hl_autoexec, "execute", execute)
     hl_fake["opened"] = opened
     hl_fake["mids"] = mids
@@ -132,21 +135,19 @@ def test_a_concurrent_pass_is_refused(app_mod, market):
     assert f"scalp:lock:{app_mod._deploy_env()}" not in app_mod._mem    # released after
 
 
-def test_a_stuck_lock_is_taken_over_after_its_ttl(app_mod, market, monkeypatch):
-    """The file fallback never expires a claim: a pass killed before it let
-    go must not leave every later pass BUSY."""
-    import time
-    lock = f"scalp:lock:{app_mod._deploy_env()}"
-    now = [1_000_000_000_000]
-    monkeypatch.setattr(time, "time", lambda: now[0] / 1000)
-    app_mod._mem[lock] = "1"                                             # stuck, no time beside it
-    assert app_mod._scalp_hl([engine("ETH")], 2 * H)["reason"] == "BUSY"
-    now[0] += 60_000                                                     # within the TTL: wait
-    assert app_mod._scalp_hl([engine("ETH")], 2 * H)["reason"] == "BUSY"
-    now[0] += app_mod.SCALP_LOCK_TTL_S * 1000                            # past it: taken over
-    out = app_mod._scalp_hl([engine("ETH")], 2 * H)
-    assert out["ran"] is True and len(market["opened"]) == 1
-    assert app_mod._mem.get(lock + ":at") == "0"                         # let go after
+def test_expired_owner_cannot_steal_or_release_new_lease(app_mod):
+    lock = "scalp:lock:test"
+    old = app_mod._scalp_lock_take(lock)
+    assert old
+    app_mod._mem[lock + ":at"] = "1"
+    assert not app_mod._scalp_lock_take(lock)
+    del app_mod._mem[lock]  # Redis TTL elapsed
+    new = app_mod._scalp_lock_take(lock)
+    assert new and new != old
+    app_mod._scalp_lock_drop(lock, old)
+    assert app_mod._mem[lock] == new
+    app_mod._scalp_lock_drop(lock, new)
+    assert lock not in app_mod._mem
 
 
 def test_candidates_are_ranked_explicitly():
@@ -265,7 +266,7 @@ def _add_world(app_mod, hl_fake, monkeypatch, *, stop_ok=True, reduce_ok=True, f
     monkeypatch.setattr(hl_exchange, "send_market_open", _open)
     monkeypatch.setattr(hl_exchange, "send_market_reduce", _reduce)
     monkeypatch.setattr(hl_exchange, "send_stop", lambda coin, buy, size, px, cloid=None, env=None:
-                        calls.append(("sl", size, px)) or {"status": "ok" if stop_ok else "err"})
+                        calls.append(("sl", size, px)) or (STOP_OK if stop_ok else {"status": "err"}))
     monkeypatch.setattr(hl_exchange, "send_take_profit", lambda *a, **k: {"status": "ok"})
     monkeypatch.setattr(hl_exchange, "order_accepted",
                         lambda resp: (resp.get("status") == "ok", None if resp.get("status") == "ok"
@@ -288,6 +289,8 @@ def test_adds_are_off_by_default(app_mod, hl_fake, monkeypatch):
 
 
 def test_an_add_needs_a_distinct_fresh_setup(app_mod, hl_fake, monkeypatch):
+    monkeypatch.setattr(app_mod, "_scalp_reserve_margin",
+                        lambda *args: pytest.fail("rejected add reserved funds"))
     monkeypatch.setenv("SCALP_MAX_ADDS", "2")
     calls, _pos, setup = _add_world(app_mod, hl_fake, monkeypatch, last_entry_slot=9,
                                     reset_since_entry=True)
@@ -675,3 +678,97 @@ def _pre_nov17_scalp_defaults(monkeypatch):
     for k, v in (("SCALP_FIXED_MARGIN_USD", "50"), ("SCALP_MIN_ROOM_R", "0.5"),
                  ("SCALP_MAX_HOLD_HOURS", "4"), ("SCALP_RISK_USD", "1")):
         monkeypatch.setenv(k, v)
+
+
+@pytest.mark.parametrize("free", [None, False, -1, float("nan"), float("inf"), 0, 3.76])
+def test_equity_and_spot_cannot_substitute_for_margin(app_mod, market, monkeypatch, free):
+    import hl_account
+    monkeypatch.setattr(hl_account, "account_state", lambda: dict(
+        open_positions=[], account_value_usd=102.75, withdrawable_usd=free))
+    monkeypatch.setattr(hl_account, "spot_usdc", lambda: 1000)
+    out = app_mod._scalp_hl([engine("ETH")], 2 * H)
+    assert out["results"][0]["ok"] is False
+    assert not market["opened"]
+
+
+def test_two_entries_cannot_spend_same_margin(app_mod, market, monkeypatch):
+    import hl_account
+    monkeypatch.setattr(hl_account, "account_state", lambda: dict(
+        open_positions=[], account_value_usd=1000, withdrawable_usd=75))
+    out = app_mod._scalp_hl([engine("ETH"), engine("SOL")], 2 * H)
+    assert len(market["opened"]) == 1
+    assert not out["results"][1]["ok"]
+
+
+@pytest.mark.parametrize("ack,stop", [
+    ("unverified", None), (None, None), ("accepted", {"status": "ok"}),
+    ("accepted", {"status": "ok", "response": {"data": {"statuses": []}}}),
+    ("accepted", {"status": "ok", "response": {"data": {"statuses": [{"resting": {}}]}}}),
+    ("accepted", {"status": "ok", "response": {"data": {"statuses": [{"error": "reject"}]}}}),
+])
+@pytest.mark.parametrize("remaining", [0, 2, None])
+def test_uncertain_stop_requires_confirmed_flat(app_mod, market, monkeypatch, ack, stop, remaining):
+    import hl_autoexec
+    monkeypatch.setattr(hl_autoexec, "execute", lambda *a, **kw: {"results": [{
+        "ok": True, "size": 5, "exits_ok": True, "sl_ack": ack, "exits": {"sl": stop}}]})
+    monkeypatch.setattr(app_mod, "_scalp_left_open", lambda coin: remaining)
+    out = app_mod._scalp_hl([engine("ETH")], 2 * H)
+    assert market["closed"] == ["ETH"]
+    assert out["results"][0]["reason"] == ("UNPROTECTED_CLOSED" if remaining == 0 else "UNPROTECTED_OPEN")
+    assert ("ETH" in app_mod._scalp_records()) == (remaining != 0)
+
+
+@pytest.mark.parametrize("failure", ["offline", "timeout", "malformed"])
+def test_lease_failure_never_falls_back_to_file(app_mod, market, monkeypatch, failure):
+    import kv
+    def unavailable(*args, **kwargs):
+        if failure == "timeout":
+            raise TimeoutError
+        return None
+    monkeypatch.setattr(kv, "kv_enabled", lambda: failure != "offline")
+    monkeypatch.setattr(kv, "_kv_cmd", unavailable)
+    assert app_mod._scalp_hl([engine("ETH")], 2 * H)["reason"] == "BUSY"
+    assert not market["opened"]
+
+
+def test_ownership_lost_during_pass_blocks_entry(app_mod, market, monkeypatch):
+    import kv
+    monkeypatch.setattr(kv, "get_strict", lambda key: "successor")
+    out = app_mod._scalp_hl([engine("ETH")], 2 * H)
+    assert out["results"][0]["reason"] == "LEASE_LOST"
+    assert not market["opened"]
+
+
+def test_unknown_replacement_preserves_old_stop(app_mod, monkeypatch):
+    import hl_exchange
+    sizes = iter([7, 5])
+    monkeypatch.setattr(app_mod, "_scalp_left_open", lambda coin: next(sizes))
+    monkeypatch.setattr(hl_exchange, "send_stop", lambda *a, **kw: {"status": "ok"})
+    monkeypatch.setattr(hl_exchange, "cancel_order", lambda *a: pytest.fail("old stop cancelled"))
+    reduced = []
+    monkeypatch.setattr(hl_exchange, "send_market_reduce",
+                        lambda coin, size, cloid: reduced.append(size) or {"status": "ok"})
+    result = app_mod._scalp_protect_add("ETH", long=True, before=5, added=2,
+        stop_px=99, stops=[{"oid": 1}], sid="test", ts=123)
+    assert reduced == [2] and result["reason"] == "ADD_UNWOUND"
+
+
+@pytest.mark.parametrize("protection", ["ADD_UNWIND_FAILED", "UNPROTECTED_OPEN", "STOP_UNVERIFIED"])
+def test_unresolved_exposure_blocks_other_coins(app_mod, protection):
+    plan, reject = app_mod._scalp_size("ETH", "ETH", engine("ETH"),
+        acct={"withdrawable_usd": 1000}, table={}, recs={"BTC": {"protection": protection}})
+    assert plan is None and reject["reason"] == "UNRESOLVED_PROTECTION"
+
+
+@pytest.mark.parametrize("fields", [{}, {"assetPositions": None},
+                                    {"assetPositions": [{"position": {"coin": "ETH"}}]}])
+def test_missing_positions_cannot_confirm_flat(app_mod, monkeypatch, fields):
+    import hl_account
+    state = hl_account.parse_state({"marginSummary": {"accountValue": "100"}, **fields},
+                                   "test", "testnet")
+    monkeypatch.setattr(hl_account, "account_state", lambda: state)
+    assert app_mod._scalp_left_open("ETH") is None
+    state.clear()
+    state.update(hl_account.parse_state({"marginSummary": {"accountValue": "100"},
+                                         "assetPositions": []}, "test", "testnet"))
+    assert app_mod._scalp_left_open("ETH") == 0
