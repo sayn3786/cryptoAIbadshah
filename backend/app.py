@@ -7610,6 +7610,8 @@ def _hl_1d_pass_run(now_ms, b, book) -> dict:
                     say(_h1.note(kind, {**r, "_record": rec}, net))
         for n in res.get("shock_notes") or [{"what": w} for w in res.get("shocked") or []]:
             say(_h1.shock_note(n, net))
+        for t in res.get("tp1_watch") or []:
+            say(f"🎯 1D {_h1._net(net)} · {t}")
         for r in res["closed"]:
             if r.get("pnl_usd") is None:              # cancelled, or the P&L comes a pass later
                 say(_h1.note("closed", {**r, "_record": rec}, net))
