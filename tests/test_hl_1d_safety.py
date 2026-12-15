@@ -420,3 +420,14 @@ def test_take_profits_above_the_position_by_design_are_a_note_not_a_warning():
                        {"AAVE": "85"})
     r = row(rep, "AAVE")
     assert r["severity"] == "OK" and r["tps"]["over"] and r["notes"]
+
+
+def test_expected_never_negative_when_extra_entries_were_reduced():
+    book = {"s1": rec("GRAM", 174)}
+    fills = ([fill("GRAM", 310, k, T0 + k * 1000) for k in range(4)]
+             + [fill("GRAM", 406, 50, T0 + 9 * H, d="Close Short")])
+    rep = rc.reconcile("testnet", book, state(("GRAM", 834, "short")), [stop("GRAM", 1217, 0.78, 1)], fills,
+                       {"GRAM": "0.7"})
+    r = row(rep, "GRAM")
+    assert r["expected_size"] == 0 and r["unexplained_diff"] == 834 and r["exchange_consistent"] is True
+    assert r["severity"] == "HIGH" and any("1066 more was entered" in i for i in r["issues"])
