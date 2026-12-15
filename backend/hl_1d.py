@@ -535,6 +535,9 @@ def step(book: Dict[str, Dict[str, Any]], picks: List[Dict[str, Any]], *, io: An
     conf = conf or cfg()
     out: Dict[str, Any] = {"placed": [], "filled": [], "closed": [], "skipped": {}, "errors": []}
     guard = safety_guard_on()
+    # Replay protection is mandatory on mainnet even if the wider guard is off.
+    mainnet = getattr(io, "network", None) == "mainnet"
+    protect_entry = mainnet or guard
     if guard and not _call(io, "state_ok", True):
         out["blocked_by"] = "STATE_UNKNOWN"
         out["errors"].append({"step": "account read", "error": "account state not verified - pass skipped, "
@@ -551,7 +554,7 @@ def step(book: Dict[str, Dict[str, Any]], picks: List[Dict[str, Any]], *, io: An
         st = io.status(sid)
         if r["state"] == "pending":
             o = io.order(r["cloid"])
-            if guard and r.get("outcome_unknown") and _resolve_unknown(r, o, now_ms, out):
+            if protect_entry and r.get("outcome_unknown") and _resolve_unknown(r, o, now_ms, out):
                 continue
             if o and o.get("status") == "filled" or _ckey(coin) in positions:
                 r.update(state="open", filled_ms=now_ms)
@@ -689,7 +692,30 @@ def step(book: Dict[str, Dict[str, Any]], picks: List[Dict[str, Any]], *, io: An
         px, sl, last = (io.round_px(v, dec) for v in (lv["entry"], lv["sl"], lv["tps"][-1]))
         cl = {k: io.cloid(sid, k) for k in ("open", "sl", "tp3")}
         claim = getattr(io, "claim", None)
-        if guard and getattr(io, "claim_strict", None) is not None:
+        if mainnet:
+            # A lost book AND a missing KV key must not replay a resting or
+            # historical order. Only an explicit unknownOid permits a new send.
+            claim = getattr(io, "claim_strict", None)
+            if not callable(claim):
+                out["skipped"][sym] = "CLAIM_UNAVAILABLE"
+                continue
+            try:
+                prior = io.order(cl["open"])
+            except Exception:
+                prior = None
+            if not isinstance(prior, dict) or type(prior.get("known")) is not bool:
+                out["skipped"][sym] = "ENTRY_LOOKUP_UNKNOWN"
+                continue
+            # Only a resting entry can be recovered from a missing book here.
+            # A past fill could already be closed. Never recreate its exits.
+            if prior["known"] and not (
+                prior.get("status") == "open" and prior.get("oid")
+                and prior.get("coin") == coin and prior.get("orig_sz") == size
+                and prior.get("side") == ("B" if lv["direction"] == "LONG" else "A")
+            ):
+                out["skipped"][sym] = "ALREADY_PLACED"
+                continue
+        elif guard and getattr(io, "claim_strict", None) is not None:
             claim = io.claim_strict
         release = getattr(io, "release", lambda _s: None)
         res = None
@@ -699,11 +725,11 @@ def step(book: Dict[str, Dict[str, Any]], picks: List[Dict[str, Any]], *, io: An
             out["skipped"][sym] = "CLAIM_UNAVAILABLE"
             out["errors"].append({"coin": coin, "step": "claim", "error": type(exc).__name__})
             continue
-        if not claimed:
+        if not claimed or (mainnet and prior["known"]):
             # Claimed already. If Hyperliquid HAS this entry but the book does not
             # (the save after placing failed), take it into the book so it is
             # managed; otherwise another run is placing it - skip.
-            o = io.order(cl["open"])
+            o = prior if mainnet else io.order(cl["open"])
             if o and o.get("known") and o.get("status") in ("open", "filled"):
                 res = {"state": "filled" if o.get("status") == "filled" else "resting", "oid": o.get("oid")}
                 out.setdefault("adopted", []).append(coin)
@@ -715,15 +741,17 @@ def step(book: Dict[str, Dict[str, Any]], picks: List[Dict[str, Any]], *, io: An
                 res = io.place(coin, lv["direction"] == "LONG", size, px, sl, last, cl, lev)
             except Exception as exc:                     # noqa: BLE001
                 out["errors"].append({"coin": coin, "step": "place", "error": type(exc).__name__})
-                if not guard:
+                if not protect_entry:
                     release(sid)
                     continue
                 res = {"state": "unknown", "error": type(exc).__name__}
-            if res.get("state") == "error" and (not guard or res.get("explicit")):
+            if mainnet and not isinstance(res, dict):
+                res = {"state": "unknown"}
+            if res.get("state") == "error" and (not protect_entry or res.get("explicit")):
                 out["errors"].append({"coin": coin, "step": "place", "error": str(res.get("error"))[:120]})
                 release(sid)                             # the exchange said no: safe to try again
                 continue
-            if guard and res.get("state") not in ("resting", "filled"):
+            if protect_entry and res.get("state") not in ("resting", "filled"):
                 # sent, outcome unknown: keep the claim, record it, reconcile by client id
                 out.setdefault("unknown", []).append(coin)
                 res = {"state": "unknown", "oid": None}
@@ -1205,6 +1233,8 @@ def real_io(*, status_fn: Callable[[str], Optional[str]], net: Optional[str] = N
     import hl_meta as hm
 
     class IO:
+        network = ENV
+
         def __init__(self):
             addr = ha.account_address()
             if addr:
@@ -1341,10 +1371,7 @@ def real_io(*, status_fn: Callable[[str], Optional[str]], net: Optional[str] = N
             return f"{pre}:{ha.account_address().lower()}:{sid}"
 
         def claim(self, sid):
-            """Atomic once-only claim on a pick's entry across overlapping runs
-            (KV SET-NX): Hyperliquid refuses a repeated client id only while the
-            first order is still OPEN, so an entry that filled at once could be
-            sent twice (ADA / BNB doubled, Dec 9 2026)."""
+            """Legacy testnet claim. Mainnet always uses claim_strict."""
             return hx.claim_order(self._claim_id(sid), "open1d", "")
 
         def claim_strict(self, sid):
