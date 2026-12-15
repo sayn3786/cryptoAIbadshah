@@ -624,3 +624,42 @@ def test_kv_cmd_raises_on_an_error_body_without_the_url(env):
         raise AssertionError("no error")
     except kv.KVError as exc:
         assert "max requests" in str(exc) and "secret-host" not in str(exc) and "tok" not in str(exc)
+
+
+def test_reconcile_endpoint_is_admin_only_and_read_only(client, monkeypatch):
+    app, c, store = client
+    assert c.get("/api/hl/1d/reconcile?net=mainnet").status_code == 401
+    import hl_account as ha
+    import hl_exchange as he
+    _main_on(monkeypatch)
+    full = "0x" + "ab12" * 10
+    monkeypatch.setenv("HYPERLIQUID_1D_MAINNET_ACCOUNT_ADDRESS", full)
+    book = {"s1": {"signal_id": "s1", "coin": "ADA", "direction": "SHORT", "state": "open", "size": 188,
+                   "sz_decimals": 0, "tps": [0.6, 0.55, 0.5], "cloid": "0xabc", "oid": 1, "placed_ms": 1000,
+                   "filled_ms": 2000}}
+    store[app._hl_1d_key("mainnet")] = json.dumps(book)
+    import kv
+    monkeypatch.setattr(kv, "get_strict", lambda k: store.get(k))
+    answers = {
+        "clearinghouseState": {"marginSummary": {"accountValue": "50", "totalMarginUsed": "10"},
+                               "assetPositions": [{"position": {"coin": "ADA", "szi": "-376", "entryPx": "0.7"}}]},
+        "frontendOpenOrders": [{"coin": "ADA", "side": "B", "sz": "188", "oid": 11, "isTrigger": True,
+                                "reduceOnly": True, "triggerPx": "0.75", "orderType": "Stop Market"}],
+        "historicalOrders": [{"order": {"oid": 1, "cloid": "0xabc"}}, {"order": {"oid": 2, "cloid": "0xabc"}}],
+    }
+    monkeypatch.setattr(ha, "_post_info", lambda body, env=None, session=None: answers[body["type"]])
+    monkeypatch.setattr(ha, "fills_paged", lambda addr, start, env=None: [
+        {"coin": "ADA", "sz": "188", "oid": 1, "time": 1500, "dir": "Open Short"},
+        {"coin": "ADA", "sz": "188", "oid": 2, "time": 1600, "dir": "Open Short"}])
+    monkeypatch.setattr(ha, "all_mids", lambda env=None: {"ADA": "0.66"})
+    sent = []
+    for name in ("send_limit_open_with_tpsl", "send_market_close", "send_market_reduce", "send_stop", "cancel_order"):
+        monkeypatch.setattr(he, name, lambda *a, _n=name, **k: sent.append(_n), raising=False)
+    before = dict(store)
+    j = c.get("/api/hl/1d/reconcile?net=mainnet", headers=HDR).get_json()
+    assert j["read_only"] is True and j["network"] == "mainnet"
+    ada = next(r for r in j["rows"] if r["coin"] == "ADA")
+    assert ada["recorded_size"] == 188 and ada["actual_size"] == 376 and ada["severity"] == "CRITICAL"  # 188 of 376 stopped
+    assert ada["duplicate_entry"]["same_cloid"] == ["0xabc"]
+    assert not sent and store == before                                    # nothing placed, nothing written
+    assert full not in json.dumps(j) and j["account_masked"] == ha._mask(full)  # address masked

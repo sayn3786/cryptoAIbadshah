@@ -7962,6 +7962,62 @@ def api_hl_1d_live():
         return jsonify({"ok": False, "error": "Hyperliquid read failed", "network": net}), 502
 
 
+@app.get("/api/hl/1d/reconcile")
+def api_hl_1d_reconcile():
+    """READ-ONLY reconciliation of a 1D book against its Hyperliquid account
+    (?net=testnet|mainnet, ?days= of fills, default 14): position sizes vs the
+    book, entry fills and reductions, duplicate entries (and whether they share
+    one client order id), stop coverage, take-profit integrity, orphans, margin.
+    Same access as /api/hl/1d. Places, cancels and writes NOTHING; anything it
+    could not read is listed under "unavailable", never shown as empty."""
+    b, err = _book_for_request(request.args.get("net"))
+    if err:
+        return err
+    import hl_account as _ha
+    import hl_reconcile as _rc
+    net = b["net"]
+    now_ms = int(time.time() * 1000)
+    days = _int_arg("days", 14, 1, 60)
+    unavailable, book = [], {}
+    try:
+        import kv as _kv
+        raw = _kv.get_strict(b["kv"])
+        book = {} if raw is None else json.loads(raw)
+        if not isinstance(book, dict):
+            raise ValueError("book")
+    except Exception:
+        unavailable.append("book")
+        book = {}
+    if not b["address"]:
+        return jsonify({"configured": False, "network": net})
+    state = orders = fills = mids = hist = None
+    with _ha.using(b["address"], b["key"] or "", b["tag"]):
+        addr = _ha.account_address()
+        reads = {
+            "positions": lambda: _ha._post_info({"type": "clearinghouseState", "user": addr}, env=net),
+            "orders": lambda: _ha._post_info({"type": "frontendOpenOrders", "user": addr}, env=net),
+            "fills": lambda: _ha.fills_paged(addr, now_ms - days * 86_400_000, env=net),
+            "mids": lambda: _ha.all_mids(env=net),
+            "order_history": lambda: _ha._post_info({"type": "historicalOrders", "user": addr}, env=net),
+        }
+        got = {}
+        for name, fn in reads.items():
+            try:
+                got[name] = fn()
+            except Exception:
+                got[name] = None
+                unavailable.append(name)
+        state, orders, fills, mids, hist = (got["positions"], got["orders"], got["fills"], got["mids"],
+                                            got["order_history"])
+    if orders is not None and not isinstance(orders, list):
+        orders = None
+        unavailable.append("orders")
+    rep = _rc.reconcile(net, book, state, orders, fills, mids, hist, now_ms=now_ms, unavailable=unavailable)
+    rep.update(account_masked=_ha._mask(b["address"]), fills_days=days, read_only=True,
+               last_pass=_hl_1d_last(spec=b), safety_guard=bool(getattr(__import__("hl_1d"), "safety_guard_on", lambda: False)()))
+    return jsonify(rep)
+
+
 @app.get("/api/hl/1d/check")
 def api_hl_1d_check():
     """PRE-FLIGHT for a 1D book (?net=), read-only - nothing is signed or sent:

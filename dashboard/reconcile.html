@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="robots" content="noindex" />
+  <title>1D Safety Reconciliation</title>
+  <meta name="theme-color" content="#080d18" />
+  <style>
+    :root {
+      --bg: #080d18; --card: #111827; --card2: #1a2233; --border: #1e2d44;
+      --text: #e2e8f0; --muted: #64748b; --muted2: #94a3b8;
+      --good: #10b981; --bad: #ef4444; --warn: #f59e0b; --info: #6366f1; --line: #38bdf8;
+      --mono: ui-monospace, 'JetBrains Mono', monospace; --font: system-ui, -apple-system, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 var(--font); overflow-x: hidden; }
+    .wrap { max-width: 1240px; margin: 0 auto; padding: 16px; }
+    h1 { font-size: 18px; margin: 0 0 4px; }
+    .muted { color: var(--muted2); }
+    .tabs { display: flex; gap: 8px; margin: 12px 0; }
+    .tabs button { background: var(--card2); color: var(--text); border: 1px solid var(--border); border-radius: 8px;
+                   padding: 8px 14px; font: inherit; cursor: pointer; }
+    .tabs button.on { border-color: var(--line); color: var(--line); }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 14px; margin: 12px 0; }
+    .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+    .kpi b { display: block; font-size: 18px; font-family: var(--mono); }
+    .scroll { overflow-x: auto; }
+    table { border-collapse: collapse; width: 100%; font-size: 13px; }
+    th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--border); vertical-align: top; white-space: nowrap; }
+    td.wrapc { white-space: normal; min-width: 260px; }
+    th { color: var(--muted2); font-weight: 600; }
+    .mono { font-family: var(--mono); }
+    .sev { font-weight: 700; padding: 2px 8px; border-radius: 6px; font-size: 12px; }
+    .CRITICAL { background: #7f1d1d; color: #fecaca; } .HIGH { background: #78350f; color: #fde68a; }
+    .UNKNOWN { background: #312e81; color: #c7d2fe; } .MEDIUM { background: #3f3f46; color: #e4e4e7; }
+    .OK { background: #064e3b; color: #a7f3d0; }
+    .note { font-size: 12px; color: var(--muted2); }
+    ul { margin: 4px 0; padding-left: 18px; }
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <h1>1D safety reconciliation</h1>
+  <div class="note">Read-only. This page places, cancels and changes nothing. Data that could not be read is listed as
+    unavailable, never shown as empty.</div>
+  <div class="tabs" id="tabs"><button data-net="mainnet" class="on">Mainnet</button><button data-net="testnet">Testnet</button>
+    <button id="reload">Refresh</button></div>
+  <div id="out" class="card muted">Loading…</div>
+</div>
+<script>
+(function () {
+  var net = "mainnet";
+  function esc(s) { return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) {
+    return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
+  function n(v, d) { return v == null ? "—" : (typeof v === "number" ? (+v.toFixed(d == null ? 6 : d)).toString() : esc(v)); }
+  function pct(v) { return v == null ? "—" : (v * 100).toFixed(1) + "%"; }
+  function when(ms) { return ms ? new Date(ms).toLocaleString() : "—"; }
+  function sev(s) { return '<span class="sev ' + esc(s) + '">' + esc(s) + "</span>"; }
+  function render(d) {
+    var a = d.account || {}, c = d.counts || {}, h = [];
+    h.push('<div class="kpis">' +
+      '<div class="kpi">Overall<b>' + sev(d.severity) + "</b></div>" +
+      '<div class="kpi">Evidence<b>' + (d.verified ? "verified" : "INCOMPLETE") + "</b></div>" +
+      '<div class="kpi">Positions<b>' + n(a.positions, 0) + " " + esc((a.directions || []).join("/")) + "</b></div>" +
+      '<div class="kpi">Margin used<b>' + (a.margin_used_pct == null ? "—" : a.margin_used_pct + "%") + "</b></div>" +
+      '<div class="kpi">Account value<b>$' + n(a.value_usd, 2) + "</b></div>" +
+      '<div class="kpi">Unrealized P&amp;L<b>$' + n(a.upnl_usd, 2) + "</b></div>" +
+      '<div class="kpi">Read at<b style="font-size:13px">' + when(d.as_of_ms) + "</b></div>" +
+      '<div class="kpi">Last bot pass<b style="font-size:13px">' + esc((d.last_pass || {}).at || "—") + "</b></div>" +
+      "</div>");
+    h.push('<div class="note" style="margin-top:8px">Account ' + esc(d.account_masked) + " · fills window " + n(d.fills_days, 0) +
+      " days · severity counts: " + Object.keys(c).map(function (k) { return esc(k) + " " + c[k]; }).join(", ") +
+      " · safety guard " + (d.safety_guard ? "ON" : "off") + "</div>");
+    if ((d.unavailable || []).length) h.push('<div class="card" style="border-color:var(--warn)">Unavailable: <b>' +
+      esc(d.unavailable.join(", ")) + "</b> — anything depending on it is marked UNKNOWN.</div>");
+    var rows = d.rows || [];
+    h.push('<div class="card scroll"><table><thead><tr><th>Severity</th><th>Coin</th><th>Dir</th><th>Recorded</th>' +
+      "<th>Entry fills</th><th>Reductions</th><th>Expected</th><th>Actual</th><th>Unexplained</th>" +
+      "<th>Stop cover</th><th>Stops</th><th>TPs</th><th>Entry orders</th><th>Issues</th></tr></thead><tbody>" +
+      rows.map(function (r) {
+        var s = r.stops || {}, t = r.tps || {};
+        return "<tr><td>" + sev(r.severity) + "</td><td><b>" + esc(r.coin) + "</b></td><td>" + esc(r.direction) +
+          '</td><td class="mono">' + n(r.recorded_size) + '</td><td class="mono">' + n(r.entry_fills) +
+          '</td><td class="mono">' + n(r.reductions) + '</td><td class="mono">' + n(r.expected_size) +
+          '</td><td class="mono">' + n(r.actual_size) + '</td><td class="mono">' + n(r.unexplained_diff) +
+          '</td><td class="mono">' + (r.stops ? pct(s.cover) + (s.position_wide ? " (position-wide)" : "") : "UNKNOWN") +
+          '</td><td class="mono">' + (r.stops ? n(s.valid_n, 0) + "/" + n(s.n, 0) + " · qty " + n(s.qty) + " · @" + n(s.furthest_px) : "—") +
+          '</td><td class="mono">' + (r.tps ? n(t.n, 0) + " at " + n(t.prices, 0) + " px · qty " + n(t.qty) : "—") +
+          '</td><td class="mono">' + (r.entry_orders ? r.entry_orders.length : "—") +
+          '</td><td class="wrapc"><ul>' + (r.issues || []).map(function (x) { return "<li>" + esc(x) + "</li>"; }).join("") +
+          "</ul></td></tr>";
+      }).join("") + "</tbody></table></div>");
+    if ((d.orphan_orders || []).length) h.push('<div class="card">Orphan reduce-only orders (no position, no resting entry): ' +
+      d.orphan_orders.map(function (o) { return esc(o.coin) + " (" + o.oids.length + ")"; }).join(", ") + "</div>");
+    document.getElementById("out").className = "";
+    document.getElementById("out").innerHTML = h.join("");
+  }
+  function load() {
+    var out = document.getElementById("out");
+    out.className = "card muted"; out.textContent = "Loading " + net + "…";
+    fetch("/api/hl/1d/reconcile?net=" + net, { credentials: "same-origin", headers: { Accept: "application/json" } })
+      .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
+      .then(function (x) {
+        if (!x.ok) { out.textContent = (x.j && x.j.error) || "Not allowed or unavailable."; return; }
+        if (x.j.configured === false) { out.textContent = "No " + net + " 1D account is configured."; return; }
+        render(x.j);
+      })
+      .catch(function () { out.textContent = "Could not load the reconciliation (network or server error)."; });
+  }
+  document.getElementById("tabs").addEventListener("click", function (e) {
+    var b = e.target.closest("button"); if (!b) return;
+    if (b.id === "reload") { load(); return; }
+    net = b.getAttribute("data-net");
+    Array.prototype.forEach.call(document.querySelectorAll("#tabs button[data-net]"), function (x) {
+      x.classList.toggle("on", x === b); });
+    load();
+  });
+  load();
+})();
+</script>
+</body>
+</html>
