@@ -39,7 +39,7 @@ import scalp_score_compare as ssc
 import scalp_struct_compare as ss
 
 DAY_MS = slf.DAY_MS
-LIVE = (sl.SESSION_START_H, sl.SESSION_END_H)
+LIVE = (13, 21)  # Preserve the original study reference window.
 MIN_TRADES, MIN_PF = 30, 1.10
 EXCLUDE = ("PAXG",)
 
