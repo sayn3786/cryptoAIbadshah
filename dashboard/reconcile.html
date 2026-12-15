@@ -42,6 +42,8 @@
     .OK { background: #064e3b; color: #a7f3d0; }
     .note { font-size: 12px; color: var(--muted2); }
     ul { margin: 4px 0; padding-left: 18px; }
+    button.cut { margin-top: 6px; background: #78350f; color: #fde68a; border: 1px solid #b45309; border-radius: 6px;
+                 padding: 4px 8px; font: inherit; font-size: 12px; cursor: pointer; }
   </style>
 </head>
 <body>
@@ -86,7 +88,9 @@
       "<th>Stops</th><th>TPs</th><th>Entry orders</th></tr></thead><tbody>" +
       rows.map(function (r) {
         var s = r.stops || {}, t = r.tps || {};
-        return '<tr><td class="stick"><b>' + esc(r.coin) + "</b></td><td>" + sev(r.severity) + "</td><td>" + esc(r.direction) +
+        var cut = net === "testnet" && r.actual_size != null && r.recorded_size != null && r.actual_size > r.recorded_size &&
+          (r.records || []).length === 1 ? '<br><button class="cut" data-coin="' + esc(r.coin) + '">Cut to recorded</button>' : "";
+        return '<tr><td class="stick"><b>' + esc(r.coin) + "</b>" + cut + "</td><td>" + sev(r.severity) + "</td><td>" + esc(r.direction) +
           '</td><td class="wrapc"><ul>' + (r.issues || []).map(function (x) { return "<li>" + esc(x) + "</li>"; }).join("") +
           (r.notes || []).map(function (x) { return '<li class="muted">' + esc(x) + "</li>"; }).join("") +
           ((r.issues || []).length || (r.notes || []).length ? "" : '<li class="muted">none</li>') +
@@ -115,6 +119,37 @@
       })
       .catch(function () { out.textContent = "Could not load the reconciliation (network or server error)."; });
   }
+  function post(body) {
+    return fetch("/api/hl/1d/reduce-to-record", { method: "POST", credentials: "same-origin",
+      headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify(body) })
+      .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); });
+  }
+  // TESTNET ONLY: dry run -> plan shown -> type the coin -> execute (server re-checks everything)
+  document.getElementById("out").addEventListener("click", function (e) {
+    var b = e.target.closest("button.cut"); if (!b || net !== "testnet") return;
+    var coin = b.getAttribute("data-coin");
+    b.disabled = true;
+    post({ net: "testnet", coin: coin, dry_run: true }).then(function (x) {
+      var p = x.j || {};
+      if (!x.ok || !p.ok) { alert("Not possible: " + (p.reason || p.error || "unknown")); b.disabled = false; return; }
+      var msg = "TESTNET - cut " + p.coin + " " + p.side.toUpperCase() + " from " + p.actual + " to " + p.after +
+        " (the recorded " + p.recorded + ")\n\n- close " + p.excess + " at market (reduce-only)\n- cancel " +
+        p.cancel_oids.length + " take-profit limit orders (the bot re-places TP1/TP2 for " + p.after + ")\n- keep " +
+        p.keep_oids.length + " stop / trigger orders (stop cover after: " + pct(p.stop_cover_after) + ")\n\nType " +
+        p.coin + " to go ahead:";
+      var typed = prompt(msg);
+      if (typed !== p.coin) { b.disabled = false; return; }
+      return post({ net: "testnet", coin: p.coin, dry_run: false, confirm: p.coin, expect_excess: p.excess })
+        .then(function (y) {
+          var r = y.j || {};
+          alert(r.done ? "Done: reduce " + (r.reduce || {}).outcome + ", cancelled " +
+                  (r.cancelled || []).filter(function (c) { return c.ok; }).length + " of " + (r.cancelled || []).length +
+                  " take-profits" + (r.book_saved ? "" : " (book note NOT saved - tell Claude)")
+                : "Not done: " + (r.reason || r.error || "unknown"));
+          load();
+        });
+    }).catch(function () { alert("Request failed - nothing confirmed. Refresh and check."); b.disabled = false; });
+  });
   document.getElementById("tabs").addEventListener("click", function (e) {
     var b = e.target.closest("button"); if (!b) return;
     if (b.id === "reload") { load(); return; }

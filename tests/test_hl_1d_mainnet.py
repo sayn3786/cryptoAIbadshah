@@ -663,3 +663,81 @@ def test_reconcile_endpoint_is_admin_only_and_read_only(client, monkeypatch):
     assert ada["duplicate_entry"]["same_cloid"] == ["0xabc"]
     assert not sent and store == before                                    # nothing placed, nothing written
     assert full not in json.dumps(j) and j["account_masked"] == ha._mask(full)  # address masked
+
+
+@pytest.fixture
+def cut(client, monkeypatch):
+    app, c, store = client
+    import hl_account as ha
+    import hl_exchange as he
+    import kv
+    book = {"s1": {"signal_id": "s1", "coin": "GRAM", "direction": "SHORT", "state": "open", "size": 174,
+                   "sz_decimals": 0, "tps": [0.62465, 0.54631, 0.5], "tps_ok": True, "tp_tries": {"1": 3, "2": 3},
+                   "tp_retry_ms": 5, "placed_ms": 1, "filled_ms": 2}}
+    store[app._hl_1d_key()] = json.dumps(book)
+    pos = {"size": "-834"}
+    orders = ([{"coin": "GRAM", "side": "B", "sz": "1217", "oid": 1, "isTrigger": True, "reduceOnly": True,
+                "triggerPx": "0.78296", "orderType": "Stop Market"}]
+              + [{"coin": "GRAM", "side": "B", "sz": "280", "oid": 100 + k, "isTrigger": False, "reduceOnly": True,
+                  "limitPx": "0.62465", "orderType": "Limit"} for k in range(20)])
+
+    def info(body, env=None, session=None):
+        if body["type"] == "clearinghouseState":
+            return {"marginSummary": {"accountValue": "1000"},
+                    "assetPositions": [{"position": {"coin": "GRAM", "szi": pos["size"], "entryPx": "0.7"}}]}
+        return orders
+    monkeypatch.setattr(ha, "_post_info", info)
+    monkeypatch.setattr(kv, "get_strict", lambda k: store.get(k))
+    locks = set()
+    monkeypatch.setattr(kv, "claim_durable", lambda k, ttl_seconds=0: (k not in locks) and not locks.add(k))
+    monkeypatch.setattr(kv, "release", lambda k: locks.discard(k))
+    calls = {"reduce": [], "cancel": [], "resp": {"status": "ok", "response": {"type": "order", "data": {
+        "statuses": [{"filled": {"totalSz": "660", "avgPx": "0.7", "oid": 9}}]}}}}
+
+    def reduce(coin, size, cloid, env=None):
+        calls["reduce"].append((coin, size, env))
+        return calls["resp"]
+    monkeypatch.setattr(he, "send_market_reduce", reduce)
+    monkeypatch.setattr(he, "cancel_order", lambda coin, oid, env=None: calls["cancel"].append(oid) or {"status": "ok"})
+    return app, c, store, calls, locks
+
+
+def test_cut_to_record_is_testnet_only_and_dry_run_by_default(cut):
+    app, c, store, calls, _ = cut
+    r = c.post("/api/hl/1d/reduce-to-record", json={"net": "mainnet", "coin": "ADA"}, headers=HDR)
+    assert r.status_code == 403
+    assert c.post("/api/hl/1d/reduce-to-record", json={"net": "testnet", "coin": "GRAM"}).status_code == 401
+    j = c.post("/api/hl/1d/reduce-to-record", json={"net": "testnet", "coin": "GRAM"}, headers=HDR).get_json()
+    assert j["dry_run"] and j["ok"] and j["excess"] == 660 and len(j["cancel_oids"]) == 20
+    assert not calls["reduce"] and not calls["cancel"]
+
+
+def test_cut_to_record_needs_confirm_and_the_same_excess(cut):
+    app, c, store, calls, locks = cut
+    base = {"net": "testnet", "coin": "GRAM", "dry_run": False}
+    assert c.post("/api/hl/1d/reduce-to-record", json=base, headers=HDR).status_code == 400
+    r = c.post("/api/hl/1d/reduce-to-record", json={**base, "confirm": "GRAM", "expect_excess": 500}, headers=HDR)
+    assert r.status_code == 409 and not calls["reduce"]
+    locks.add(app._hl_1d_key() + ":pass_lock")                               # the bot is mid-pass
+    r = c.post("/api/hl/1d/reduce-to-record", json={**base, "confirm": "GRAM", "expect_excess": 660}, headers=HDR)
+    assert r.status_code == 409 and not calls["reduce"]
+
+
+def test_cut_to_record_executes_once_and_keeps_the_stop(cut):
+    app, c, store, calls, locks = cut
+    body = {"net": "testnet", "coin": "GRAM", "dry_run": False, "confirm": "GRAM", "expect_excess": 660}
+    j = c.post("/api/hl/1d/reduce-to-record", json=body, headers=HDR).get_json()
+    assert j["done"] and calls["reduce"] == [("GRAM", 660, "testnet")]
+    assert sorted(calls["cancel"]) == list(range(100, 120)) and 1 not in calls["cancel"]
+    r = json.loads(store[app._hl_1d_key()])["s1"]
+    assert r["tp_tries"] == {} and r["tps_ok"] is False and "tp_retry_ms" not in r and r["reduced_to_record"]["excess"] == 660
+    assert not locks                                                          # lock released
+
+
+def test_cut_to_record_unconfirmed_reduce_cancels_nothing(cut):
+    app, c, store, calls, _ = cut
+    calls["resp"] = {"status": "err", "response": "timeout"}
+    body = {"net": "testnet", "coin": "GRAM", "dry_run": False, "confirm": "GRAM", "expect_excess": 660}
+    r = c.post("/api/hl/1d/reduce-to-record", json=body, headers=HDR)
+    assert r.status_code == 502 and calls["reduce"] and not calls["cancel"]
+    assert json.loads(store[app._hl_1d_key()])["s1"]["tp_tries"] == {"1": 3, "2": 3}   # book untouched
