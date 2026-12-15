@@ -408,14 +408,21 @@ def open_position(signal: Dict[str, Any], *, account_state: Dict[str, Any],
                     "drift_pct": round(drift * 100, 3),
                     "allowed_pct": round(allowed * 100, 3)}
 
-    # Collateral available to back a perp. In a UNIFIED / portfolio-margin
-    # account (Hyperliquid's default) the perps accountValue reads 0 / "not
-    # meaningful" and the spot USDC is the usable margin, so take the larger of
-    # the two. Unknown (both None) leaves the margin check to the exchange.
-    perps_free = account_state.get("account_value_usd")
-    spot_free = account_state.get("spot_usdc_usd")
-    free = None if (perps_free is None and spot_free is None) \
-        else max(perps_free or 0.0, spot_free or 0.0)
+    if e == "testnet" and "scalp_free_usd" in cfg:
+        # Repeat the admission check at the live mark using the same remaining budget.
+        import math
+        free = cfg["scalp_free_usd"]
+        if type(free) not in (int, float) or not math.isfinite(free) or free < 0:
+            return {"ok": False, "reason": "MARGIN_UNKNOWN"}
+    else:
+        # Collateral available to back a perp. In a UNIFIED / portfolio-margin
+        # account (Hyperliquid's default) the perps accountValue reads 0 / "not
+        # meaningful" and the spot USDC is the usable margin, so take the larger of
+        # the two. Unknown (both None) leaves the margin check to the exchange.
+        perps_free = account_state.get("account_value_usd")
+        spot_free = account_state.get("spot_usdc_usd")
+        free = None if (perps_free is None and spot_free is None) \
+            else max(perps_free or 0.0, spot_free or 0.0)
     plan = hl_meta.can_place(
         signal.get("symbol"), mark,
         notional_usd=cfg["notional_usd"], leverage=cfg["leverage"],

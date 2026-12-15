@@ -439,3 +439,15 @@ def test_already_handled_signals_need_no_price_lookup(monkeypatch):
     r = _open(monkeypatch, mark_px=None, known_fn=lambda *a, **k: True,
               mark_fn=lambda *a, **k: pytest.fail("no price lookup for a placed signal"))
     assert r["reason"] == "ALREADY_PLACED"
+
+
+@pytest.mark.parametrize("budget,reason", [(None, "MARGIN_UNKNOWN"), (float("nan"), "MARGIN_UNKNOWN"),
+                                            (0.01, "INSUFFICIENT_MARGIN"), (541.52792682, None)])
+def test_scalp_live_mark_uses_remaining_budget(monkeypatch, budget, reason):
+    _arm(monkeypatch)
+    sender = _Sender()
+    account = dict(account_value_usd=0 if not reason else 1000, open_positions=[])
+    result = _open(monkeypatch, account=account, send_fn=sender,
+                   cfg={**hx.caps(), "scalp_free_usd": budget})
+    assert result.get("reason") == reason
+    assert len(sender.calls) == int(reason is None)

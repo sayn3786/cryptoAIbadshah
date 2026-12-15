@@ -192,7 +192,8 @@ def test_the_book_remembers_a_stop_out_and_blocks_the_same_way(app_mod, market, 
              {"coin": "ETH", "dir": "Close Long", "px": "98.98", "sz": "1", "time": 2,
               "closedPnl": "-1.02", "fee": "0.05"}]
     monkeypatch.setattr(hl_account, "_post_info",
-                        lambda body, *a, **k: fills if body.get("type") == "userFills" else [])
+                        lambda body, *a, **k: "disabled" if body["type"] == "userAbstraction" else
+                        fills if body.get("type") == "userFills" else [])
     market["positions"] = []                                             # the stop took it
     app_mod._scalp_hl([], H)
     mem = app_mod._scalp_exits()
@@ -217,7 +218,7 @@ def test_a_gone_scalp_without_fills_is_unknown_not_a_stop(app_mod, market, monke
     def info(body, *a, **k):
         if body.get("type") == "userFills":
             raise RuntimeError("fills unavailable")
-        return []
+        return "disabled" if body["type"] == "userAbstraction" else []
     monkeypatch.setattr(hl_account, "_post_info", info)
     market["positions"] = []
     app_mod._scalp_hl([], H)
@@ -684,7 +685,7 @@ def _pre_nov17_scalp_defaults(monkeypatch):
 def test_equity_and_spot_cannot_substitute_for_margin(app_mod, market, monkeypatch, free):
     import hl_account
     monkeypatch.setattr(hl_account, "account_state", lambda: dict(
-        open_positions=[], account_value_usd=102.75, withdrawable_usd=free))
+        address="0xabc", env="testnet", open_positions=[], account_value_usd=102.75, withdrawable_usd=free))
     monkeypatch.setattr(hl_account, "spot_usdc", lambda: 1000)
     out = app_mod._scalp_hl([engine("ETH")], 2 * H)
     assert out["results"][0]["ok"] is False
@@ -694,7 +695,7 @@ def test_equity_and_spot_cannot_substitute_for_margin(app_mod, market, monkeypat
 def test_two_entries_cannot_spend_same_margin(app_mod, market, monkeypatch):
     import hl_account
     monkeypatch.setattr(hl_account, "account_state", lambda: dict(
-        open_positions=[], account_value_usd=1000, withdrawable_usd=75))
+        address="0xabc", env="testnet", open_positions=[], account_value_usd=1000, withdrawable_usd=75))
     out = app_mod._scalp_hl([engine("ETH"), engine("SOL")], 2 * H)
     assert len(market["opened"]) == 1
     assert not out["results"][1]["ok"]
@@ -772,3 +773,61 @@ def test_missing_positions_cannot_confirm_flat(app_mod, monkeypatch, fields):
     state.update(hl_account.parse_state({"marginSummary": {"accountValue": "100"},
                                          "assetPositions": []}, "test", "testnet"))
     assert app_mod._scalp_left_open("ETH") == 0
+
+
+def _margin_snapshot(monkeypatch, mode, balances, withdrawable=5.115295):
+    import hl_account
+    def info(body, **kwargs):
+        if body["type"] == "frontendOpenOrders":
+            return []
+        value = mode if body["type"] == "userAbstraction" else balances
+        if isinstance(value, Exception):
+            raise value
+        return value if body["type"] == "userAbstraction" else {"balances": value}
+    monkeypatch.setattr(hl_account, "_post_info", info)
+    monkeypatch.setattr(hl_account, "account_state", lambda: dict(
+        address="0xabc", env="testnet", open_positions=[], account_value_usd=103.77208,
+        withdrawable_usd=withdrawable))
+
+
+def _usdc(total="640.18471182", hold="98.656785"):
+    return dict(coin="USDC", token=0, total=total, hold=hold)
+
+
+def test_unified_snapshot_reaches_final_market_check(app_mod, market, monkeypatch):
+    import hl_autoexec
+    _margin_snapshot(monkeypatch, "unifiedAccount", [_usdc()])
+    monkeypatch.setenv("SCALP_FIXED_MARGIN_USD", "100")
+    monkeypatch.setenv("SCALP_MAX_RISK_USD", "100")
+    budgets = []
+    execute = hl_autoexec.execute
+    def capture(signals, **kwargs):
+        budgets.append(kwargs["cfg"]["scalp_free_usd"])
+        return execute(signals, **kwargs)
+    monkeypatch.setattr(hl_autoexec, "execute", capture)
+    app_mod._scalp_hl([engine("ETH"), engine("SOL")], 2 * H)
+    assert budgets == pytest.approx([541.52792682, 441.52792682])
+    assert len(market["opened"]) == 2
+
+
+@pytest.mark.parametrize("mode,balances", [
+    ("unifiedAccount", []), ("unifiedAccount", [_usdc(), _usdc()]),
+    ("unifiedAccount", [{"coin": "USDC", "token": 0, "total": "500"}]),
+    ("unifiedAccount", [_usdc(hold="NaN")]), ("unifiedAccount", [_usdc(total="Infinity")]),
+    ("unifiedAccount", [_usdc(hold="-1")]), ("unifiedAccount", [_usdc(hold="700")]),
+    ("unifiedAccount", TimeoutError()), (TimeoutError(), [_usdc()]),
+    ("portfolioMargin", [_usdc()]), (None, [_usdc()]), ("unknown", [_usdc()]),
+])
+def test_bad_margin_evidence_cannot_use_large_perp_balance(app_mod, market, monkeypatch, mode, balances):
+    _margin_snapshot(monkeypatch, mode, balances, withdrawable=1000)
+    out = app_mod._scalp_hl([engine("ETH")], 2 * H)
+    assert out["results"][0]["reason"] == "MARGIN_UNKNOWN"
+    assert not market["opened"]
+
+
+@pytest.mark.parametrize("mode,hold", [("unifiedAccount", "639"), ("disabled", "0"), ("default", "0")])
+def test_no_spending_held_or_separate_spot(app_mod, market, monkeypatch, mode, hold):
+    _margin_snapshot(monkeypatch, mode, [_usdc(hold=hold)])
+    out = app_mod._scalp_hl([engine("ETH")], 2 * H)
+    assert out["results"][0]["reason"] == "INSUFFICIENT_MARGIN"
+    assert not market["opened"]

@@ -594,6 +594,35 @@ def spot_usdc_detail(address: Optional[str] = None, *, env: Optional[str] = None
                                         env=env, session=session))
 
 
+def scalp_testnet_free_usd(state: Dict[str, Any]) -> Optional[float]:
+    """Resolve this pass's collateral without adding overlapping spot/perp balances."""
+    import math
+    from decimal import Decimal, InvalidOperation
+
+    address = account_address()
+    if not address or state.get("address") != address or state.get("env") != "testnet":
+        return None
+    mode = _post_info({"type": "userAbstraction", "user": address}, env="testnet")
+    if mode in ("disabled", "default"):
+        return state.get("withdrawable_usd")
+    if mode != "unifiedAccount":
+        return None
+    snapshot = _post_info({"type": "spotClearinghouseState", "user": address}, env="testnet")
+    if not isinstance(snapshot, dict) or not isinstance(snapshot.get("balances"), list):
+        return None
+    usdc = [b for b in snapshot["balances"] if isinstance(b, dict) and b.get("coin") == "USDC"]
+    if len(usdc) != 1 or type(usdc[0].get("token")) is not int or usdc[0]["token"] != 0:
+        return None
+    try:
+        total, hold = (Decimal(str(usdc[0][k])) for k in ("total", "hold"))
+        if not total.is_finite() or not hold.is_finite() or not 0 <= hold <= total:
+            return None
+        free = float(total - hold)
+        return free if math.isfinite(free) else None
+    except (KeyError, InvalidOperation, OverflowError):
+        return None
+
+
 def balance_view(perps_value: Optional[float], perps_free: Optional[float],
                  spot_total: Optional[float], spot_hold: Optional[float]) -> Dict[str, Any]:
     """One honest picture of the money. On a UNIFIED account (Hyperliquid shows
