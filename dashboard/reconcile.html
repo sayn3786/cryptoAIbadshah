@@ -63,9 +63,9 @@
       '<div class="kpi">Overall<b>' + sev(d.severity) + "</b></div>" +
       '<div class="kpi">Evidence<b>' + (d.verified ? "verified" : "INCOMPLETE") + "</b></div>" +
       '<div class="kpi">Positions<b>' + n(a.positions, 0) + " " + esc((a.directions || []).join("/")) + "</b></div>" +
-      '<div class="kpi">Balance<b>$' + n(a.balance_usd, 2) + "</b></div>" +
-      '<div class="kpi">In use<b>$' + n(a.in_use_usd, 2) + " · " + (a.margin_used_pct == null ? "—" : a.margin_used_pct + "%") + "</b></div>" +
-      '<div class="kpi">Free<b>$' + n(a.free_usd, 2) + "</b></div>" +
+      '<div class="kpi">Total USDC<b>$' + n(a.balance_usd, 2) + "</b></div>" +
+      '<div class="kpi">In use (margin)<b>$' + n(a.in_use_usd, 2) + " · " + (a.margin_used_pct == null ? "—" : a.margin_used_pct + "%") + "</b></div>" +
+      '<div class="kpi">Available USDC<b>$' + n(a.free_usd, 2) + "</b></div>" +
       '<div class="kpi">Unrealized P&amp;L<b>$' + n(a.upnl_usd, 2) + "</b></div>" +
       '<div class="kpi">Read at<b style="font-size:13px">' + when(d.as_of_ms) + "</b></div>" +
       '<div class="kpi">Last bot pass<b style="font-size:13px">' + esc((d.last_pass || {}).at || "—") + "</b></div>" +

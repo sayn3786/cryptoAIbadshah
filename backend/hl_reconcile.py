@@ -228,7 +228,10 @@ def reconcile(net: str, book: Dict[str, Dict[str, Any]], state: Any, orders: Any
                        reductions=reduced,
                        # what should be held: what the BOOK meant to enter (a partly filled entry
                        # counts only what filled), less what the exchange has since closed
-                       expected_size=round((min(recorded, entry_sz) if entry_sz else recorded) - reduced, 10) if open_rs else None)
+                       expected_size=max(0.0, round((min(recorded, entry_sz) if entry_sz else recorded) - reduced, 10))
+                       if open_rs else None,
+                       exchange_consistent=(abs(entry_sz - reduced - (pos[coin]["size"] if coin in pos else 0.0))
+                                            <= max(1e-9, SIZE_TOL * max(entry_sz, 1e-12))) if entry_sz else None)
             n_expected = max(1, len(open_rs))
             if len(oids) > n_expected:
                 same = [c for c, lst in cl.items() if len(lst) > 1]
@@ -240,7 +243,8 @@ def reconcile(net: str, book: Dict[str, Dict[str, Any]], state: Any, orders: Any
                 levels.append("HIGH")
             if entry_sz and recorded and entry_sz > recorded * (1 + SIZE_TOL):
                 row["issues"].append(f"exchange entry fills {entry_sz:g} > recorded entry {recorded:g} "
-                                     f"({entry_sz / recorded:.2f}x)")
+                                     f"({entry_sz / recorded:.2f}x): {entry_sz - recorded:g} more was entered than "
+                                     "the book placed")
                 levels.append("HIGH")
         else:
             row.update(entry_fills=None, entry_orders=None, reductions=None, expected_size=None)
