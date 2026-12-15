@@ -8992,12 +8992,16 @@ def _scalp_size(sym, coin, setup, *, acct, table, recs):
     if book + plan["notional_usd"] > _sl.max_exposure_usd() + 1e-9:
         return None, {"symbol": sym, "ok": False, "reason": "MAX_EXPOSURE",
                       "scalp_exposure_usd": round(book, 2)}
-    # Reserve against this snapshot even on uncertain sends. Reset on the next pass.
     margin = plan["notional_usd"] / plan["leverage"]
     if not math.isfinite(margin) or margin <= 0 or margin > free:
         return None, {"symbol": sym, "ok": False, "reason": "INSUFFICIENT_MARGIN"}
-    acct["_scalp_reserved_usd"] = acct.get("_scalp_reserved_usd", 0.0) + margin
     return plan, None
+
+
+def _scalp_reserve_margin(acct, plan):
+    """Reserve after admission, retaining the reservation on uncertain sends."""
+    margin = plan["notional_usd"] / plan["leverage"]
+    acct["_scalp_reserved_usd"] = acct.get("_scalp_reserved_usd", 0.0) + margin
 
 
 def _scalp_stop_ack(response):
@@ -9051,6 +9055,7 @@ def _scalp_market(setup, *, acct, table, recs, now_ms, orders=None,
     if observation_order_functions is not None and _he.hl_account._env() == "testnet":
         observe_kwargs = dict(open_fn=observation_order_functions[0],
                               exit_fn=observation_order_functions[1])
+    _scalp_reserve_margin(acct, plan)
     out = _ax.execute([sig], account_state=acct, table=table, cfg=cfg, open_orders=orders,
                       **observe_kwargs)
     r = (out.get("results") or [{}])[0]
@@ -9310,6 +9315,7 @@ def _scalp_add_fixed(rec, setup, st, *, mark, table, acct, recs, batch=None,
     if why:
         return {"symbol": sym, "ok": False, "reason": why}
     sid, ts = _sl.signal_id(sym), setup["slot_ms"]
+    _scalp_reserve_margin(acct, plan)
     try:
         ok, _d = _he.order_accepted(_he.send_market_open(
             coin, long, plan["size"], _hx.client_order_id(sid, "add", ts), leverage=lev))
@@ -9390,6 +9396,7 @@ def _scalp_add(rec, setup, st, add, *, mark, table, acct, recs, batch=None,
         return {"symbol": sym, "ok": False, "reason": why}
     long = st["side"] == "long"
     sid, ts = _sl.signal_id(sym), setup["slot_ms"]
+    _scalp_reserve_margin(acct, plan)
     try:
         ok, _d = _he.order_accepted(_he.send_market_open(
             coin, long, plan["size"], _hx.client_order_id(sid, "add", ts),
@@ -9566,6 +9573,7 @@ def _scalp_place(setup, *, acct, table, recs, now_ms, orders=None) -> dict:
         return reject
     sz = int((table.get(coin) or {}).get("sz_decimals") or 0)
     px, sl, tp = (_hm.round_price(v, sz) for v in (setup["limit"], setup["sl"], setup["target"]))
+    _scalp_reserve_margin(acct, plan)
     try:
         resp = _he.send_limit_open_with_tpsl(
             coin, setup["direction"] == "LONG", plan["size"], px, sl, tp, cloid=cloid,

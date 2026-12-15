@@ -289,6 +289,8 @@ def test_adds_are_off_by_default(app_mod, hl_fake, monkeypatch):
 
 
 def test_an_add_needs_a_distinct_fresh_setup(app_mod, hl_fake, monkeypatch):
+    monkeypatch.setattr(app_mod, "_scalp_reserve_margin",
+                        lambda *args: pytest.fail("rejected add reserved funds"))
     monkeypatch.setenv("SCALP_MAX_ADDS", "2")
     calls, _pos, setup = _add_world(app_mod, hl_fake, monkeypatch, last_entry_slot=9,
                                     reset_since_entry=True)
