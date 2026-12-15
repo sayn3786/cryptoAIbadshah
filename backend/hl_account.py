@@ -110,9 +110,12 @@ def parse_state(data: Any, address: str, env: Optional[str] = None) -> Dict[str,
     data = data or {}
     ms = data.get("marginSummary") or {}
     positions = []
+    incomplete = not isinstance(data.get("assetPositions"), list)
     for ap in data.get("assetPositions") or []:
         p = ap.get("position") or {}
         szi = _num(p.get("szi"))
+        if szi is None or not p.get("coin"):
+            incomplete = True
         if not szi:                                   # flat / zero-size → skip
             continue
         lev = p.get("leverage") or {}
@@ -137,6 +140,7 @@ def parse_state(data: Any, address: str, env: Optional[str] = None) -> Dict[str,
         "total_margin_used_usd": _num(ms.get("totalMarginUsed")),
         "total_notional_usd": _num(ms.get("totalNtlPos")),
         "withdrawable_usd": _num(data.get("withdrawable")),
+        **({"positions_incomplete": True} if incomplete else {}),
         "open_positions": positions,
         "open_position_count": len(positions),
         # This adapter can only READ. Nothing here (or downstream of it yet) can

@@ -8957,7 +8957,8 @@ def _scalp_size(sym, coin, setup, *, acct, table, recs):
     import scalp_live as _sl
     import hl_meta as _hm
     import math
-    if any(r.get("protection") == "UNPROTECTED_OPEN" for r in recs.values()):
+    if any(r.get("protection") in ("UNPROTECTED_OPEN", "ADD_UNWIND_FAILED", "STOP_UNVERIFIED")
+           for r in recs.values()):
         return None, {"symbol": sym, "ok": False, "reason": "UNRESOLVED_PROTECTION"}
     lease = acct.get("_scalp_lease")
     if lease:
@@ -9124,7 +9125,7 @@ def _scalp_left_open(coin: str) -> Optional[float]:
         import hl_account as _ha
         state = _ha.account_state()
         positions = state.get("open_positions")
-        if not isinstance(positions, list) or state.get("account_value_usd") is None:
+        if state.get("positions_incomplete") or not isinstance(positions, list) or state.get("account_value_usd") is None:
             return None
         for p in positions:
             if str(p.get("coin") or "").upper() == coin.upper():
@@ -9653,6 +9654,8 @@ def _scalp_hl(setups, now_ms, reads=None, *, observation_pilot=None) -> dict:
     try:
         with _hl_execute_lock:
             acct = dict(_ha.account_state())
+            if acct.get("positions_incomplete"):
+                return {"ran": False, "reason": "POSITIONS_UNKNOWN"}
             acct["_scalp_lease"] = (lock, token)
             try:
                 acct["spot_usdc_usd"] = _ha.spot_usdc()

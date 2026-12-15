@@ -749,3 +749,24 @@ def test_unknown_replacement_preserves_old_stop(app_mod, monkeypatch):
     result = app_mod._scalp_protect_add("ETH", long=True, before=5, added=2,
         stop_px=99, stops=[{"oid": 1}], sid="test", ts=123)
     assert reduced == [2] and result["reason"] == "ADD_UNWOUND"
+
+
+@pytest.mark.parametrize("protection", ["ADD_UNWIND_FAILED", "UNPROTECTED_OPEN", "STOP_UNVERIFIED"])
+def test_unresolved_exposure_blocks_other_coins(app_mod, protection):
+    plan, reject = app_mod._scalp_size("ETH", "ETH", engine("ETH"),
+        acct={"withdrawable_usd": 1000}, table={}, recs={"BTC": {"protection": protection}})
+    assert plan is None and reject["reason"] == "UNRESOLVED_PROTECTION"
+
+
+@pytest.mark.parametrize("fields", [{}, {"assetPositions": None},
+                                    {"assetPositions": [{"position": {"coin": "ETH"}}]}])
+def test_missing_positions_cannot_confirm_flat(app_mod, monkeypatch, fields):
+    import hl_account
+    state = hl_account.parse_state({"marginSummary": {"accountValue": "100"}, **fields},
+                                   "test", "testnet")
+    monkeypatch.setattr(hl_account, "account_state", lambda: state)
+    assert app_mod._scalp_left_open("ETH") is None
+    state.clear()
+    state.update(hl_account.parse_state({"marginSummary": {"accountValue": "100"},
+                                         "assetPositions": []}, "test", "testnet"))
+    assert app_mod._scalp_left_open("ETH") == 0
