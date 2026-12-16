@@ -7571,6 +7571,14 @@ def _hl_1d_pass_run(now_ms, b, book) -> dict:
             except Exception:
                 total = None
             conf, scale = _h1.risk_scale(conf, total, net)
+            if b.get("source") == "vercel" and _autotune_on():
+                try:
+                    import auto_tune as _at
+                    conf = _at.apply_to_conf(conf, _autotune_state(), net)
+                except Exception:
+                    pass                                 # the env settings stay in force
+                if net == "testnet":
+                    _autotune_daily(now_ms)
             block = _h1.new_trades_block(book, now_ms, net=net, paused=_book_paused(b), conf=conf, drift_since=since)
             if block:
                 cap = 0                                  # paused / daily loss stop / drift: follow, open nothing
@@ -8151,6 +8159,131 @@ def api_hl_1d_reduce_to_record():
             _kv.release(lock)
         except Exception:
             pass
+
+
+# ── Auto-tune (auto_tune.py): testnet first; mainnet only with HL_AUTO_TUNE_MAINNET ──
+AUTOTUNE_STATE, AUTOTUNE_VERDICT = "hl:autotune:state", "hl:autotune:verdict"
+
+
+def _autotune_on() -> bool:
+    return os.getenv("HL_AUTO_TUNE", "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _autotune_mainnet() -> bool:
+    return os.getenv("HL_AUTO_TUNE_MAINNET", "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _autotune_state():
+    import auto_tune as _at
+    import kv as _kv
+    try:
+        st = json.loads(_kv.get_strict(AUTOTUNE_STATE) or "null")
+    except Exception:
+        return None                                      # unreadable: no overrides (env settings)
+    return st if isinstance(st, dict) else _at.empty_state()
+
+
+def _autotune_inputs():
+    """Both Vercel books and their drift alarms, for the daily check."""
+    import hl_1d as _h1
+    books, drift = {}, {}
+    for net in ("testnet", "mainnet"):
+        try:
+            b = _env_book(net)
+            books[net] = _kv_book(b["kv"])
+            drift[net] = bool(_h1.drift(books[net], _book_resumed_ms(b)).get("tripped"))
+        except Exception:
+            books[net], drift[net] = {}, False
+    return books, drift
+
+
+def _autotune_save_and_say(state, actions):
+    import kv as _kv
+    _kv.set_value(AUTOTUNE_STATE, json.dumps(state), ttl_seconds=3650 * 86_400)
+    for a in actions:
+        if a.get("kind") in ("no_change",):
+            continue
+        try:
+            _scalp_private(f"🧪 Auto-tune · {a['text']}")
+        except Exception:
+            pass
+
+
+def _autotune_daily(now_ms):
+    """Once per UTC day (from the testnet pass): reverts, the mainnet schedule,
+    promotion at the weekly / monthly close. Never raises."""
+    try:
+        import auto_tune as _at
+        import kv as _kv
+        t = datetime.fromtimestamp(now_ms / 1000, timezone.utc)
+        if t.hour != 0 or not 10 <= t.minute < 30:      # once a day, after the daily close
+            return
+        day = t.strftime("%Y-%m-%d")
+        if not _kv.claim_once(f"hl:autotune:tick:{day}", ttl_seconds=3 * 86_400):
+            return
+        state = _autotune_state()
+        if state is None:
+            return
+        verdict = json.loads(_kv.get_value(AUTOTUNE_VERDICT) or "{}")
+        books, drift = _autotune_inputs()
+        acts = _at.tick(state, books, drift, verdict, now_ms, enabled=True, mainnet_allowed=_autotune_mainnet())
+        if acts:
+            _autotune_save_and_say(state, acts)
+    except Exception:
+        app.logger.exception("auto-tune daily check failed")
+
+
+@app.post("/api/hl/autotune/verdict")
+def api_autotune_verdict():
+    """The weekly replay's verdict (GitHub Actions, auto_tune.py --post). Server
+    token only. Stores it, maybe starts a TESTNET change (HL_AUTO_TUNE=1), runs
+    the daily check, and tells the owner's private Telegram."""
+    if not _server_token_ok():
+        return jsonify({"error": "unauthorized"}), 401
+    import auto_tune as _at
+    import kv as _kv
+    verdict = request.get_json(silent=True) or {}
+    if not isinstance(verdict.get("pairs"), list):
+        return jsonify({"error": "bad verdict"}), 400
+    now_ms = int(time.time() * 1000)
+    verdict["received_ms"] = now_ms
+    _kv.set_value(AUTOTUNE_VERDICT, json.dumps(verdict), ttl_seconds=60 * 86_400)
+    state = _autotune_state()
+    if state is None:
+        return jsonify({"ok": False, "reason": "auto-tune state unreadable - nothing changed"}), 503
+    acts = _at.on_verdict(state, verdict, now_ms, enabled=_autotune_on())
+    if _autotune_on():
+        books, drift = _autotune_inputs()
+        acts += _at.tick(state, books, drift, verdict, now_ms, enabled=True, mainnet_allowed=_autotune_mainnet())
+    try:
+        _scalp_private(_at.render(verdict))
+    except Exception:
+        pass
+    _autotune_save_and_say(state, acts)
+    return jsonify({"ok": True, "actions": acts, "settings": {n: _at.settings(state, n) for n in ("testnet", "mainnet")}})
+
+
+@app.get("/api/hl/autotune")
+def api_autotune():
+    """Admin: the active tuned settings per network, the change history, the
+    pending mainnet step and the latest weekly verdict's passing pairs."""
+    guard = _require_hl_admin()
+    if guard:
+        return guard
+    import auto_tune as _at
+    import kv as _kv
+    state = _autotune_state()
+    try:
+        verdict = json.loads(_kv.get_value(AUTOTUNE_VERDICT) or "{}")
+    except Exception:
+        verdict = {}
+    return jsonify({"enabled": _autotune_on(), "mainnet_allowed": _autotune_mainnet(),
+                    "state_readable": state is not None,
+                    "settings": {n: _at.settings(state, n) for n in ("testnet", "mainnet")},
+                    "changes": (state or {}).get("changes", [])[-20:], "pending": (state or {}).get("pending"),
+                    "verdict": {"received_ms": verdict.get("received_ms"), "n_signals": verdict.get("n_signals"),
+                                "passing": [p for p in verdict.get("pairs") or [] if p.get("pass")]},
+                    "menu": _at.MENU})
 
 
 @app.get("/api/hl/1d/check")
