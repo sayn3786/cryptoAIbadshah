@@ -390,7 +390,8 @@
     COIN_BUSY: "already trading this coin", RECENTLY_CLOSED: "a trade on this coin the same way closed under 48 hours ago", ALREADY_PLACED: "another run already placed it",
     THIN_BOOK: "order book too thin (spread over 0.5% or under $10k within 1%)", PRICE_MOVED_ON: "price already past the stop or TP1",
     MAX_EXPOSURE: "would go over the max exposure", INSUFFICIENT_MARGIN: "not enough margin",
-    BELOW_MIN_NOTIONAL: "size under Hyperliquid's $10 minimum"
+    BELOW_MIN_NOTIONAL: "size under Hyperliquid's $10 minimum",
+    HALVING_MID_SHORT: "no new shorts 6-18 months after a BTC halving (switch on)"
   };
   function skipTxt(code) {
     code = String(code || "");

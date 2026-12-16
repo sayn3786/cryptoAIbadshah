@@ -275,6 +275,48 @@ def reentry_gap_h() -> float:
         return REENTRY_GAP_H
 
 
+# BTC halving MID phase (6-18 months after a halving): 1D shorts lost or made
+# nothing there in both cycles tested (2020 -0.29R, 2024 0.00R per trade), and a
+# higher strength bar made it worse (halving_cycle_test, mid_short_floor_test,
+# Dec 16 2026). Two cycles only, so OFF by default: HL_1D_MID_SHORT_SKIP=1
+# (HL_1D_MAINNET_MID_SHORT_SKIP on mainnet) skips new 1D shorts in that phase.
+# The 2028 date is an estimate; HL_1D_LAST_HALVING=YYYY-MM-DD sets the real one.
+HALVINGS = ("2016-07-09", "2020-05-11", "2024-04-20", "2028-04-20")
+MID_PHASE_MONTHS = (6.0, 18.0)
+
+
+def _halving_dates() -> List[datetime]:
+    out = []
+    raw = list(HALVINGS)
+    extra = os.getenv("HL_1D_LAST_HALVING", "").strip()
+    if extra:
+        raw.append(extra)
+    for x in raw:
+        try:
+            out.append(datetime.strptime(x, "%Y-%m-%d").replace(tzinfo=timezone.utc))
+        except ValueError:
+            continue
+    return sorted(out)
+
+
+def halving_months(now_ms: int) -> Optional[float]:
+    """Months since the last halving on or before now (None before the first)."""
+    now = datetime.fromtimestamp(now_ms / 1000, tz=timezone.utc)
+    past = [d for d in _halving_dates() if d <= now]
+    if not past:
+        return None
+    return (now - past[-1]).days / 30.44
+
+
+def halving_mid(now_ms: int) -> bool:
+    m = halving_months(now_ms)
+    return m is not None and MID_PHASE_MONTHS[0] <= m < MID_PHASE_MONTHS[1]
+
+
+def mid_short_skip_on(net: Optional[str] = None) -> bool:
+    return _flag(_var("HL_1D_MID_SHORT_SKIP", net))
+
+
 def closed_recently(book: Dict[str, Dict[str, Any]], coin: str, direction: str, ref_ms: int,
                     gap_h: Optional[float] = None) -> bool:
     """A FILLED trade on `coin` the same way closed less than the gap before
@@ -577,6 +619,7 @@ def step(book: Dict[str, Dict[str, Any]], picks: List[Dict[str, Any]], *, io: An
     # Replay protection is mandatory on mainnet even if the wider guard is off.
     mainnet = getattr(io, "network", None) == "mainnet"
     protect_entry = mainnet or guard
+    mid_short_skip = mid_short_skip_on("mainnet" if mainnet else None)
     if guard and not _call(io, "state_ok", True):
         out["blocked_by"] = "STATE_UNKNOWN"
         out["errors"].append({"step": "account read", "error": "account state not verified - pass skipped, "
@@ -680,6 +723,9 @@ def step(book: Dict[str, Dict[str, Any]], picks: List[Dict[str, Any]], *, io: An
         lv = pick_levels(p)
         if not lv:
             out["skipped"][sym] = "BAD_LEVELS"
+            continue
+        if lv["direction"] == "SHORT" and mid_short_skip and halving_mid(now_ms):
+            out["skipped"][sym] = "HALVING_MID_SHORT"         # off unless HL_1D_MID_SHORT_SKIP
             continue
         st = io.status(sid)
         if st is not None and st not in ("PENDING", "OPEN"):

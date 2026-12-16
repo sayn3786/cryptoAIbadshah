@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 import hl_1d as h
 import hl_account as ha
 import hl_execution as hx
@@ -819,3 +820,36 @@ def test_reentry_gap_is_judged_at_the_daily_close_like_the_test(monkeypatch):
     free = _gap_rec(closed_ms=close - 49 * H)
     out = h.step({"old": free}, [pick()], io=FakeIO(mids={"SOL": 100.5}), now_ms=close + 6 * 60_000, conf=CONF)
     assert out["placed"]
+
+
+def _ms(y, m, d):
+    return int(datetime(y, m, d, tzinfo=timezone.utc).timestamp() * 1000)
+
+
+def test_halving_phase_dates(monkeypatch):
+    monkeypatch.delenv("HL_1D_LAST_HALVING", raising=False)
+    assert not h.halving_mid(_ms(2026, 12, 16))                 # month ~32: late
+    assert h.halving_mid(_ms(2025, 1, 1))                       # month ~8 after 2024-04-20
+    assert not h.halving_mid(_ms(2024, 8, 1))                   # month ~3: early
+    assert h.halving_mid(_ms(2028, 12, 1))                      # after the estimated 2028 date
+    assert h.halving_months(_ms(2015, 1, 1)) is None
+    monkeypatch.setenv("HL_1D_LAST_HALVING", "2028-06-15")      # the real date, once known
+    assert not h.halving_mid(_ms(2028, 12, 1))                  # only ~5.5 months after it
+
+
+def test_mid_phase_short_skip_is_off_by_default_and_skips_only_shorts(monkeypatch):
+    for v in ("HL_1D_MID_SHORT_SKIP", "HL_1D_MAINNET_MID_SHORT_SKIP", "HL_1D_LAST_HALVING"):
+        monkeypatch.delenv(v, raising=False)
+    now = _ms(2025, 1, 1) + 6 * 60_000
+    short = pick(d="SHORT", entry=100.0, sl=105.0, tps=(95, 90, 85))
+    out = h.step({}, [short], io=FakeIO(mids={"SOL": 99.5}), now_ms=now, conf=CONF)
+    assert out["placed"]                                        # switch off: unchanged
+    monkeypatch.setenv("HL_1D_MID_SHORT_SKIP", "1")
+    out = h.step({}, [short], io=FakeIO(mids={"SOL": 99.5}), now_ms=now, conf=CONF)
+    assert not out["placed"] and out["skipped"]["SOL"] == "HALVING_MID_SHORT"
+    out = h.step({}, [pick()], io=FakeIO(mids={"SOL": 100.5}), now_ms=now, conf=CONF)
+    assert out["placed"]                                        # longs untouched
+    late = _ms(2026, 12, 16) + 6 * 60_000
+    out = h.step({}, [short], io=FakeIO(mids={"SOL": 99.5}), now_ms=late, conf=CONF)
+    assert out["placed"]                                        # outside the mid phase: untouched
+    assert not h.mid_short_skip_on("mainnet")                   # mainnet has its own switch
