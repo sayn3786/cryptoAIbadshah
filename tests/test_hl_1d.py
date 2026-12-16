@@ -853,3 +853,42 @@ def test_mid_phase_short_skip_is_off_by_default_and_skips_only_shorts(monkeypatc
     out = h.step({}, [short], io=FakeIO(mids={"SOL": 99.5}), now_ms=late, conf=CONF)
     assert out["placed"]                                        # outside the mid phase: untouched
     assert not h.mid_short_skip_on("mainnet")                   # mainnet has its own switch
+
+
+def _series(n, start_day, value_fn):
+    from datetime import timedelta
+    base = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    return [((base + timedelta(days=start_day + k)).strftime("%Y-%m-%d"), value_fn(k)) for k in range(n)]
+
+
+def test_dollar_trend_matches_the_test_definition():
+    flat = _series(40, 0, lambda k: 100.0)
+    rising = _series(40, 0, lambda k: 100.0 if k < 15 else 102.0)
+    now = _ms(2026, 2, 10)                                     # day 40; values to day 33 are visible
+    assert h.dollar_trend(flat, now) == "FLAT"
+    assert h.dollar_trend(rising, now) == "RISING"
+    falling = _series(40, 0, lambda k: 100.0 if k < 15 else 98.5)
+    assert h.dollar_trend(falling, now) == "FALLING"
+    late_jump = _series(40, 0, lambda k: 100.0 if k < 36 else 110.0)   # last 4 days: not visible yet
+    assert h.dollar_trend(late_jump, now) == "FLAT"
+    assert h.dollar_trend(_series(10, 0, lambda k: 100.0), now) is None
+    assert h.dollar_trend([("bad", "x")], now) is None
+
+
+def test_dollar_tag_on_new_trades_and_shadow_summary():
+    out = h.step({}, [pick()], io=FakeIO(mids={"SOL": 100.5}), now_ms=4 * 24 * h.HOUR_MS,
+                 conf={**CONF, "dollar_trend": "FALLING"})
+    assert out["placed"][0]["dollar"] == "FALLING"
+    out = h.step({}, [pick()], io=FakeIO(mids={"SOL": 100.5}), now_ms=4 * 24 * h.HOUR_MS, conf=CONF)
+    assert "dollar" not in out["placed"][0]                    # no data: no tag, trade unchanged
+    book = {}
+    for k in range(30):
+        book[f"f{k}"] = {"direction": "SHORT", "filled_ms": 1, "dollar": "FALLING", "r_mult": -0.2}
+        book[f"r{k}"] = {"direction": "SHORT", "filled_ms": 1, "dollar": "FLAT", "r_mult": 0.3}
+    book["l"] = {"direction": "LONG", "filled_ms": 1, "dollar": "FALLING", "r_mult": 1.0}
+    book["u"] = {"direction": "SHORT", "filled_ms": None, "dollar": "FALLING", "r_mult": None}
+    s = h.dollar_shadow(book)
+    assert s["shorts"]["FALLING"]["n"] == 30 and s["ready"] and s["verdict"] == "AGREES"
+    assert s["rest_avg_r"] == 0.3
+    small = h.dollar_shadow({"a": book["f0"]})
+    assert not small["ready"] and small["verdict"] is None
