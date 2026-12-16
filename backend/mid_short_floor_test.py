@@ -23,7 +23,16 @@ The answer is the LOWEST floor that passes (keeps the most trades). If none
 passes: no floor rescues mid-phase shorts (skipping or halving them remain
 the options). Only two cycles - a pass is suggestive, not proof.
 
+LATE PHASE (added Dec 16 2026, before its run): `--phase late` asks the same
+of the late phase (18-36 months), where halving_cycle_test's context rows
+hinted higher floors did better (all cycles pooled: 62+ +0.16R -> 80+
++0.26R). Because that hint was seen first, the late rule is per cycle: a
+cycle (2016 tail, 2020, 2024 so far) COUNTS when the raised floor has 20+
+trades there; PASS needs 2+ counted cycles and, in EVERY one, avg R > 0 and
+>= 0.10R better than the 62 floor. The lowest passing floor wins.
+
     python -m mid_short_floor_test --days 3400
+    python -m mid_short_floor_test --days 3400 --phase late
 """
 from __future__ import annotations
 
@@ -95,6 +104,41 @@ def summarize(evs: Sequence[Dict]) -> Dict:
     return {"cells": cells, "passes": passes, "best": best}
 
 
+def summarize_late(evs: Sequence[Dict]) -> Dict:
+    base = summarize(evs)
+    cells = base["cells"]
+    passes, counted = {}, {}
+    for f in RAISED:
+        cyc = [c for c in hc.CYCLES if cells[(f, c, "late")]["n"] >= MIN_N]
+        counted[f] = len(cyc)
+        passes[f] = len(cyc) >= 2 and all(
+            (cells[(f, c, "late")]["avg_r"] or 0) > 0
+            and cells[(FLOORS[0], c, "late")]["avg_r"] is not None
+            and cells[(f, c, "late")]["avg_r"] - cells[(FLOORS[0], c, "late")]["avg_r"] >= EDGE_R
+            for c in cyc)
+    best = next((f for f in RAISED if passes[f]), None)
+    return {"cells": cells, "passes": passes, "best": best, "counted": counted}
+
+
+def render_late(res: Dict) -> str:
+    s = res["summary"]
+    L = ["🔒 Halving LATE phase (now): do 1D shorts pay more with a higher strength bar? "
+         "(pre-registered)",
+         f"{len(res['coins'])} coins · late = 18-36 months after a halving · 1:1 at 1.5 × 1D ATR · "
+         "max 20 days · 0.13% costs · one per coin per 20 days per floor", "",
+         "━━ LATE PHASE, per cycle (decides)"]
+    for f in FLOORS:
+        parts = " | ".join(f"{c}: {_s(s['cells'][(f, c, 'late')])}" for c in hc.CYCLES)
+        mark = "" if f == FLOORS[0] else (f"  {'✅' if s['passes'][f] else '❌'} "
+                                          f"({s['counted'][f]} cycles counted)")
+        L.append(f"  SHORT {f:g}+: {parts}{mark}")
+    L += ["", f"Answer: {'raise the late-phase short floor to ' + format(s['best'], 'g') + ' ✅' if s['best'] else 'no higher floor passes in every cycle ❌ (keep 62)'}",
+          f"Rule fixed before the run: a cycle counts with {MIN_N}+ trades at the raised floor; PASS = "
+          f"2+ cycles counted and in every one avg R > 0 and ≥ {EDGE_R:g}R better than 62; the lowest "
+          "passing floor wins. The pooled hint was seen first - only the per-cycle check counts."]
+    return "\n".join(L)
+
+
 def _s(st: Dict) -> str:
     if not st["n"]:
         return "none"
@@ -132,7 +176,8 @@ def run(daily_by_coin: Dict[str, List[Dict]], fg: Dict[int, int], *, log=print, 
     for sym, daily in daily_by_coin.items():
         evs += scan(daily, sym, fg, **kw)
         log(f"  {sym}: scanned")                         # no results in the public log
-    return {"events": len(evs), "summary": summarize(evs), "coins": sorted(daily_by_coin)}
+    return {"events": len(evs), "summary": summarize(evs), "coins": sorted(daily_by_coin),
+            "_evs": evs}
 
 
 def main(argv=None) -> int:
@@ -140,6 +185,7 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="mid_short_floor_test", description=__doc__.split("\n\n")[0])
     ap.add_argument("--days", type=int, default=3400)
     ap.add_argument("--telegram", action="store_true")
+    ap.add_argument("--phase", choices=("mid", "late"), default="mid")
     args = ap.parse_args(argv)
     import app as appmod
     import continuation_short_confirm as cs
@@ -151,7 +197,13 @@ def main(argv=None) -> int:
         fg = {}
     daily = cs.fetch_deep({s: appmod.SYMBOLS[s] for s in appmod.SCAN_SYMBOLS}, args.days, log=log)
     res = run(daily, fg, log=log)
-    text = render_telegram(res)
+    if args.phase == "late":
+        evs_sum = res.pop("_evs")
+        res["summary"] = summarize_late(evs_sum)
+        text = render_late(res)
+    else:
+        res.pop("_evs", None)
+        text = render_telegram(res)
     if args.telegram:
         import weekly_report
         try:
