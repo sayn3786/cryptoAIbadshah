@@ -633,3 +633,26 @@ def test_a_current_trades_shock_mark_still_works():
     acts = hl_manage.plan(pos, stops, {"XLM": "0.110"}, {"XLM": {"sz_decimals": 0}}, fills, trigger="tp1",
                           now_ms=now, shocks=shocks)
     assert any(a["action"] == "move_stop" for a in acts)
+
+
+# ── why a pick waited ───────────────────────────────────────────────────────
+def test_waits_are_written_only_when_a_reason_changes_and_shown_when_placed():
+    t0 = 1_765_843_560_000                                                  # an 08:06 SGT-ish moment
+    w, ch = h.track_waits({}, {"KAS": "THIN_BOOK"}, [], t0)
+    assert ch and w["KAS"]["first_ms"] == t0
+    w, ch = h.track_waits(w, {"KAS": "THIN_BOOK"}, [], t0 + 60_000)
+    assert not ch                                                           # same reason: no write
+    w, ch = h.track_waits(w, {"KAS": "INSUFFICIENT_MARGIN"}, [], t0 + H)
+    assert ch and len(w["KAS"]["reasons"]) == 2
+    txt = h.wait_text(w["KAS"], t0 + 3 * H + 28 * 60_000)
+    assert txt.startswith("⏳ waited 3h 28m: THIN_BOOK") and "INSUFFICIENT_MARGIN" in txt and txt.endswith("SGT")
+    w, ch = h.track_waits(w, {}, ["KAS"], t0 + 4 * H)
+    assert ch and "KAS" not in w
+    assert h.wait_text(None, t0) is None
+
+
+def test_placed_note_carries_the_wait_line():
+    r = {"symbol": "KAS", "direction": "SHORT", "entry": 0.021533, "sl": 0.025238, "tps": [0.0197, 0.0151, 0.0108],
+         "notional_usd": 21, "leverage": 3, "risk_usd": 3.63, "size_cap": 0.33, "placed_ms": T0,
+         "waited": "⏳ waited 3h 28m: THIN_BOOK 8:06 AM → 11:34 AM SGT"}
+    assert "⏳ waited 3h 28m" in h.note("placed", r, "mainnet")
