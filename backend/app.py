@@ -6699,6 +6699,22 @@ def api_cron_close():
     return jsonify(out), 200 if out.get("ok") else 503
 
 
+@app.get("/api/closes/publication-health")
+def api_close_publication_health():
+    guard = _require_hl_admin()
+    if guard:
+        return guard
+    headers = {"Cache-Control": "no-store"}
+    try:
+        import db
+        import daily_publication_monitor as monitor
+        with db.session_scope() as session:
+            result = monitor.report(session, _deploy_env(), datetime.now(timezone.utc))
+        return jsonify(result), 200, headers
+    except Exception:
+        return jsonify({"status": "unavailable"}), 503, headers
+
+
 @app.get("/api/closes")
 def api_closes():
     """Today's close sets as recorded (what the post was built from)."""

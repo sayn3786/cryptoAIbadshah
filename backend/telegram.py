@@ -328,16 +328,19 @@ def _post_message(token: str, chat_id: str, text: str, *,
             import hashlib
             import kv
             import deploy_context
+            from daily_publication_monitor import emit
             # A destination claim survives ambiguous transport/receipt failures.
             # Hash the audience and exact payload; never put chat IDs in keys.
             identity = hashlib.sha256((str(chat_id) + "\n" + text).encode()).hexdigest()
             key = f"tg:daily-evidence:{deploy_context.environment()}:{identity}"
             try:
                 claimed = kv.claim_durable(key, ttl_seconds=7 * 24 * 3600)
-            except Exception:
+            except Exception as exc:
+                emit("claim_blocked", exc)
                 print("[telegram] Durable daily destination claim unavailable; send blocked")
                 return False
             if not claimed:
+                emit("duplicate_claim")
                 print("[telegram] Daily destination already attempted; no automatic resend")
                 return False
             # Empty daily reports have no trade attribution. Do not invent IDs.
@@ -347,6 +350,7 @@ def _post_message(token: str, chat_id: str, text: str, *,
                 attempt = evidence.begin(signal_ids, text)
             except Exception:
                 kv.release(key)  # No HTTP request has been attempted.
+                emit("attempt_write_failed")
                 print("[telegram] Daily publication evidence unavailable; send blocked")
                 return False
             accepted = False
@@ -361,6 +365,7 @@ def _post_message(token: str, chat_id: str, text: str, *,
                 accepted = payload.get("ok") is True and type(mid) is int and mid > 0
                 outcome = "ACCEPTED" if accepted else ("REJECTED" if payload.get("ok") is False else "UNKNOWN")
                 evidence.finish(attempt, outcome, message_id=mid if accepted else None, now=at)
+                emit(outcome.lower())
                 return accepted
             except Exception:
                 if not accepted:
@@ -368,6 +373,7 @@ def _post_message(token: str, chat_id: str, text: str, *,
                         evidence.finish(attempt, "UNKNOWN")
                     except Exception:
                         pass
+                emit("accepted_receipt_write_failed" if accepted else "send_or_receipt_unresolved")
                 print("[telegram] Daily publication send or receipt unresolved")
                 return accepted
     resp = requests.post(f"{TELEGRAM_API}/bot{token}/sendMessage", json=body, timeout=15)
