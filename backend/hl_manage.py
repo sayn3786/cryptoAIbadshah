@@ -109,6 +109,14 @@ def closed_after(coin: str, fills: Optional[List[Dict[str, Any]]], since_ms: int
     return False
 
 
+def last_open(coin: str, fills: Optional[List[Dict[str, Any]]]) -> float:
+    """Time of the most recent OPENING fill on `coin` (0 when none)."""
+    ts = [_num(f.get("time")) for f in fills or [] if isinstance(f, dict) and str(f.get("coin")) == str(coin)
+          and str(f.get("dir") or "").startswith("Open")]
+    ts = [t for t in ts if t is not None]
+    return max(ts) if ts else 0.0
+
+
 def partially_closed(coin: str, fills: Optional[List[Dict[str, Any]]]) -> bool:
     """A closing fill on `coin` after its most recent opening fill."""
     opens, closes = [], []
@@ -223,6 +231,11 @@ def plan(positions: List[Dict[str, Any]], orders: List[Dict[str, Any]],
         biggest = max((_num(o.get("sz")) or 0) for o in stops)
         step = 10 ** -max(0, sz_dec)
         shock_ms = (shocks or {}).get(str(coin))
+        if shock_ms and last_open(coin, fills) > shock_ms + 60_000:
+            # the mark belongs to an EARLIER trade on this coin (it outlives it by up
+            # to 14 days): XLM Dec 16 2026 - a fresh short was read as "TP1 filled"
+            # from the old trade's closes and closed at entry a minute after filling
+            shock_ms = None
         if shock_ms:
             # a 1D fast-drop exit halved this position: only a LATER close (a target) is TP1
             partial = closed_after(coin, fills, shock_ms + 60_000)

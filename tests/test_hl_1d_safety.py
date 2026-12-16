@@ -598,3 +598,38 @@ def test_risk_scale_sizes_new_trades(monkeypatch):
     c, _ = h.risk_scale(MCONF, 600, "mainnet")
     out = h.step({}, [pick()], io=FakeIO(mids={"SOL": 100.5}), now_ms=T0, conf=c)
     assert out["placed"][0]["risk_usd"] == 22.0                          # 2x the base after the balance doubled
+
+
+# ── XLM, Dec 16: a stale fast-drop mark must not read a fresh trade as "TP1 filled" ──
+def _xlm(now):
+    pos = [{"coin": "XLM", "side": "short", "size": 300, "entry_px": 0.11702}]
+    stops = [stop("XLM", 300, 0.13, 7)]
+    D = 86_400_000
+    fills = [fill("XLM", 300, 1, now - 7 * D),                                  # the earlier XLM short
+             fill("XLM", 150, 2, now - 6 * D, d="Close Short"),                 # its half15 cut
+             fill("XLM", 150, 3, now - 5 * D, d="Close Short"),                 # its final close
+             fill("XLM", 300, 4, now - 60_000)]                                  # today's entry, a minute ago
+    return pos, stops, fills, {"XLM": now - 6 * D}                               # the mark from the cut
+
+
+def test_stale_shock_mark_does_not_close_a_fresh_position():
+    now = T0
+    pos, stops, fills, shocks = _xlm(now)
+    acts = hl_manage.plan(pos, stops, {"XLM": "0.1171"}, {"XLM": {"sz_decimals": 0}}, fills, trigger="tp1",
+                          now_ms=now, shocks=shocks)
+    assert not [a for a in acts if a["action"] in ("close_remainder", "move_stop")]
+
+
+def test_a_current_trades_shock_mark_still_works():
+    now = T0
+    pos = [{"coin": "XLM", "side": "short", "size": 150, "entry_px": 0.11702}]
+    stops = [stop("XLM", 300, 0.13, 7)]
+    fills = [fill("XLM", 300, 4, now - 3 * H), fill("XLM", 150, 5, now - 2 * H, d="Close Short")]   # its own cut
+    shocks = {"XLM": now - 2 * H}
+    acts = hl_manage.plan(pos, stops, {"XLM": "0.115"}, {"XLM": {"sz_decimals": 0}}, fills, trigger="tp1",
+                          now_ms=now, shocks=shocks)
+    assert not [a for a in acts if a["action"] in ("close_remainder", "move_stop")]   # the cut is not TP1
+    fills.append(fill("XLM", 50, 6, now - H, d="Close Short"))                          # a real TP1 later
+    acts = hl_manage.plan(pos, stops, {"XLM": "0.110"}, {"XLM": {"sz_decimals": 0}}, fills, trigger="tp1",
+                          now_ms=now, shocks=shocks)
+    assert any(a["action"] == "move_stop" for a in acts)
