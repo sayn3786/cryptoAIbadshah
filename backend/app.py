@@ -8234,6 +8234,16 @@ def _autotune_save_and_say(state, actions):
             pass
 
 
+def _autotune_promotion_verdict():
+    """Only the shared store's latest readable verdict can promote to mainnet."""
+    import kv as _kv
+    try:
+        verdict = json.loads(_kv.get_strict(AUTOTUNE_VERDICT) or "{}")
+    except Exception:
+        return {}
+    return verdict if isinstance(verdict, dict) else {}
+
+
 def _autotune_daily(now_ms):
     """Once per UTC day (from the testnet pass): reverts, the mainnet schedule,
     promotion at the weekly / monthly close. Never raises."""
@@ -8249,7 +8259,7 @@ def _autotune_daily(now_ms):
         state = _autotune_state()
         if state is None:
             return
-        verdict = json.loads(_kv.get_value(AUTOTUNE_VERDICT) or "{}")
+        verdict = _autotune_promotion_verdict()
         books, drift = _autotune_inputs()
         acts = _at.tick(state, books, drift, verdict, now_ms, enabled=True, mainnet_allowed=_autotune_mainnet())
         if acts:
@@ -8279,7 +8289,9 @@ def api_autotune_verdict():
     acts = _at.on_verdict(state, verdict, now_ms, enabled=_autotune_on())
     if _autotune_on():
         books, drift = _autotune_inputs()
-        acts += _at.tick(state, books, drift, verdict, now_ms, enabled=True, mainnet_allowed=_autotune_mainnet())
+        saved_verdict = _autotune_promotion_verdict()
+        acts += _at.tick(state, books, drift, saved_verdict if saved_verdict == verdict else {}, now_ms,
+                         enabled=True, mainnet_allowed=_autotune_mainnet())
     try:
         _scalp_private(_at.render(verdict))
     except Exception:
