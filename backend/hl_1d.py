@@ -50,7 +50,7 @@ import json
 import os
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, Iterable, List, Optional
 
 import size_cap
 
@@ -1124,8 +1124,51 @@ def shock_note(n: Dict[str, Any], net: Optional[str] = None) -> str:
     return line
 
 
+# ── Why a pick waited (owner, Dec 16 2026: KAS placed 11:34, 3.5 h after the close,
+# and the skip reason was already overwritten) ─────────────────────────────────
+# waits = {symbol: {"first_ms", "reasons": [{"reason", "from_ms"}]}}, one per UTC day.
+def track_waits(waits: Dict[str, Any], skipped: Dict[str, str], placed: Iterable[str],
+                now_ms: int):
+    """(waits, changed): a new entry when a pick is first skipped, a new reason
+    only when it CHANGES (so the store is written rarely); placed picks drop out."""
+    waits = dict(waits or {})
+    changed = False
+    for sym in placed:
+        if sym in waits:
+            waits.pop(sym)
+            changed = True
+    for sym, why in (skipped or {}).items():
+        w = waits.get(sym)
+        if w is None:
+            waits[sym] = {"first_ms": now_ms, "reasons": [{"reason": why, "from_ms": now_ms}]}
+            changed = True
+        elif w["reasons"][-1]["reason"] != why:
+            w["reasons"].append({"reason": why, "from_ms": now_ms})
+            changed = True
+    return waits, changed
+
+
+def _hm(ms: int) -> str:
+    m = max(0, int(ms // 60_000))
+    return f"{m // 60}h {m % 60:02d}m" if m >= 60 else f"{m}m"
+
+
+def wait_text(w: Optional[Dict[str, Any]], now_ms: int) -> Optional[str]:
+    """'⏳ waited 3h 28m: THIN_BOOK 8:06 AM → 11:33 AM SGT' for a pick placed after skips."""
+    if not w or not w.get("reasons"):
+        return None
+    rs = w["reasons"]
+    parts = []
+    for i, x in enumerate(rs):
+        end = rs[i + 1]["from_ms"] if i + 1 < len(rs) else now_ms
+        parts.append(f"{x['reason']} {_when(x['from_ms'])} → {_when(end)}")
+    return f"⏳ waited {_hm(now_ms - int(w['first_ms']))}: " + " · ".join(parts) + " SGT"
+
+
 def note(kind: str, r: Dict[str, Any], net: Optional[str] = None) -> str:
     msg, t = _note(kind, r, net), _times(kind, r)
+    if kind == "placed" and r.get("waited"):
+        t = (t + "\n" if t else "") + r["waited"]
     if not t:
         return msg
     cut = msg.find("\n1D traded record")                # the time sits above the record line

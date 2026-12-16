@@ -580,7 +580,11 @@
           "follow it) and that trade is " + lp.test_used_by + ". Set HL_1D_MAINNET_EXECUTE=1 in Vercel to trade every pick."));
       var sk = lp.skipped || {}, keys = Object.keys(sk);
       if (keys.length) {
-        var rows = keys.map(function (sym) { return [sym, { v: skipTxt(sk[sym]), cls: "" }]; });
+        var wt = lp.waits || {};
+        var rows = keys.map(function (sym) {
+          var w = wt[sym], since = w && w.since_ms ? " · waiting since " + when(w.since_ms) : "";
+          return [sym, { v: skipTxt(sk[sym]) + since, cls: "" }];
+        });
         var w = el("div", "tbl-wrap"); host.appendChild(w);
         table(w, [{ h: "Skipped" }, { h: "Why", txt: 1 }], rows, "");
       }

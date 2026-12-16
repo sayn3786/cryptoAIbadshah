@@ -7587,6 +7587,21 @@ def _hl_1d_pass_run(now_ms, b, book) -> dict:
                     pass
             res = _h1.step(book, picks, io=io, now_ms=now_ms, conf=conf, max_new=cap)
             res["risk_scale"] = scale
+            # why picks waited (one store per UTC day; written only when a reason changes)
+            try:
+                import kv as _kv
+                wkey = f"{b['kv']}:waits:{now.strftime('%Y-%m-%d')}"
+                waits = json.loads(_kv.get_value(wkey) or "{}")
+                for r in res["placed"]:
+                    r["waited"] = _h1.wait_text(waits.get(r.get("symbol")), now_ms)
+                waits, changed = _h1.track_waits(waits, res["skipped"], [r.get("symbol") for r in res["placed"]],
+                                                 now_ms)
+                if changed:
+                    _kv.set_value(wkey, json.dumps(waits), ttl_seconds=2 * 86_400)
+                res["waits"] = {k: {"since_ms": v["first_ms"], "reason_since_ms": v["reasons"][-1]["from_ms"]}
+                                for k, v in waits.items()}
+            except Exception:
+                res["waits"] = {}
             try:
                 import kv as _kv
                 _kv.set_value(b["kv"], json.dumps(_h1.trim(book)), ttl_seconds=HL1D_TTL)
@@ -7651,6 +7666,7 @@ def _hl_1d_pass_run(now_ms, b, book) -> dict:
                 "placed": len(res["placed"]), "skipped": res["skipped"], "errors": res["errors"],
                 "blocked": block, "mode": g["mode"], "test_used_by": tc["used_by"],
                 "risk_scale": res.get("risk_scale"),
+                "waits": res.get("waits"),
                 "manager": {"actions": mng.get("actions"), "reason": mng.get("reason")}}
         try:
             import kv as _kv
