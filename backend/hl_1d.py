@@ -275,15 +275,27 @@ def reentry_gap_h() -> float:
         return REENTRY_GAP_H
 
 
-def closed_recently(book: Dict[str, Dict[str, Any]], coin: str, direction: str, now_ms: int,
+def closed_recently(book: Dict[str, Dict[str, Any]], coin: str, direction: str, ref_ms: int,
                     gap_h: Optional[float] = None) -> bool:
-    """A FILLED trade on `coin` the same way closed within the gap."""
+    """A FILLED trade on `coin` the same way closed less than the gap before
+    `ref_ms` - or after it. The step passes the pick's DAILY CLOSE as `ref_ms`,
+    as re_entry_test decided it: once, at the close, so a pick blocked then
+    stays skipped all day instead of slipping in when the 48 h run out (KAS,
+    Dec 16 2026: published 8 AM, placed 11:34 when the window ended)."""
     gap = reentry_gap_h() if gap_h is None else gap_h
     if gap <= 0:
         return False
-    return any(r.get("coin") == coin and r.get("direction") == direction and r.get("filled_ms")
+    return any(_ckey(r.get("coin")) == _ckey(coin) and r.get("direction") == direction and r.get("filled_ms")
                and r.get("state") == "closed" and r.get("closed_ms")
-               and 0 <= now_ms - int(r["closed_ms"]) < gap * HOUR_MS for r in book.values())
+               and ref_ms - int(r["closed_ms"]) < gap * HOUR_MS for r in book.values())
+
+
+DAY_CLOSE_MS = 86_400_000
+
+
+def day_close(now_ms: int) -> int:
+    """The daily close (00:00 UTC = 8 AM SGT) today's picks were published at."""
+    return int(now_ms) // DAY_CLOSE_MS * DAY_CLOSE_MS
 
 
 def shock_mode() -> str:
@@ -681,7 +693,7 @@ def step(book: Dict[str, Dict[str, Any]], picks: List[Dict[str, Any]], *, io: An
         if _ckey(coin) in busy:
             out["skipped"][sym] = "COIN_BUSY"
             continue
-        if closed_recently(book, coin, lv["direction"], now_ms):
+        if closed_recently(book, coin, lv["direction"], day_close(now_ms)):
             out["skipped"][sym] = "RECENTLY_CLOSED"           # same coin, same way, closed < 48h ago
             continue
         mid = io.mid(coin)

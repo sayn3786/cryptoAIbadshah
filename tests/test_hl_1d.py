@@ -625,7 +625,7 @@ def _gap_rec(coin="SOL", d="LONG", closed_ms=0, filled=True):
 def test_reentry_gap_skips_the_same_way_within_48h(monkeypatch):
     monkeypatch.delenv("HL_1D_REENTRY_GAP_H", raising=False)
     H = h.HOUR_MS
-    now = 100 * H
+    now = 4 * 24 * H + 6 * 60_000                                            # 6 minutes after a daily close
     for rec, placed in ((_gap_rec(closed_ms=now - 47 * H), False),             # 47h ago, same way: skip
                         (_gap_rec(closed_ms=now - 49 * H), True),              # 49h ago: free
                         (_gap_rec(d="SHORT", closed_ms=now - 2 * H), True),    # other way: free
@@ -799,3 +799,23 @@ def test_tp1_watch_does_not_call_a_filled_stop_resting():
     out = h.step(book, [], io=io, now_ms=H, conf=CONF)
     assert "entry stop filled 0.15 of 0.15 SOL" in out["tp1_watch"][0]
     assert "new stop" not in out["tp1_watch"][0] and "tp1w_stop_oid" not in book["s1"]
+
+
+def test_reentry_gap_is_judged_at_the_daily_close_like_the_test(monkeypatch):
+    """KAS, Dec 16: the last KAS short closed 44.5 h before the 8 AM close; the pick
+    must stay skipped all day, not go in at 11:34 when 48 h had passed."""
+    monkeypatch.delenv("HL_1D_REENTRY_GAP_H", raising=False)
+    H = h.HOUR_MS
+    close = 10 * 24 * H                                                      # a daily close (00:00 UTC)
+    prev = _gap_rec(closed_ms=close - int(44.5 * H))
+    for now in (close + 6 * 60_000, close + int(3.5 * H), close + 20 * H):   # 8:06, 11:34, late evening
+        out = h.step({"old": dict(prev)}, [pick()], io=FakeIO(mids={"SOL": 100.5}), now_ms=now, conf=CONF)
+        assert not out["placed"] and out["skipped"]["SOL"] == "RECENTLY_CLOSED", now
+    # a same-way trade that closes AFTER today's close also blocks the rest of the day
+    later = _gap_rec(closed_ms=close + 2 * H)
+    out = h.step({"old": later}, [pick()], io=FakeIO(mids={"SOL": 100.5}), now_ms=close + 5 * H, conf=CONF)
+    assert out["skipped"]["SOL"] == "RECENTLY_CLOSED"
+    # 49 h before the close: free from the start of the day
+    free = _gap_rec(closed_ms=close - 49 * H)
+    out = h.step({"old": free}, [pick()], io=FakeIO(mids={"SOL": 100.5}), now_ms=close + 6 * 60_000, conf=CONF)
+    assert out["placed"]
