@@ -571,3 +571,30 @@ def test_margin_view_matches_testnet_dec16():
     m = rc.margin_view(964.33, 187.72, {"total": 1154.88, "hold": 961.23})
     assert m == {"unified": True, "total_usd": 1157.98, "in_use_usd": 187.72, "free_usd": 970.26}
     assert rc.margin_view(100.0, 20.0, {"total": 50.0, "hold": 0.0})["free_usd"] == 130.0   # separate balances
+
+
+# ── risk scaled with the balance (mainnet base $11) ─────────────────────────
+MCONF = {"risk_usd": 11.0, "leverage": 5, "max_exposure_usd": 5000.0, "daily_loss_usd": 33.0}
+
+
+def test_risk_scale_is_off_without_a_base(monkeypatch):
+    monkeypatch.delenv("HL_1D_MAINNET_RISK_BASE_BALANCE_USD", raising=False)
+    c, info = h.risk_scale(MCONF, 900.0, "mainnet")
+    assert c is MCONF and not info["on"]
+
+
+def test_risk_scale_follows_the_balance_with_an_11_dollar_floor(monkeypatch):
+    monkeypatch.setenv("HL_1D_MAINNET_RISK_BASE_BALANCE_USD", "300")
+    for total, risk, loss in ((300, 11.0, 33.0), (600, 22.0, 66.0), (450, 16.5, 49.5),
+                              (1500, 55.0, 165.0), (240, 11.0, 33.0)):
+        c, info = h.risk_scale(MCONF, total, "mainnet")
+        assert (c["risk_usd"], c["daily_loss_usd"]) == (risk, loss), total
+    c, info = h.risk_scale(MCONF, None, "mainnet")                       # unreadable balance: base risk
+    assert c["risk_usd"] == 11.0 and info["why"].startswith("balance unreadable")
+
+
+def test_risk_scale_sizes_new_trades(monkeypatch):
+    monkeypatch.setenv("HL_1D_MAINNET_RISK_BASE_BALANCE_USD", "300")
+    c, _ = h.risk_scale(MCONF, 600, "mainnet")
+    out = h.step({}, [pick()], io=FakeIO(mids={"SOL": 100.5}), now_ms=T0, conf=c)
+    assert out["placed"][0]["risk_usd"] == 22.0                          # 2x the base after the balance doubled
