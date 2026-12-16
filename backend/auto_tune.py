@@ -24,7 +24,8 @@ Then (app, hl_reconcile-style pure state machine `on_verdict` / `tick`):
     replay still passes, MAINNET is scheduled for the next weekly close (Monday
     00:00 UTC = 8 AM SGT), or the monthly close when it is within 3 days. It
     is applied then only if HL_AUTO_TUNE_MAINNET=1 (otherwise announced only)
-    and mainnet had no change in the last 30 days.
+    and mainnet had no change in the last 30 days. Fresh replay and testnet
+    evidence are checked again immediately before applying the change.
   * Any change is REVERTED if that book's drift alarm trips, or after >= 10
     live trades its average is more than 0.2R below the 30 trades before it.
 Nothing is applied at all unless HL_AUTO_TUNE=1. Every step is announced on
@@ -53,6 +54,7 @@ MENU: Dict[str, Dict[str, Any]] = {
 GAP_R, MIN_T = 0.03, 3.0
 TESTNET_WAIT_D, COOLDOWN_D, PROMOTE_SLACK_R, REVERT_R = 14, 30, 0.05, 0.20
 MIN_LIVE_PROMOTE, MIN_LIVE_REVERT, BEFORE_N = 5, 10, 30
+PROMOTE_VERDICT_MAX_AGE_D = 8  # weekly replay plus one day of scheduling slack
 
 
 # ── the replay ───────────────────────────────────────────────────────────────
@@ -314,6 +316,39 @@ def live_split(book_rows: Dict[str, Dict[str, Any]], at_ms: int) -> Tuple[List[f
     return since, before
 
 
+def _promotion_evidence(state: Dict[str, Any], c: Optional[Dict[str, Any]], testnet_book: Dict[str, Any],
+                        verdict: Dict[str, Any], now_ms: int) -> Tuple[bool, str, List[float]]:
+    """The same evidence gate for scheduling and applying a mainnet change."""
+    if not c or c.get("reverted") or c.get("promoted"):
+        return False, "no current testnet trial", []
+    p, to, at_ms = c.get("param"), c.get("to"), c.get("at_ms")
+    if (not isinstance(p, str) or p not in MENU or to not in MENU[p]["values"]
+            or type(at_ms) is not int or now_ms - at_ms < TESTNET_WAIT_D * DAY_MS
+            or current(state, "testnet", p) != to):
+        return False, "testnet trial is no longer eligible", []
+    frm = current(state, "mainnet", p)
+    if frm == to:
+        return False, "mainnet already uses the candidate", []
+    received = verdict.get("received_ms") if isinstance(verdict, dict) else None
+    if (type(received) is not int or received < at_ms
+            or not 0 <= now_ms - received <= PROMOTE_VERDICT_MAX_AGE_D * DAY_MS):
+        return False, "latest replay is missing, stale, or predates the testnet trial", []
+    pairs = verdict.get("pairs")
+    if not isinstance(pairs, list) or not any(
+            isinstance(row, dict) and row.get("pass") is True and row.get("param") == p
+            and row.get("candidate") == to and row.get("current") == frm for row in pairs):
+        return False, "latest replay no longer passes for this candidate and mainnet baseline", []
+    try:
+        since, before = live_split(testnet_book, at_ms)
+        live_ok = (len(since) >= MIN_LIVE_PROMOTE and all(math.isfinite(r) for r in since + before)
+                   and (not before or _mean(since) >= _mean(before) - PROMOTE_SLACK_R))
+    except (TypeError, ValueError, OverflowError):
+        live_ok = False
+    if not live_ok:
+        return False, "testnet trade evidence no longer passes", []
+    return True, "", since
+
+
 def tick(state: Dict[str, Any], books: Dict[str, Dict[str, Any]], drift: Dict[str, bool], verdict: Dict[str, Any],
          now_ms: int, *, enabled: bool, mainnet_allowed: bool) -> List[Dict]:
     """Daily: reverts, the mainnet schedule, and promotion at the weekly / monthly close."""
@@ -340,44 +375,51 @@ def tick(state: Dict[str, Any], books: Dict[str, Dict[str, Any]], drift: Dict[st
                             "text": f"{net.upper()} reverted {MENU[c['param']]['name']} to {c['from']}: {why}"})
     # 2) schedule mainnet after 14 good days on testnet
     c = _last_change(state, "testnet")
-    if c and not c["reverted"] and not c["promoted"] and not state.get("pending") \
-            and now_ms - c["at_ms"] >= TESTNET_WAIT_D * DAY_MS \
-            and current(state, "mainnet", c["param"]) != c["to"]:
-        since, before = live_split(books.get("testnet") or {}, c["at_ms"])
-        still = any(p.get("pass") and p["param"] == c["param"] and p["candidate"] == c["to"]
-                    and p["current"] == current(state, "mainnet", c["param"]) for p in (verdict or {}).get("pairs") or [])
-        live_ok = len(since) >= MIN_LIVE_PROMOTE and (not before or _mean(since) >= _mean(before) - PROMOTE_SLACK_R)
-        if still and live_ok:
+    testnet_book = books.get("testnet") or {}
+    if not state.get("pending"):
+        eligible, _, since = _promotion_evidence(state, c, testnet_book, verdict, now_ms)
+        if eligible:
             when = next_close(now_ms)
-            state["pending"] = {"param": c["param"], "to": c["to"], "eligible_ms": when, "from_testnet_ms": c["at_ms"]}
+            frm = current(state, "mainnet", c["param"])
+            state["pending"] = {"param": c["param"], "from": frm, "to": c["to"], "eligible_ms": when,
+                                "from_testnet_ms": c["at_ms"]}
             actions.append({"kind": "mainnet_scheduled", "param": c["param"], "to": c["to"], "eligible_ms": when,
                             "text": f"MAINNET scheduled: {MENU[c['param']]['name']} = {c['to']} at the next close "
                                     f"({datetime.fromtimestamp(when / 1000, timezone.utc):%a %d %b %H:%M} UTC); testnet "
                                     f"{len(since)} trades since the change avg {_mean(since):+.2f}R"
                                     + ("" if mainnet_allowed else " - HL_AUTO_TUNE_MAINNET is off: it will NOT apply")})
-    # 3) promote at the close
+    # 3) revalidate at application time, including after waiting behind either gate
     pend = state.get("pending")
     if pend and now_ms >= pend["eligible_ms"]:
         last_m = _last_change(state, "mainnet")
-        if not mainnet_allowed:
-            key = f"locked:{pend['param']}:{pend['to']}:{pend['eligible_ms']}"
+        p = pend.get("param")
+        eligible, reason, _ = _promotion_evidence(state, c, testnet_book, verdict, now_ms)
+        if (not c or (p, pend.get("to"), pend.get("from_testnet_ms"))
+                != (c.get("param"), c.get("to"), c.get("at_ms"))):
+            eligible, reason = False, "queued change no longer matches the current testnet trial"
+        elif isinstance(p, str) and p in MENU and pend.get("from") != current(state, "mainnet", p):
+            eligible, reason = False, "queued mainnet baseline is missing or changed"
+        if not eligible:
+            state["pending"] = None
+            actions.append({"kind": "mainnet_canceled", "param": p,
+                            "text": f"MAINNET queued change canceled: {reason}; nothing applied"})
+        elif not mainnet_allowed:
+            key = f"locked:{p}:{pend['to']}:{pend['eligible_ms']}"
             if key not in state.setdefault("notified", []):
                 state["notified"].append(key)
-                actions.append({"kind": "mainnet_locked", "text": f"MAINNET ready for {MENU[pend['param']]['name']} = "
+                actions.append({"kind": "mainnet_locked", "text": f"MAINNET ready for {MENU[p]['name']} = "
                                                                  f"{pend['to']} but HL_AUTO_TUNE_MAINNET is off - not applied"})
         elif last_m and now_ms - last_m["at_ms"] < COOLDOWN_D * DAY_MS:
             pass                                          # wait for the mainnet cooldown
         else:
-            frm = current(state, "mainnet", pend["param"])
-            state["active"]["mainnet"][pend["param"]] = pend["to"]
-            state["changes"].append({"net": "mainnet", "param": pend["param"], "from": frm, "to": pend["to"],
+            frm = current(state, "mainnet", p)
+            state["active"]["mainnet"][p] = pend["to"]
+            state["changes"].append({"net": "mainnet", "param": p, "from": frm, "to": pend["to"],
                                      "at_ms": now_ms, "reverted": False, "promoted": True})
-            for ch in state["changes"]:
-                if ch["net"] == "testnet" and ch["param"] == pend["param"] and ch["to"] == pend["to"]:
-                    ch["promoted"] = True
+            c["promoted"] = True
             state["pending"] = None
-            actions.append({"kind": "mainnet_applied", "param": pend["param"], "from": frm, "to": pend["to"],
-                            "text": f"MAINNET now uses {MENU[pend['param']]['name']} = {pend['to']} (was {frm})"})
+            actions.append({"kind": "mainnet_applied", "param": p, "from": frm, "to": pend["to"],
+                            "text": f"MAINNET now uses {MENU[p]['name']} = {pend['to']} (was {frm})"})
     state["notified"] = (state.get("notified") or [])[-50:]
     return actions
 
