@@ -369,6 +369,60 @@ def dollar_shadow(book: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
             "need": DOLLAR_SHADOW_MIN}
 
 
+# STABLECOIN SHADOW CHECK (record only - changes no trade). stable_filter_test
+# (Dec 16 2026): since 2022, 1D LONGS placed while total stablecoin supply was
+# SHRINKING lost (-0.08R vs +0.14R per trade); 2018-21 could not test it (supply
+# almost never shrank: 20 trades). Tag each new 1D trade with the supply trend,
+# the test's own definition, and compare live longs once 30+ closed on shrinking
+# days. DefiLlama total supply, 30-day change from the value dated the day
+# before: >= +2% GROWING, < 0% SHRINKING, else STEADY.
+STABLE_DAYS, STABLE_UP, STABLE_DOWN, STABLE_LAG_DAYS = 30, 2.0, 0.0, 1
+
+
+def stable_trend(chart: Iterable[Any], now_ms: int) -> Optional[str]:
+    """chart: DefiLlama stablecoincharts/all rows -> GROWING / STEADY / SHRINKING / None."""
+    day = 24 * HOUR_MS
+    sup = {}
+    for r in chart or []:
+        try:
+            sup[int(r["date"]) * 1000 // day * day] = float((r.get("totalCirculatingUSD") or {}).get("peggedUSD"))
+        except (AttributeError, KeyError, TypeError, ValueError):
+            continue
+    d = now_ms // day * day - STABLE_LAG_DAYS * day
+    now, past = sup.get(d), sup.get(d - STABLE_DAYS * day)
+    if not now or not past:
+        return None
+    chg = (now / past - 1) * 100
+    return "GROWING" if chg >= STABLE_UP else "SHRINKING" if chg < STABLE_DOWN else "STEADY"
+
+
+def _shadow(book: Dict[str, Dict[str, Any]], key: str, direction: str, bad: str,
+            tags: Iterable[str]) -> Dict[str, Any]:
+    def rs(pred):
+        return [float(r["r_mult"]) for r in book.values()
+                if r.get("direction") == direction and r.get("filled_ms") and r.get("r_mult") is not None
+                and pred(r.get(key))]
+    rows = {}
+    for t in tags:
+        x = rs(lambda v, t=t: v == t)
+        rows[t] = {"n": len(x), "avg_r": round(sum(x) / len(x), 2) if x else None,
+                   "win_pct": round(100 * sum(1 for y in x if y > 0) / len(x), 1) if x else None}
+    rest = rs(lambda v: v is not None and v != bad)
+    f = rows[bad]
+    ready = f["n"] >= DOLLAR_SHADOW_MIN and len(rest) >= DOLLAR_SHADOW_MIN
+    rest_avg = round(sum(rest) / len(rest), 2) if rest else None
+    verdict = ("AGREES" if (rest_avg - f["avg_r"]) >= 0.10 else "DOES NOT AGREE") if ready else None
+    return {"rows": rows, "bad": bad, "rest_avg_r": rest_avg, "ready": ready, "verdict": verdict,
+            "need": DOLLAR_SHADOW_MIN}
+
+
+def stable_shadow(book: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
+    """Closed, filled 1D LONGS by the stablecoin supply trend at placement."""
+    out = _shadow(book, "stable", "LONG", "SHRINKING", ("SHRINKING", "STEADY", "GROWING"))
+    out["longs"] = out.pop("rows")
+    return out
+
+
 def closed_recently(book: Dict[str, Dict[str, Any]], coin: str, direction: str, ref_ms: int,
                     gap_h: Optional[float] = None) -> bool:
     """A FILLED trade on `coin` the same way closed less than the gap before
@@ -899,6 +953,7 @@ def step(book: Dict[str, Dict[str, Any]], picks: List[Dict[str, Any]], *, io: An
              "risk_usd": round(conf["risk_usd"] * factor, 2), "cloid": cl["open"], "oid": res.get("oid"),
              "placed_ms": now_ms, "state": "pending", "strength": p.get("strength"),
              **({"dollar": conf["dollar_trend"]} if conf.get("dollar_trend") else {}),
+             **({"stable": conf["stable_trend"]} if conf.get("stable_trend") else {}),
              **({"outcome_unknown": True} if res.get("state") == "unknown" else {}),
              **({"px_scale": scale} if scale != 1.0 else {})}
         book[sid] = r

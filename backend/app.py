@@ -7585,6 +7585,27 @@ def _dollar_trend_today(now_ms: int):
         return None
 
 
+def _stable_trend_today(now_ms: int):
+    """Total stablecoin supply trend for the 1D shadow check (hl_1d.stable_trend),
+    from DefiLlama at most once a UTC day (a failure retries after an hour).
+    Never raises: the pass must not depend on it."""
+    try:
+        import kv as _kv
+        day = datetime.fromtimestamp(now_ms / 1000, timezone.utc).strftime("%Y-%m-%d")
+        key = f"hl:stable_trend:{day}"
+        raw = _kv.get_value(key)
+        if raw is not None:
+            return json.loads(raw).get("t") or None
+        import hl_1d as _h1
+        import requests as _rq
+        chart = _rq.get("https://stablecoins.llama.fi/stablecoincharts/all", timeout=15).json()
+        t = _h1.stable_trend(chart, now_ms)
+        _kv.set_value(key, json.dumps({"t": t or ""}), ttl_seconds=2 * 86_400 if t else 3_600)
+        return t
+    except Exception:
+        return None
+
+
 def _hl_1d_pass_run(now_ms, b, book) -> dict:
     import hl_1d as _h1
     net = b["net"]
@@ -7633,6 +7654,9 @@ def _hl_1d_pass_run(now_ms, b, book) -> dict:
                 dt = _dollar_trend_today(now_ms)         # shadow tag only - changes no trade
                 if dt:
                     conf = {**conf, "dollar_trend": dt}
+                stt = _stable_trend_today(now_ms)        # shadow tag only - changes no trade
+                if stt:
+                    conf = {**conf, "stable_trend": stt}
             res = _h1.step(book, picks, io=io, now_ms=now_ms, conf=conf, max_new=cap)
             res["risk_scale"] = scale
             # why picks waited (one store per UTC day; written only when a reason changes)
@@ -7759,6 +7783,7 @@ def api_hl_1d():
            "account": _ha._mask(b["address"]) if b["address"] else None,
            "summary": _h1.summary(book), "record": _h1.record(book), "stats": _h1.stats(book),
            "dollar_shadow": _h1.dollar_shadow(book),
+           "stable_shadow": _h1.stable_shadow(book),
            "paused": paused, "loss_24h_usd": _h1.loss_24h(book, now_ms),
            "blocked": _h1.new_trades_block(book, now_ms, net=net, paused=paused, conf=conf,
                                            drift_since=_book_resumed_ms(b)),
