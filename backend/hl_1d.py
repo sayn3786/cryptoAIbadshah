@@ -317,6 +317,58 @@ def mid_short_skip_on(net: Optional[str] = None) -> bool:
     return _flag(_var("HL_1D_MID_SHORT_SKIP", net))
 
 
+# DOLLAR SHADOW CHECK (record only - changes no trade). dxy_filter_test (Dec 16
+# 2026) found 1D shorts did worse while the US dollar was FALLING, in both eras
+# (2018-21 -0.29R vs +0.04R; 2022-now +0.01R vs +0.11R, exactly at the bar).
+# Pre-registered next step: tag each new 1D trade with the dollar's trend, the
+# test's own definition, and compare live shorts once 30+ closed on falling days.
+# FRED broad dollar index (DTWEXBGS): 20-observation change from values dated at
+# least 7 days back (published weekly - no look-ahead); +-1% = RISING / FALLING.
+DOLLAR_OBS, DOLLAR_LAG_DAYS, DOLLAR_PCT = 20, 7, 1.0
+DOLLAR_SHADOW_MIN = 30
+
+
+def dollar_trend(points: Iterable[Any], now_ms: int) -> Optional[str]:
+    """points: [(YYYY-MM-DD, value), ...] -> "RISING" / "FLAT" / "FALLING" / None."""
+    rows = []
+    for d, v in points or []:
+        try:
+            ms = int(datetime.strptime(str(d)[:10], "%Y-%m-%d").replace(tzinfo=timezone.utc).timestamp() * 1000)
+            rows.append((ms, float(v)))
+        except (TypeError, ValueError):
+            continue
+    rows.sort()
+    day = 24 * HOUR_MS
+    cut = now_ms // day * day - DOLLAR_LAG_DAYS * day
+    seen = [v for ms, v in rows if ms <= cut]
+    if len(seen) <= DOLLAR_OBS or not seen[-1 - DOLLAR_OBS]:
+        return None
+    chg = (seen[-1] / seen[-1 - DOLLAR_OBS] - 1) * 100
+    return "RISING" if chg >= DOLLAR_PCT else "FALLING" if chg <= -DOLLAR_PCT else "FLAT"
+
+
+def dollar_shadow(book: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
+    """Closed, filled 1D SHORTS by the dollar's trend at placement (shadow check)."""
+    rows = {}
+    for tag in ("FALLING", "FLAT", "RISING"):
+        rs = [float(r["r_mult"]) for r in book.values()
+              if r.get("direction") == "SHORT" and r.get("filled_ms") and r.get("dollar") == tag
+              and r.get("r_mult") is not None]
+        rows[tag] = {"n": len(rs), "avg_r": round(sum(rs) / len(rs), 2) if rs else None,
+                     "win_pct": round(100 * sum(1 for x in rs if x > 0) / len(rs), 1) if rs else None}
+    rest = [float(r["r_mult"]) for r in book.values()
+            if r.get("direction") == "SHORT" and r.get("filled_ms") and r.get("dollar") in ("FLAT", "RISING")
+            and r.get("r_mult") is not None]
+    f = rows["FALLING"]
+    ready = f["n"] >= DOLLAR_SHADOW_MIN and len(rest) >= DOLLAR_SHADOW_MIN
+    rest_avg = round(sum(rest) / len(rest), 2) if rest else None
+    verdict = None
+    if ready:
+        verdict = "AGREES" if (rest_avg - f["avg_r"]) >= 0.10 else "DOES NOT AGREE"
+    return {"shorts": rows, "rest_avg_r": rest_avg, "ready": ready, "verdict": verdict,
+            "need": DOLLAR_SHADOW_MIN}
+
+
 def closed_recently(book: Dict[str, Dict[str, Any]], coin: str, direction: str, ref_ms: int,
                     gap_h: Optional[float] = None) -> bool:
     """A FILLED trade on `coin` the same way closed less than the gap before
@@ -846,6 +898,7 @@ def step(book: Dict[str, Dict[str, Any]], picks: List[Dict[str, Any]], *, io: An
              "sz_decimals": dec, "notional_usd": round(size * px, 2), "leverage": lev, "size_cap": factor,
              "risk_usd": round(conf["risk_usd"] * factor, 2), "cloid": cl["open"], "oid": res.get("oid"),
              "placed_ms": now_ms, "state": "pending", "strength": p.get("strength"),
+             **({"dollar": conf["dollar_trend"]} if conf.get("dollar_trend") else {}),
              **({"outcome_unknown": True} if res.get("state") == "unknown" else {}),
              **({"px_scale": scale} if scale != 1.0 else {})}
         book[sid] = r

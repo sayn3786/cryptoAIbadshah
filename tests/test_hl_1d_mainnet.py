@@ -756,3 +756,23 @@ def test_unified_balance_counts_perps_margin_not_the_hold():
     assert ha.balance_view(964.33, 10.76, 1154.88, 961.23, perps_used=187.72, reserved=70.0)["free_usd"] == 900.26
     # without the perps margin, the old (stricter) reading stays
     assert ha.balance_view(964.33, 10.76, 1154.88, 961.23)["free_usd"] == 193.65
+
+
+def test_dollar_trend_today_fetches_once_a_day_and_never_raises(monkeypatch):
+    import app
+    import kv
+    import macro
+    store, calls = {}, []
+    monkeypatch.setattr(kv, "get_value", lambda k: store.get(k))
+    monkeypatch.setattr(kv, "set_value", lambda k, v, ttl_seconds=0: store.__setitem__(k, v) or True)
+    pts = [(f"2026-01-{d:02d}", 100.0 if d < 20 else 102.0) for d in range(1, 32)]
+    monkeypatch.setattr(macro, "_fetch_series", lambda sid: calls.append(sid) or pts)
+    now = int(time.mktime((2026, 2, 15, 12, 0, 0, 0, 0, 0)) * 1000)
+    assert app._dollar_trend_today(now) == "RISING"
+    assert app._dollar_trend_today(now) == "RISING" and calls == ["DTWEXBGS"]      # cached for the day
+
+    def boom(sid):
+        raise RuntimeError("fred down")
+    monkeypatch.setattr(macro, "_fetch_series", boom)
+    store.clear()
+    assert app._dollar_trend_today(now) is None                 # a failure never breaks the pass

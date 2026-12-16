@@ -489,6 +489,16 @@
         "stop at " + usd(conf.daily_loss_usd));
     }
     kpi("Max drawdown", usd(st.max_drawdown_usd), num(st.max_drawdown_usd) > 0 ? "neg" : "", "worst dip from a high");
+    // dollar shadow check: record only, changes no trade
+    var ds = b.dollar_shadow || {}, dsh = ds.shorts || {};
+    if (dsh.FALLING) {
+      var fl = dsh.FALLING;
+      kpi("Dollar shadow (shorts)", fl.n ? (fl.avg_r == null ? "—" : fl.avg_r + "R") : "—",
+        ds.verdict === "AGREES" ? "neg" : "",
+        "dollar falling: " + fl.n + "/" + ds.need + " closed · rest avg " +
+        (ds.rest_avg_r == null ? "—" : ds.rest_avg_r + "R") +
+        (ds.verdict ? " · " + (ds.verdict === "AGREES" ? "live agrees with the test" : "live does not agree") : " · record only"));
+    }
 
     // settings + controls
     $("acct").textContent = (b.data_owner ? "data owner " + b.data_owner + " · " : "") +

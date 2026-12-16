@@ -44,3 +44,19 @@ def test_scan_shares_trade_across_floors_and_render():
     assert all(e["phase"] == "mid" for e in evs)
     res = {"summary": mf.summarize(evs), "coins": ["X"]}
     assert "MID PHASE" in mf.render_telegram(res)
+
+
+def test_late_needs_every_counted_cycle():
+    evs = []
+    for c, r62, r75 in (("2016", -0.1, 0.2), ("2020", 0.1, 0.3), ("2024", 0.0, 0.2)):
+        evs += [_e(62.0, c, "late", r62) for _ in range(30)]
+        evs += [_e(75.0, c, "late", r75) for _ in range(20)]
+    s = mf.summarize_late(evs)
+    assert s["passes"][75.0] and s["best"] == 75.0 and s["counted"][75.0] == 3
+    evs += [_e(80.0, "2020", "late", 0.5) for _ in range(20)]
+    assert not mf.summarize_late(evs)["passes"][80.0]          # one cycle only
+    bad = [e for e in evs if not (e["floor"] == 75.0 and e["cycle"] == "2024")]
+    bad += [_e(75.0, "2024", "late", 0.05) for _ in range(20)]  # only +0.05 better there
+    assert not mf.summarize_late(bad)["passes"][75.0]
+    res = {"summary": mf.summarize_late(evs), "coins": ["X"]}
+    assert "LATE PHASE" in mf.render_late(res)
