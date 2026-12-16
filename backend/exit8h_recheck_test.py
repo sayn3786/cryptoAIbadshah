@@ -69,7 +69,7 @@ def h8_bars(m15: Sequence[Dict]) -> List[Dict]:
 
 
 def walk(direction: str, entry: float, stop: float, tps: Sequence[float], bars: Sequence[Dict], variant: str,
-         flip: Callable[[int], bool], hold_b: int = HOLD_B) -> Dict:
+         flip: Callable[[int], bool], hold_b: int = HOLD_B, shock: bool = True) -> Dict:
     """`flip(close_ms)`: the coin's 8H signal at the 8H close ending at close_ms
     points the other way at 62+."""
     sgn = 1 if direction == "LONG" else -1
@@ -113,7 +113,7 @@ def walk(direction: str, entry: float, stop: float, tps: Sequence[float], bars: 
         if now and hits >= 1:
             cur = entry
         closes.append(cl)
-        if hits == 0 and not cut and len(closes) > WINDOW and sgn * (cl - closes[-1 - WINDOW]) / risk <= -SHOCK_R:
+        if shock and hits == 0 and not cut and len(closes) > WINDOW and sgn * (cl - closes[-1 - WINDOW]) / risk <= -SHOCK_R:
             cut = True
             part = left / 2
             banked += part * sgn * (cl - entry)

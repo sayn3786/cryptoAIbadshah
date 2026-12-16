@@ -323,9 +323,10 @@ def shock_move(r: Dict[str, Any], closes: List[Dict[str, Any]],
 
 
 def _shock_check(r: Dict[str, Any], io: Any, positions: Dict[str, Any], now_ms: int,
-                 out: Dict[str, Any]) -> Optional[str]:
-    """Runs the fast-drop exit for one open trade; "closed" when it closed all."""
-    mode = shock_mode()
+                 out: Dict[str, Any], mode: Optional[str] = None) -> Optional[str]:
+    """Runs the fast-drop exit for one open trade; "closed" when it closed all.
+    `mode`: the auto-tuned setting when one applies (auto_tune), else the env."""
+    mode = mode if mode in ("off", "half", "full", "half15") else shock_mode()
     if mode == "off" or r.get("shock_ms"):
         return None
     bar_ms = M15_MS if mode == "half15" else HOUR_MS
@@ -626,7 +627,7 @@ def step(book: Dict[str, Dict[str, Any]], picks: List[Dict[str, Any]], *, io: An
         except Exception as exc:                         # noqa: BLE001 - never blocks the exits below
             out["errors"].append({"coin": coin, "step": "tp repair", "error": type(exc).__name__})
         try:
-            if _shock_check(r, io, positions, now_ms, out) == "closed":
+            if _shock_check(r, io, positions, now_ms, out, conf.get("shock_mode")) == "closed":
                 continue
         except Exception as exc:                         # noqa: BLE001 - never blocks the exits below
             out["errors"].append({"coin": coin, "step": "fast-drop exit", "error": type(exc).__name__})
@@ -635,8 +636,9 @@ def step(book: Dict[str, Dict[str, Any]], picks: List[Dict[str, Any]], *, io: An
         except Exception as exc:                         # noqa: BLE001 - never blocks the exits below
             out["errors"].append({"coin": coin, "step": "tp1 watch", "error": type(exc).__name__})
         why = None
-        if now_ms - (r.get("filled_ms") or r["placed_ms"]) >= HOLD_MS:
-            why = "held 7 days (the time limit) - closed at market"
+        hold_ms = int(conf.get("hold_ms") or HOLD_MS)
+        if now_ms - (r.get("filled_ms") or r["placed_ms"]) >= hold_ms:
+            why = f"held {hold_ms // (24 * HOUR_MS)} days (the time limit) - closed at market"
         elif st and st not in WORKING:
             why = ended_text(st, _detail(io, sid), filled=True)
         if why:
@@ -693,7 +695,7 @@ def step(book: Dict[str, Dict[str, Any]], picks: List[Dict[str, Any]], *, io: An
         if _ckey(coin) in busy:
             out["skipped"][sym] = "COIN_BUSY"
             continue
-        if closed_recently(book, coin, lv["direction"], day_close(now_ms)):
+        if closed_recently(book, coin, lv["direction"], day_close(now_ms), conf.get("reentry_gap_h")):
             out["skipped"][sym] = "RECENTLY_CLOSED"           # same coin, same way, closed < 48h ago
             continue
         mid = io.mid(coin)

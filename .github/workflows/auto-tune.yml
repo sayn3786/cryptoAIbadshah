@@ -1,0 +1,37 @@
+name: Auto-tune weekly replay (1D settings)
+
+# backend/auto_tune.py: replays the 1D bot's tunable settings (re-entry skip,
+# max hold, fast-drop exit) on 15m candles and posts the verdict to the app,
+# which may start a TESTNET change (HL_AUTO_TUNE=1) and tells the owner's
+# private Telegram. Mainnet changes only via the app's own schedule and only
+# with HL_AUTO_TUNE_MAINNET=1. This repo is public, so the job prints only the
+# signal count and whether the post worked - never results.
+
+on:
+  schedule:
+    - cron: "37 2 * * 6"          # Saturdays 02:37 UTC, before the Monday weekly close
+  workflow_dispatch:
+
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Replay and post the verdict to the app
+        working-directory: backend
+        env:
+          DISABLE_REC_SCHEDULER: "1"
+          APP_URL:               ${{ secrets.APP_URL }}
+          CRON_SECRET:           ${{ secrets.CRON_SECRET }}
+        run: python -m auto_tune --days 900 --post 2>/dev/null
