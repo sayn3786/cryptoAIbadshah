@@ -28,6 +28,10 @@ VERDICT = {"pairs": [_pair("hold_days", 10, 7), _pair("reentry_gap_h", 72, 48, g
                      _pair("shock", "off", "half15", ok=False)], "n_signals": 1500}
 
 
+def _fresh(when, *, baseline=7, ok=True):
+    return {"received_ms": when, "pairs": [_pair("hold_days", 10, baseline, ok=ok)]}
+
+
 def _book(n, r, start_ms):
     return {f"t{k}": {"r_mult": r, "filled_ms": start_ms + k * H, "state": "closed"} for k in range(n)}
 
@@ -81,8 +85,8 @@ def test_promotion_after_14_good_days_at_the_next_weekly_close():
     at.on_verdict(st, VERDICT, T0, enabled=True)
     books = {"testnet": {**_book(30, 0.05, T0 - 40 * D), **{f"n{k}": v for k, v in _book(8, 0.1, T0 + D).items()}},
              "mainnet": {}}
-    v2 = {"pairs": [_pair("hold_days", 10, 7)]}
-    assert not at.tick(st, books, {}, v2, T0 + 10 * D, enabled=True, mainnet_allowed=True)   # too early
+    v2 = _fresh(T0 + 15 * D)
+    assert not at.tick(st, books, {}, _fresh(T0 + 10 * D), T0 + 10 * D, enabled=True, mainnet_allowed=True)   # too early
     acts = at.tick(st, books, {}, v2, T0 + 15 * D, enabled=True, mainnet_allowed=True)
     assert acts[0]["kind"] == "mainnet_scheduled"
     when = st["pending"]["eligible_ms"]
@@ -96,7 +100,7 @@ def test_mainnet_locked_without_its_switch_is_announced_once():
     st = at.empty_state()
     at.on_verdict(st, VERDICT, T0, enabled=True)
     books = {"testnet": _book(8, 0.1, T0 + D), "mainnet": {}}
-    v2 = {"pairs": [_pair("hold_days", 10, 7)]}
+    v2 = _fresh(T0 + 15 * D)
     at.tick(st, books, {}, v2, T0 + 15 * D, enabled=True, mainnet_allowed=False)
     when = st["pending"]["eligible_ms"]
     a1 = at.tick(st, books, {}, v2, when + H, enabled=True, mainnet_allowed=False)
@@ -105,11 +109,67 @@ def test_mainnet_locked_without_its_switch_is_announced_once():
     assert at.settings(st, "mainnet")["hold_days"] == 7
 
 
+def _queued_promotion():
+    st = at.empty_state()
+    at.on_verdict(st, VERDICT, T0, enabled=True)
+    books = {"testnet": {**_book(30, 0.2, T0 - 40 * D),
+                        **{f"n{k}": v for k, v in _book(8, 0.2, T0 + D).items()}}, "mainnet": {}}
+    v2 = _fresh(T0 + 15 * D)
+    assert [a["kind"] for a in at.tick(st, books, {}, v2, T0 + 15 * D, enabled=True,
+                                       mainnet_allowed=False)] == ["mainnet_scheduled"]
+    when = st["pending"]["eligible_ms"]
+    assert [a["kind"] for a in at.tick(st, books, {}, v2, when + H, enabled=True,
+                                       mainnet_allowed=False)] == ["mainnet_locked"]
+    return st, books, when
+
+
+@pytest.mark.parametrize("case", ["no_pass", "missing", "expired", "future", "malformed", "weaker_testnet",
+                                  "changed_baseline", "different_trial", "missing_queued_baseline"])
+def test_queued_promotion_cannot_apply_without_current_evidence(case):
+    st, books, when = _queued_promotion()
+    now = when + 2 * H
+    verdict = _fresh(when)
+    if case == "no_pass":
+        verdict = _fresh(when, ok=False)
+    elif case == "missing":
+        verdict = {}
+    elif case == "expired":
+        verdict = _fresh(now - at.PROMOTE_VERDICT_MAX_AGE_D * D - 1)
+    elif case == "future":
+        verdict = _fresh(now + 1)
+    elif case == "malformed":
+        verdict["pairs"] = [None, {"pass": True}]
+    elif case == "weaker_testnet":
+        # Weak enough to fail promotion, not enough to trip rollback.
+        for k, row in books["testnet"].items():
+            if k.startswith("n"):
+                row["r_mult"] = 0.1
+    elif case == "changed_baseline":
+        st["active"]["mainnet"]["hold_days"] = 5
+        verdict = _fresh(when, baseline=5)
+    elif case == "different_trial":
+        st["changes"].append({**st["changes"][-1], "at_ms": T0 + D})
+    elif case == "missing_queued_baseline":
+        del st["pending"]["from"]
+    before = dict(st["active"]["mainnet"])
+    acts = at.tick(st, books, {}, verdict, now, enabled=True, mainnet_allowed=True)
+    assert [a["kind"] for a in acts] == ["mainnet_canceled"]
+    assert st["pending"] is None and st["active"]["mainnet"] == before
+    assert not any(c["net"] == "mainnet" for c in st["changes"])
+
+
+def test_locked_promotion_can_apply_if_evidence_is_still_current():
+    st, books, when = _queued_promotion()
+    acts = at.tick(st, books, {}, _fresh(when + H), when + 2 * H, enabled=True, mainnet_allowed=True)
+    assert [a["kind"] for a in acts] == ["mainnet_applied"]
+    assert at.settings(st, "mainnet")["hold_days"] == 10 and st["pending"] is None
+
+
 def test_no_promotion_when_testnet_live_is_worse():
     st = at.empty_state()
     at.on_verdict(st, VERDICT, T0, enabled=True)
     books = {"testnet": {**_book(30, 0.2, T0 - 40 * D), **{f"n{k}": v for k, v in _book(8, 0.0, T0 + D).items()}}}
-    assert not at.tick(st, books, {}, {"pairs": [_pair("hold_days", 10, 7)]}, T0 + 15 * D, enabled=True,
+    assert not at.tick(st, books, {}, _fresh(T0 + 15 * D), T0 + 15 * D, enabled=True,
                        mainnet_allowed=True)
 
 
@@ -186,6 +246,53 @@ def test_verdict_endpoint_needs_the_server_token_and_applies_testnet_only(client
     assert any("TESTNET now uses" in t for t in said)
     v = c.get("/api/hl/autotune", headers=HDR).get_json()
     assert v["enabled"] and not v["mainnet_allowed"] and v["settings"]["testnet"]["hold_days"] == 10
+
+
+def test_daily_check_cancels_pending_when_shared_verdict_read_fails(client, monkeypatch):
+    import kv
+
+    app, _, store, said = client
+    st, books, when = _queued_promotion()
+    store[app.AUTOTUNE_STATE] = json.dumps(st)
+    store[app.AUTOTUNE_VERDICT] = json.dumps(_fresh(when))
+    monkeypatch.setattr(app, "_autotune_inputs", lambda: (books, {}))
+    monkeypatch.setattr(kv, "claim_once", lambda *a, **k: True)
+    monkeypatch.setenv("HL_AUTO_TUNE_MAINNET", "1")
+
+    def strict(key):
+        if key == app.AUTOTUNE_VERDICT:
+            raise TimeoutError("shared verdict unavailable")
+        return store.get(key)
+
+    monkeypatch.setattr(kv, "get_strict", strict)
+    app._autotune_daily(when + 15 * 60_000)
+    saved = json.loads(store[app.AUTOTUNE_STATE])
+    assert at.settings(saved, "mainnet")["hold_days"] == 7 and saved["pending"] is None
+    assert any("queued change canceled" in line for line in said)
+
+
+def test_posted_verdict_that_did_not_persist_cannot_promote(client, monkeypatch):
+    import kv
+
+    app, http, store, _ = client
+    st, books, when = _queued_promotion()
+    store[app.AUTOTUNE_STATE] = json.dumps(st)
+    store[app.AUTOTUNE_VERDICT] = json.dumps(_fresh(when))
+    monkeypatch.setattr(app, "_autotune_inputs", lambda: (books, {}))
+    monkeypatch.setattr(app.time, "time", lambda: (when + H) / 1000)
+    monkeypatch.setenv("HL_AUTO_TUNE", "1")
+    monkeypatch.setenv("HL_AUTO_TUNE_MAINNET", "1")
+
+    def write(key, value, **_kwargs):
+        if key == app.AUTOTUNE_VERDICT:
+            return False
+        store[key] = value
+        return True
+
+    monkeypatch.setattr(kv, "set_value", write)
+    result = http.post("/api/hl/autotune/verdict", json=_fresh(when + H, ok=False), headers=HDR).get_json()
+    assert any(a["kind"] == "mainnet_canceled" for a in result["actions"])
+    assert result["settings"]["mainnet"]["hold_days"] == 7
 
 
 def test_unchanged_settings_leave_the_env_in_charge():
