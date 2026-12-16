@@ -776,3 +776,27 @@ def test_dollar_trend_today_fetches_once_a_day_and_never_raises(monkeypatch):
     monkeypatch.setattr(macro, "_fetch_series", boom)
     store.clear()
     assert app._dollar_trend_today(now) is None                 # a failure never breaks the pass
+
+
+def test_stable_trend_today_fetches_once_a_day_and_never_raises(monkeypatch):
+    import app
+    import kv
+    import requests
+    store, calls = {}, []
+    monkeypatch.setattr(kv, "get_value", lambda k: store.get(k))
+    monkeypatch.setattr(kv, "set_value", lambda k, v, ttl_seconds=0: store.__setitem__(k, v) or True)
+    base = int(time.mktime((2026, 1, 1, 0, 0, 0, 0, 0, 0)))
+    base -= base % 86400
+    chart = [{"date": str(base + k * 86400), "totalCirculatingUSD": {"peggedUSD": 100.0 if k < 30 else 105.0}}
+             for k in range(45)]
+
+    class R:
+        def json(self):
+            return chart
+    monkeypatch.setattr(requests, "get", lambda *a, **k: calls.append(a) or R())
+    now = (base + 44 * 86400) * 1000 + 3_600_000
+    assert app._stable_trend_today(now) == "GROWING"
+    assert app._stable_trend_today(now) == "GROWING" and len(calls) == 1
+    monkeypatch.setattr(requests, "get", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("down")))
+    store.clear()
+    assert app._stable_trend_today(now) is None

@@ -892,3 +892,37 @@ def test_dollar_tag_on_new_trades_and_shadow_summary():
     assert s["rest_avg_r"] == 0.3
     small = h.dollar_shadow({"a": book["f0"]})
     assert not small["ready"] and small["verdict"] is None
+
+
+def _chart(vals, start_day=0):
+    base = int(datetime(2026, 1, 1, tzinfo=timezone.utc).timestamp())
+    return [{"date": str(base + (start_day + k) * 86400), "totalCirculatingUSD": {"peggedUSD": v}}
+            for k, v in enumerate(vals)]
+
+
+def test_stable_trend_matches_the_test_definition():
+    now = _ms(2026, 2, 10)                                       # day 40; reads day 39 vs day 9
+    vals = [100.0] * 41
+    assert h.stable_trend(_chart(vals), now) == "STEADY"
+    vals[39] = 103.0
+    assert h.stable_trend(_chart(vals), now) == "GROWING"
+    vals[39] = 99.0
+    assert h.stable_trend(_chart(vals), now) == "SHRINKING"
+    vals[39], vals[40] = 100.0, 50.0                             # the trade's own day: not used
+    assert h.stable_trend(_chart(vals), now) == "STEADY"
+    assert h.stable_trend(_chart([100.0] * 5), now) is None
+    assert h.stable_trend([{"bad": 1}], now) is None
+
+
+def test_stable_tag_and_shadow_summary():
+    out = h.step({}, [pick()], io=FakeIO(mids={"SOL": 100.5}), now_ms=4 * 24 * h.HOUR_MS,
+                 conf={**CONF, "stable_trend": "SHRINKING", "dollar_trend": "FLAT"})
+    assert out["placed"][0]["stable"] == "SHRINKING" and out["placed"][0]["dollar"] == "FLAT"
+    book = {}
+    for k in range(30):
+        book[f"s{k}"] = {"direction": "LONG", "filled_ms": 1, "stable": "SHRINKING", "r_mult": -0.1}
+        book[f"g{k}"] = {"direction": "LONG", "filled_ms": 1, "stable": "GROWING", "r_mult": -0.05}
+    book["x"] = {"direction": "SHORT", "filled_ms": 1, "stable": "SHRINKING", "r_mult": 2.0}
+    s = h.stable_shadow(book)
+    assert s["longs"]["SHRINKING"]["n"] == 30 and s["ready"] and s["verdict"] == "DOES NOT AGREE"
+    assert h.dollar_shadow({})["shorts"]["FALLING"]["n"] == 0     # dollar check unchanged

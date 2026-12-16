@@ -499,6 +499,15 @@
         (ds.rest_avg_r == null ? "—" : ds.rest_avg_r + "R") +
         (ds.verdict ? " · " + (ds.verdict === "AGREES" ? "live agrees with the test" : "live does not agree") : " · record only"));
     }
+    var ss = b.stable_shadow || {}, ssl = ss.longs || {};
+    if (ssl.SHRINKING) {
+      var sk = ssl.SHRINKING;
+      kpi("Stablecoin shadow (longs)", sk.n ? (sk.avg_r == null ? "—" : sk.avg_r + "R") : "—",
+        ss.verdict === "AGREES" ? "neg" : "",
+        "supply shrinking: " + sk.n + "/" + ss.need + " closed · rest avg " +
+        (ss.rest_avg_r == null ? "—" : ss.rest_avg_r + "R") +
+        (ss.verdict ? " · " + (ss.verdict === "AGREES" ? "live agrees with the test" : "live does not agree") : " · record only"));
+    }
 
     // settings + controls
     $("acct").textContent = (b.data_owner ? "data owner " + b.data_owner + " · " : "") +
