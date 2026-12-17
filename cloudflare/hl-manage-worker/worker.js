@@ -6,7 +6,7 @@
 //
 //   every minute         position manager   POST /api/hl/manage   (stop → entry after TP1)
 //   00:03 … 00:48        close trades       POST /api/cron/close  (1D; +BW Sat; +1W Mon)
-//   hh:05, hh:35         outcome monitor    POST /api/signals/monitor
+//   hh:05                outcome monitor    POST /api/signals/monitor  (hourly: lets Neon sleep)
 //   hh:01/16/31/46       15m scalp book     POST /api/cron/scalp  (testnet HL scalps)
 //   00:15                daily update       POST /api/patterns/alert  (1D/1W list → Telegram)
 //   00:20                TAO snapshot       POST /api/cron/tao-snapshot
@@ -52,7 +52,8 @@ const JOBS = [
     header: "x-hl-manage-token", timeoutMs: 50_000, retries: 0,
     due: () => true },
   { name: "monitor", path: "/api/signals/monitor", ...S, retries: 0,
-    due: ({ m }) => m === 5 || m === 35 },
+    // Hourly (Dec 17 2026, owner): every 30 min kept Neon awake ~6 h a day.
+    due: ({ m }) => m === 5 },
   // One minute after each 15m close: the scalp book (HL testnet only).
   { name: "scalp", path: "/api/cron/scalp", ...S, retries: 0,
     due: ({ m }) => m % 15 === 1 },
