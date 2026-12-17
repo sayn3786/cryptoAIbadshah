@@ -45,6 +45,7 @@ const DEFAULT_RETRY_ON = [0, 500, 502, 504];
 const ML_BODY = { symbols: ["BTC", "ETH"], source: "okx", write: true };
 
 const S = { secret: "SCHEDULER_TOKEN", header: "x-scheduler-token", timeoutMs: 75_000 };
+const MONITOR_MINUTE = 5;
 const CLOSE_MINUTES = [3, 8, 13, 18, 23, 28, 38, 48];
 
 const JOBS = [
@@ -53,7 +54,7 @@ const JOBS = [
     due: () => true },
   { name: "monitor", path: "/api/signals/monitor", ...S, retries: 0,
     // Hourly (Dec 17 2026, owner): every 30 min kept Neon awake ~6 h a day.
-    due: ({ m }) => m === 5 },
+    due: ({ m }) => m === MONITOR_MINUTE },
   // One minute after each 15m close: the scalp book (HL testnet only).
   { name: "scalp", path: "/api/cron/scalp", ...S, retries: 0,
     due: ({ m }) => m % 15 === 1 },
@@ -211,7 +212,7 @@ const BENIGN_CODES = new Set(["FEATURE_DISABLED"]);   // ML research switched of
 const ALERT_WHEN = {
   manage: ({ m }) => m % 30 === 0,        // every-minute job: at most twice an hour
   close: ({ m }) => m === 48,             // the morning's last try: earlier calls may still recover
-  monitor: ({ m }) => m === 35,           // at most hourly
+  monitor: ({ m }) => m === MONITOR_MINUTE, // hourly, on the same tick as the monitor
   scalp: ({ m }) => m === 1,              // every-15-min job: at most hourly
 };
 
