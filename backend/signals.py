@@ -1341,6 +1341,10 @@ TF_CYCLE_W = {
 # The Reversal Radar's daily+ on-chain checks (F&G, SOPR, Puell, MVRV, realized)
 # cannot top or bottom an intraday candle: off on these timeframes.
 INTRADAY_NO_CYCLE_TFS = ("15M", "1H", "2H")
+# Market-regime rotation (+/-6 alts) and stablecoin-supply (+/-4 all) tilts:
+# off. The pre-registered daily-close backtest failed in both eras. Only
+# regime_tilt_test switches this on, to replay the old scoring.
+SCORE_ROTATION_STABLES = False
 
 # SL distance multiplier of ATR — same across market caps.
 TF_SL_MULT = {
@@ -2389,27 +2393,33 @@ def generate_signal(analysis: Dict) -> Dict:
         else:
             bear_reasons.append(f"Traditional markets headwind: {names}{_cyc_note}")
 
-    # ── Market regime (BTC dominance / stablecoin liquidity / alt rotation) ──
+    # ── Market regime: only the BTC-vs-ALT OI rotation tilt is scored ──
     _mark('market_regime', score)
     reg = analysis.get("regime") or {}
     sym_l = analysis.get("symbol", "")
     if reg:
-        # Alt tilt: only for non-BTC symbols — alt longs fight a BTC-led tape
-        alt_tilt = _cyc(reg.get("alt_tilt_pts", 0) or 0)
-        if alt_tilt and sym_l != "BTC":
-            score += alt_tilt; g['sentiment'] += alt_tilt
-            note = reg.get("regime_note", "")
-            spread = reg.get("alt_spread_7d")
-            spread_s = f" (alts {spread:+.1f}pp vs BTC 7d)" if spread is not None else ""
-            if alt_tilt > 0:
-                bull_reasons.append(f"Altseason regime — {note}{spread_s}{_cyc_note}")
-            else:
-                bear_reasons.append(f"BTC-led regime — {note}{spread_s}{_cyc_note}")
-        # Liquidity tilt: stablecoin supply expanding/contracting affects everything
-        liq_tilt = _cyc(reg.get("liq_tilt_pts", 0) or 0)
-        if liq_tilt:
-            score += liq_tilt; g['sentiment'] += liq_tilt
-            (bull_reasons if liq_tilt > 0 else bear_reasons).append((reg.get("liq_note") or "") + _cyc_note)
+        # Rotation (alt/BTC 7d spread) and stablecoin-supply tilts are NOT
+        # scored: the pre-registered daily-close backtest (regime_tilt_test,
+        # 50 coins, 1D 62+) found they lowered total R and avg R in BOTH
+        # 2018-21 and 2022+ (stables worst). They stay on the regime card as
+        # context only. The OI rotation tilt below is untested and unchanged.
+        if SCORE_ROTATION_STABLES:          # research replay only
+            # Alt tilt: only for non-BTC symbols — alt longs fight a BTC-led tape
+            alt_tilt = _cyc(reg.get("alt_tilt_pts", 0) or 0)
+            if alt_tilt and sym_l != "BTC":
+                score += alt_tilt; g['sentiment'] += alt_tilt
+                note = reg.get("regime_note", "")
+                spread = reg.get("alt_spread_7d")
+                spread_s = f" (alts {spread:+.1f}pp vs BTC 7d)" if spread is not None else ""
+                if alt_tilt > 0:
+                    bull_reasons.append(f"Altseason regime — {note}{spread_s}{_cyc_note}")
+                else:
+                    bear_reasons.append(f"BTC-led regime — {note}{spread_s}{_cyc_note}")
+            # Liquidity tilt: stablecoin supply expanding/contracting affects everything
+            liq_tilt = _cyc(reg.get("liq_tilt_pts", 0) or 0)
+            if liq_tilt:
+                score += liq_tilt; g['sentiment'] += liq_tilt
+                (bull_reasons if liq_tilt > 0 else bear_reasons).append((reg.get("liq_note") or "") + _cyc_note)
         # BTC-vs-ALT open-interest rotation: ALT OI > BTC OI = leverage crowded
         # into alts (exit window); ALT OI well below BTC OI = room for alts to
         # run. Applies to alt positions only — BTC itself is the reference leg.
