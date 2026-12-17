@@ -11,7 +11,7 @@
 
    The old single stamp read the query string and called itself "the build",
    which is the shell's answer to a question about the code.                  */
-const CODE_BUILD = '304';                 // bump with index.html's ?v= — tested
+const CODE_BUILD = '305';                 // bump with index.html's ?v= — tested
 const SHELL_BUILD = (() => {
   try {
     const src = (document.currentScript && document.currentScript.src) || '';
@@ -8991,7 +8991,7 @@ function renderMarketContext(markets, regime) {
     pills.push(`<span class="ctx-pill ${rCls}" title="${regime.regime_note || ''}">Rotation: ${regime.regime}${regime.alt_spread_7d != null ? ` (${regime.alt_spread_7d > 0 ? '+' : ''}${regime.alt_spread_7d}pp)` : ''}</span>`);
     if (regime.stable_30d_pct != null) {
       const sCls = regime.stable_30d_pct >= 2 ? 'bull' : regime.stable_30d_pct <= -1 ? 'bear' : '';
-      pills.push(`<span class="ctx-pill ${sCls}" title="USDT market-cap change over 30d — crypto liquidity proxy">Stables ${regime.stable_30d_pct > 0 ? '+' : ''}${regime.stable_30d_pct}%/30d</span>`);
+      pills.push(`<span class="ctx-pill ${sCls}" title="${regime.anchored === 'daily_close' ? 'Total stablecoin supply change over 30 completed days' : 'USDT market-cap change over 30d'} — crypto liquidity proxy">Stables ${regime.stable_30d_pct > 0 ? '+' : ''}${regime.stable_30d_pct}%/30d</span>`);
     }
     const oi = regime.oi;
     if (oi && oi.alt_btc_ratio != null) {
@@ -9015,10 +9015,100 @@ function renderMarketContext(markets, regime) {
       `${s.alt_pts ? ` (${s.alt_pts > 0 ? '+' : ''}${s.alt_pts} pts to alt signals)` : ''}` +
       `${s.liq_pts ? ` · liquidity ${s.liq_pts > 0 ? '+' : ''}${s.liq_pts} (all tokens)` : ''}` +
       ` — ${s.text}`;
-    if (subEl) subEl.textContent = `Net: ${s.bias.toUpperCase()} for alts`;
+    if (subEl) subEl.textContent = `Net: ${s.bias.toUpperCase()} for alts` +
+      (regime.anchored === 'daily_close' && regime.as_of ? ` · fixed at ${regime.as_of} daily close` : ' · live');
   } else if (sumEl) {
     sumEl.style.display = 'none';
   }
+  _bindRegimeHistory();
+}
+
+// History charts for the regime card: one small line chart per reading
+// (one axis each - never two scales on one chart), dashed lines at the
+// limits where the reading starts moving the score, hover for day + value.
+// Fetched only when the panel is opened; one fetch per page load.
+let _regimeHistLoaded = false;
+function _bindRegimeHistory() {
+  const det = document.getElementById('cryptoRegimeHist');
+  if (!det || det._bound) return;
+  det._bound = true;
+  det.addEventListener('toggle', () => { if (det.open && !_regimeHistLoaded) _loadRegimeHistory(); });
+}
+
+function _loadRegimeHistory() {
+  const grid = document.getElementById('cryptoRegimeHistGrid');
+  if (!grid) return;
+  _regimeHistLoaded = true;
+  grid.innerHTML = '<div class="rh-empty">Loading…</div>';
+  fetch(`${API}/market-regime/history`)
+    .then(r => r.ok ? r.json() : Promise.reject(r.status))
+    .then(h => {
+      const L = h.limits || {};
+      const charts = [
+        { key: 'rotation', title: 'Alt rotation (pp, 7d vs BTC)', fmt: v => `${v > 0 ? '+' : ''}${v.toFixed(2)}pp`,
+          lines: (L.rotation || []).map(v => ({ v, lbl: v > 0 ? 'altseason' : 'BTC-led' })) },
+        { key: 'stables', title: 'Stablecoin supply (30d %)', fmt: v => `${v > 0 ? '+' : ''}${v.toFixed(2)}%`,
+          lines: (L.stables || []).map(v => ({ v, lbl: v > 0 ? 'expanding' : 'contracting' })) },
+        { key: 'btc_d', title: 'BTC dominance (%)', fmt: v => `${v.toFixed(2)}%`, lines: [] },
+        { key: 'oi_ratio', title: 'ALT/BTC OI ratio', fmt: v => v.toFixed(2),
+          lines: (L.oi_ratio || []).map(v => ({ v, lbl: v >= 1 ? 'exit alts' : v >= 0.85 ? 'heating' : 'room to run' })) },
+      ];
+      grid.innerHTML = charts.map(c => `<div class="rh-chart" data-k="${c.key}"></div>`).join('');
+      charts.forEach(c => _drawRegimeChart(grid.querySelector(`[data-k="${c.key}"]`), h[c.key] || [], c));
+    })
+    .catch(() => { _regimeHistLoaded = false; grid.innerHTML = '<div class="rh-empty">History unavailable — try again later.</div>'; });
+}
+
+function _drawRegimeChart(el, pts, c) {
+  if (!el) return;
+  const last = pts.length ? pts[pts.length - 1] : null;
+  const head = `<div class="rh-title"><span>${c.title}</span>${last ? `<b>${c.fmt(last.v)}</b>` : ''}</div>`;
+  if (pts.length < 2) {
+    el.innerHTML = head + `<div class="rh-empty">Builds up one point per daily close${pts.length ? ' (1 so far)' : ''}.</div>`;
+    return;
+  }
+  const W = Math.max(200, (el.clientWidth || 300) - 22), H = 90, pl = 2, pr = c.lines.length ? 70 : 2, pt = 6, pb = 14;
+  const vals = pts.map(p => p.v).concat(c.lines.map(l => l.v));
+  let lo = Math.min(...vals), hi = Math.max(...vals);
+  const pad = (hi - lo) * 0.08 || 1; lo -= pad; hi += pad;
+  const x = i => pl + i * (W - pl - pr) / (pts.length - 1);
+  const y = v => pt + (hi - v) / (hi - lo) * (H - pt - pb);
+  const path = pts.map((p, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(p.v).toFixed(1)}`).join(' ');
+  const refs = c.lines.map(l => `
+      <line x1="${pl}" x2="${W - pr}" y1="${y(l.v).toFixed(1)}" y2="${y(l.v).toFixed(1)}"
+            stroke="var(--muted)" stroke-width="1" stroke-dasharray="3 3" opacity=".7"/>
+      <text x="${W - pr + 4}" y="${(y(l.v) + 3).toFixed(1)}" fill="var(--muted)" font-size="9">${l.lbl} ${l.v}</text>`).join('');
+  el.innerHTML = head + `
+    <svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${c.title}, ${pts.length} daily closes">
+      ${refs}
+      <path d="${path}" fill="none" stroke="var(--neutral)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+      <line class="rh-x" y1="${pt}" y2="${H - pb}" stroke="var(--muted)" stroke-width="1" style="display:none"/>
+      <circle class="rh-dot" r="4" fill="var(--neutral)" stroke="var(--card)" stroke-width="2" style="display:none"/>
+      <text x="${pl}" y="${H - 2}" fill="var(--muted)" font-size="9">${pts[0].day}</text>
+      <text x="${W - pr}" y="${H - 2}" text-anchor="end" fill="var(--muted)" font-size="9">${last.day}</text>
+      <rect x="0" y="0" width="${W}" height="${H}" fill="transparent"/>
+    </svg><div class="rh-tip"></div>`;
+  const svg = el.querySelector('svg'), tip = el.querySelector('.rh-tip');
+  const xl = el.querySelector('.rh-x'), dot = el.querySelector('.rh-dot');
+  const move = ev => {
+    const r = svg.getBoundingClientRect();
+    const cx = ((ev.touches ? ev.touches[0].clientX : ev.clientX) - r.left) / r.width * W;
+    const i = Math.max(0, Math.min(pts.length - 1, Math.round((cx - pl) / ((W - pl - pr) / (pts.length - 1)))));
+    const p = pts[i];
+    xl.setAttribute('x1', x(i)); xl.setAttribute('x2', x(i)); xl.style.display = '';
+    dot.setAttribute('cx', x(i)); dot.setAttribute('cy', y(p.v)); dot.style.display = '';
+    tip.textContent = `${p.day} · ${c.fmt(p.v)}`;
+    tip.style.left = `${x(i) + (svg.offsetLeft || 0)}px`;
+    tip.style.top = `${y(p.v) + (svg.offsetTop || 0)}px`;
+    tip.style.transform = y(p.v) < 30 ? 'translate(-50%, 14px)' : 'translate(-50%, -110%)';
+    tip.style.display = 'block';
+  };
+  const hide = () => { tip.style.display = 'none'; xl.style.display = 'none'; dot.style.display = 'none'; };
+  svg.addEventListener('mousemove', move);
+  svg.addEventListener('touchstart', move, { passive: true });
+  svg.addEventListener('touchmove', move, { passive: true });
+  svg.addEventListener('mouseleave', hide);
+  svg.addEventListener('touchend', hide);
 }
 
 /* ─── Upcoming economic events ────────────────────────────────────────────── */

@@ -13,7 +13,10 @@ Output feeds a regime badge on the dashboard and a per-token tilt in
 Signal Confluence (alt signals damped in BTC-led regimes, boosted in
 altseason).
 """
+import json
+import os
 import time
+from datetime import datetime, timezone
 import requests
 from typing import Optional, Dict, List
 
@@ -142,28 +145,10 @@ def _oi_split() -> Optional[Dict]:
         return None
 
 
-def get_market_regime() -> Optional[Dict]:
-    cached = _cache.get("regime")
-    if cached:
-        ttl = _TTL if cached[0] is not None else _FAIL_TTL
-        if time.time() - cached[1] < ttl:
-            return cached[0]
-
-    g = _cg_global()
-    if not g:
-        _cache["regime"] = (None, time.time())
-        return None
-    alt_spread_7d = _alt_spread_7d()
-
-    dom = (g.get("market_cap_percentage") or {})
-    btc_d  = dom.get("btc")
-    usdt_d = dom.get("usdt")
-    total_mcap = (g.get("total_market_cap") or {}).get("usd")
-    mcap_chg_24h = g.get("market_cap_change_percentage_24h_usd")
-
-    stable_30d = _usdt_mcap_30d()
-
-    # Regime label from the pieces we have
+def _build(btc_d, usdt_d, total_mcap, mcap_chg_24h, stable_30d, alt_spread_7d, oi,
+           stable_note: str = "Stablecoin supply") -> Dict:
+    """Labels, tilts and summary from the raw readings - the same thresholds
+    for the live (30-min) and the daily-close (anchored) regime."""
     spread = alt_spread_7d if alt_spread_7d is not None else 0.0
     if spread >= 3:
         regime, regime_note = "altseason", "Alts outperforming BTC — rotation favours alt longs"
@@ -179,9 +164,9 @@ def get_market_regime() -> Optional[Dict]:
     liq_note = None
     if stable_30d is not None:
         if stable_30d >= 2:
-            liq_tilt, liq_note = 4, f"Stablecoin supply +{stable_30d:.1f}% in 30d — fresh capital entering crypto"
+            liq_tilt, liq_note = 4, f"{stable_note} +{stable_30d:.1f}% in 30d — fresh capital entering crypto"
         elif stable_30d <= -1:
-            liq_tilt, liq_note = -4, f"Stablecoin supply {stable_30d:.1f}% in 30d — liquidity leaving crypto"
+            liq_tilt, liq_note = -4, f"{stable_note} {stable_30d:.1f}% in 30d — liquidity leaving crypto"
 
     result = {
         "btc_dominance":   round(btc_d, 2) if btc_d is not None else None,
@@ -196,9 +181,6 @@ def get_market_regime() -> Optional[Dict]:
         "liq_tilt_pts":    liq_tilt,
         "liq_note":        liq_note,
     }
-
-    # BTC-vs-ALT open-interest rotation gauge (one OKX call, all perps)
-    oi = _oi_split()
     if oi:
         result["oi"] = oi
 
@@ -222,6 +204,242 @@ def get_market_regime() -> Optional[Dict]:
         "liq_pts":  liq_tilt,
         "text":     " · ".join(parts),
     }
+    return result
 
+
+def _live_regime() -> Optional[Dict]:
+    cached = _cache.get("regime")
+    if cached:
+        ttl = _TTL if cached[0] is not None else _FAIL_TTL
+        if time.time() - cached[1] < ttl:
+            return cached[0]
+
+    g = _cg_global()
+    if not g:
+        _cache["regime"] = (None, time.time())
+        return None
+    alt_spread_7d = _alt_spread_7d()
+    dom = (g.get("market_cap_percentage") or {})
+    result = _build(dom.get("btc"), dom.get("usdt"),
+                    (g.get("total_market_cap") or {}).get("usd"),
+                    g.get("market_cap_change_percentage_24h_usd"),
+                    _usdt_mcap_30d(), alt_spread_7d, _oi_split())
+    result["anchored"] = "live"
     _cache["regime"] = (result, time.time())
     return result
+
+
+# ── Daily-close regime (MARKET_REGIME_DAILY) ─────────────────────────────────
+# The live regime above moves every 30 minutes (rolling 7d / 30d windows from
+# "now", live dominance and OI), so a signal's score can change mid-candle
+# and no backtest can replay it. The daily-close regime fixes every reading
+# at the 00:00 UTC close and holds it all day, for every timeframe:
+#   rotation  - median 7-day return of the alt basket minus BTC's, from
+#               completed daily candles (Binance first, exchange fallbacks)
+#   stables   - total stablecoin supply 30-day change, completed days
+#               (DefiLlama; the live card used USDT market cap only)
+#   BTC.D, OI - no free history, so a snapshot taken once after the close
+# Same thresholds and points as the live regime. Off by default.
+
+DAY_MS = 86_400_000
+BASKET = ("ETHUSDT", "SOLUSDT", "XRPUSDT", "ADAUSDT", "AVAXUSDT",
+          "LINKUSDT", "TRXUSDT", "XLMUSDT", "SUIUSDT")      # the live basket's coins
+HISTORY_DAYS = 90
+_SNAP_KEY = "regime:daily:snaps"
+_SNAP_KEEP = 400
+
+
+def daily_on() -> bool:
+    return (os.getenv("MARKET_REGIME_DAILY") or "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _day_str(ms: int) -> str:
+    return datetime.fromtimestamp(ms / 1000, timezone.utc).strftime("%Y-%m-%d")
+
+
+def _median(xs: List[float]) -> float:
+    xs = sorted(xs)
+    n = len(xs)
+    return xs[n // 2] if n % 2 else (xs[n // 2 - 1] + xs[n // 2]) / 2
+
+
+def rotation_series(closes: Dict[str, Dict[int, float]], now_ms: int,
+                    days: int = HISTORY_DAYS) -> List[Dict]:
+    """closes: symbol -> {candle open ms (00:00 UTC): close}. For each completed
+    day d (its candle closed by now_ms): median 7-day alt return minus BTC's,
+    in pp. Coins missing either end are left out of that day's median."""
+    btc = closes.get("BTCUSDT") or {}
+    last = now_ms // DAY_MS * DAY_MS - DAY_MS            # last closed candle
+    out = []
+    for k in range(days - 1, -1, -1):
+        d = last - k * DAY_MS
+        b0, b1 = btc.get(d - 7 * DAY_MS), btc.get(d)
+        if not b0 or not b1:
+            continue
+        alts = []
+        for sym in BASKET:
+            c = closes.get(sym) or {}
+            a0, a1 = c.get(d - 7 * DAY_MS), c.get(d)
+            if a0 and a1:
+                alts.append((a1 / a0 - 1) * 100)
+        if len(alts) >= 3:
+            out.append({"day": _day_str(d), "v": round(_median(alts) - (b1 / b0 - 1) * 100, 2)})
+    return out
+
+
+def stable_series(chart, now_ms: int, days: int = HISTORY_DAYS) -> List[Dict]:
+    """DefiLlama stablecoincharts/all rows -> 30-day % change of total supply
+    for each completed day (today's partial point is never used)."""
+    sup = {}
+    for r in chart or []:
+        try:
+            v = float((r.get("totalCirculatingUSD") or {}).get("peggedUSD"))
+            sup[int(r["date"]) * 1000 // DAY_MS * DAY_MS] = v
+        except (AttributeError, KeyError, TypeError, ValueError):
+            continue
+    last = now_ms // DAY_MS * DAY_MS - DAY_MS
+    out = []
+    for k in range(days - 1, -1, -1):
+        d = last - k * DAY_MS
+        a, b = sup.get(d - 30 * DAY_MS), sup.get(d)
+        if a and b:
+            out.append({"day": _day_str(d), "v": round((b / a - 1) * 100, 2)})
+    return out
+
+
+def _daily_closes(limit: int = HISTORY_DAYS + 10) -> Dict[str, Dict[int, float]]:
+    import binance as _bn
+    cl = _bn.BinanceClient()
+    out = {}
+    for sym in ("BTCUSDT",) + BASKET:
+        try:
+            rows = cl.get_spot_klines(sym, "1d", limit)
+            if cl.data_source == "demo":
+                continue
+            out[sym] = {int(r["timestamp"]) // DAY_MS * DAY_MS: float(r["close"])
+                        for r in rows or [] if r.get("close")}
+        except Exception:
+            continue
+    return out
+
+
+def _stable_chart():
+    try:
+        r = _s.get("https://stablecoins.llama.fi/stablecoincharts/all", timeout=15)
+        r.raise_for_status()
+        return r.json()
+    except Exception:
+        return None
+
+
+def _kv():
+    try:
+        import kv
+        return kv
+    except Exception:
+        return None
+
+
+def _snapshots() -> List[Dict]:
+    k = _kv()
+    try:
+        return json.loads((k.get_value(_SNAP_KEY) if k else None) or "[]")
+    except Exception:
+        return []
+
+
+def _save_snapshot(snap: Dict) -> None:
+    k = _kv()
+    if not k:
+        return
+    rows = [r for r in _snapshots() if r.get("day") != snap["day"]] + [snap]
+    rows.sort(key=lambda r: r["day"])
+    k.set_value(_SNAP_KEY, json.dumps(rows[-_SNAP_KEEP:]), ttl_seconds=_SNAP_KEEP * 86_400)
+
+
+def compute_daily(now_ms: int) -> Optional[Dict]:
+    """The regime fixed at the last 00:00 UTC close, plus its history series."""
+    g = _cg_global()
+    rot = rotation_series(_daily_closes(), now_ms)
+    stab = stable_series(_stable_chart(), now_ms)
+    last_day = _day_str(now_ms // DAY_MS * DAY_MS - DAY_MS)
+    spread = rot[-1]["v"] if rot and rot[-1]["day"] == last_day else None
+    stable = stab[-1]["v"] if stab and stab[-1]["day"] == last_day else None
+    if g is None and spread is None and stable is None:
+        return None
+    dom = ((g or {}).get("market_cap_percentage") or {})
+    oi = _oi_split()
+    result = _build(dom.get("btc"), dom.get("usdt"),
+                    ((g or {}).get("total_market_cap") or {}).get("usd"),
+                    (g or {}).get("market_cap_change_percentage_24h_usd"),
+                    stable, spread, oi, stable_note="Total stablecoin supply")
+    result.update({"anchored": "daily_close", "as_of": last_day})
+    snap = {"day": last_day, "btc_d": result["btc_dominance"],
+            "oi_ratio": (oi or {}).get("alt_btc_ratio")}
+    result["history"] = {"rotation": rot, "stables": stab}
+    if g is not None or oi:
+        _save_snapshot(snap)
+    return result
+
+
+def _complete(res) -> bool:
+    return bool(res) and res.get("alt_spread_7d") is not None and res.get("stable_30d_pct") is not None
+
+
+def get_daily_regime(now_ms: Optional[int] = None) -> Optional[Dict]:
+    """Daily-close regime, computed once per UTC day and shared through KV."""
+    now_ms = int(now_ms if now_ms is not None else time.time() * 1000)
+    day = _day_str(now_ms // DAY_MS * DAY_MS - DAY_MS)
+    cached = _cache.get(("daily", day))
+    if cached and time.time() - cached[1] < (_TTL if _complete(cached[0]) else _FAIL_TTL):
+        return cached[0]
+    k = _kv()
+    key = f"regime:daily:{day}"
+    try:
+        raw = k.get_value(key) if k else None
+        if raw:
+            res = json.loads(raw)
+            _cache[("daily", day)] = (res, time.time())
+            return res
+    except Exception:
+        pass
+    res = compute_daily(now_ms)
+    if res is not None and k:
+        try:
+            # a reading with a missing piece is retried in 15 min, not kept all day
+            k.set_value(key, json.dumps(res), ttl_seconds=3 * 86_400 if _complete(res) else 900)
+        except Exception:
+            pass
+    _cache[("daily", day)] = (res, time.time())
+    return res
+
+
+def regime_history(now_ms: Optional[int] = None) -> Dict:
+    """Series for the dashboard charts: rotation and stables back-filled from
+    completed daily candles / DefiLlama; BTC.D and the ALT/BTC OI ratio from
+    the daily snapshots (they build up from the day this went live)."""
+    d = get_daily_regime(now_ms) or {}
+    h = d.get("history") or {}
+    snaps = _snapshots()[-HISTORY_DAYS:]
+    return {
+        "anchored": daily_on(),
+        "as_of": d.get("as_of"),
+        "rotation": h.get("rotation") or [],
+        "stables": h.get("stables") or [],
+        "btc_d": [{"day": r["day"], "v": r["btc_d"]} for r in snaps if r.get("btc_d") is not None],
+        "oi_ratio": [{"day": r["day"], "v": r["oi_ratio"]} for r in snaps if r.get("oi_ratio") is not None],
+        "limits": {"rotation": [-3, 3], "stables": [-1, 2], "oi_ratio": [0.6, 0.85, 1.0]},
+    }
+
+
+def get_market_regime() -> Optional[Dict]:
+    """The regime the signals use: fixed at the daily close when
+    MARKET_REGIME_DAILY is on (live readings if that fails), else live."""
+    if daily_on():
+        try:
+            d = get_daily_regime()
+            if d:
+                return {k: v for k, v in d.items() if k != "history"}
+        except Exception:
+            pass
+    return _live_regime()

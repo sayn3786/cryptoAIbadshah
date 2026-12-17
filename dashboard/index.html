@@ -16,7 +16,7 @@
 
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/dashboard/css/dashboard.css?v=152" />
+  <link rel="stylesheet" href="/dashboard/css/dashboard.css?v=153" />
 </head>
 <body>
 
@@ -913,6 +913,10 @@
       </div>
       <div class="ctx-strip" id="cryptoRegimeStrip"></div>
       <div class="macro-reason" id="cryptoRegimeSummary" style="display:none"></div>
+      <details class="regime-hist" id="cryptoRegimeHist">
+        <summary>History · daily closes (90d)</summary>
+        <div class="regime-hist-grid" id="cryptoRegimeHistGrid"></div>
+      </details>
     </div>
   </section>
 
@@ -1279,7 +1283,7 @@
 
 <script>
 (function () {
-  var DJS = "/dashboard/js/dashboard.js?v=304";
+  var DJS = "/dashboard/js/dashboard.js?v=305";
   var overlay = document.getElementById("cm-auth");
   var admin = document.getElementById("cm-admin");
   var appLoaded = false;
