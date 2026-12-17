@@ -103,6 +103,31 @@ await w.default.scheduled({ scheduledTime: Date.UTC(2026, 8, 27, 0, 48) },
 await wait;
 out.tgExtra = tg.slice(tg3).map(t => t.body.chat_id);
 
+// The hourly monitor's failure must reach the alert path on its actual tick.
+const monitorCases = [[5, 500], [5, 401], [5, 200], [35, 500]];
+out.monitor = [];
+for (const [minute, status] of monitorCases) {
+  let monitorCalls = 0;
+  const alerts = [];
+  globalThis.fetch = async (url, opts) => {
+    const u = new URL(url);
+    if (u.origin === "https://api.telegram.org") {
+      alerts.push(JSON.parse(opts.body).text);
+      return { ok: true };
+    }
+    if (u.origin !== "https://app.example") throw new Error("unexpected fetch");
+    const monitor = u.pathname === "/api/signals/monitor";
+    if (monitor) monitorCalls++;
+    const code = monitor ? status : 200;
+    return { status: code, json: async () => ({ ok: code === 200 }) };
+  };
+  await w.default.scheduled({ scheduledTime: at(4, minute).getTime() },
+    { ...env, TELEGRAM_BOT_TOKEN: "bot-token-x", TELEGRAM_ALERT_CHAT_ID: "777" },
+    { waitUntil: p => { wait = p; } });
+  await wait;
+  out.monitor.push({ minute, status, monitorCalls, alerts });
+}
+
 out.publicFetch = (await w.default.fetch()).status;
 process.stdout.write(JSON.stringify(out));
 """
@@ -198,3 +223,13 @@ def test_alerts_go_straight_to_the_private_chat(result):
 def test_alerts_also_copy_to_the_extra_private_chats(result):
     assert result["extra"] == ["-100888", "-100999"]   # no blanks, no repeats, not the main chat
     assert result["tgExtra"] == ["777", "-100888"]
+
+@pytest.mark.parametrize("case, expected_calls, should_alert", [(0, 1, True), (1, 1, True),
+                                                               (2, 1, False), (3, 0, False)])
+def test_hourly_monitor_alerts_on_the_scheduled_tick(result, case, expected_calls, should_alert):
+    run = result["monitor"][case]
+    assert run["monitorCalls"] == expected_calls
+    assert len(run["alerts"]) == int(should_alert)
+    if should_alert:
+        assert "monitor failed at 04:05 UTC" in run["alerts"][0]
+        assert f"HTTP {run['status']}" in run["alerts"][0]
