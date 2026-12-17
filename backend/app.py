@@ -29,7 +29,7 @@ from calendar_events import get_upcoming_events, get_event_risk
 from gomining_token import get_gomining_tokenomics
 from bittensor_eco import get_tao_ecosystem, snapshot_daily as _tao_snapshot_daily
 from cvd_sources import (fetch_cvd_from_source, fetch_aggregated_spot_cvd,
-                         fetch_aggregated_futures_cvd)
+                         fetch_aggregated_futures_cvd, has_binance)
 from indicators import (calculate_rsi_series, calculate_cvd, calculate_obv, detect_fvg,
     find_volume_spikes, detect_engulfing, detect_cvd_divergence,
     calculate_macd, calculate_ema_trend, detect_whale_activity, bull_market_support_band,
@@ -1807,9 +1807,11 @@ def build_analysis(symbol: str, timeframe: str) -> dict:
         fut_cvd = calculate_cvd(futures, "futures")
 
     # CoinGlass aggregated CVD: real taker buy/sell volume across
-    # Binance+Bybit+OKX+others. Always preferred over candle-estimated fut_cvd
-    # when a CoinGlass key is configured.
-    agg_cvd = cg_client.get_aggregated_cvd(bs, interval) if cg_client.enabled else None
+    # Binance+Bybit+OKX+others. Used when a CoinGlass key is configured and
+    # Binance futures didn't answer (geo-blocked or unlisted): with Binance in
+    # the Binance+OKX aggregate, that stays - the same exchanges as spot CVD.
+    agg_cvd = (cg_client.get_aggregated_cvd(bs, interval)
+               if cg_client.enabled and not has_binance(fut_cvd) else None)
     if agg_cvd:
         fut_cvd = agg_cvd  # real taker data beats candle close/open estimation
         agg_cvd = None      # avoid double-counting in CVD divergence calc
