@@ -13,7 +13,9 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'backend'))
 import ml_1d_research as research
 
-VERSION = 'daily_evaluation_coverage_proposal_v1'
+VERSION = 'daily_evaluation_coverage_proposal_v2'
+VALIDATION_START = '2027-01-24T00:00:00Z'
+TEST_START = '2027-02-17T00:00:00Z'
 MINIMUM_DAYS = {'train': 60, 'validation': 20, 'test': 20}
 
 
@@ -75,9 +77,13 @@ def assess(data, *, validation_start, test_start):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('input', type=Path)
-    p.add_argument('--validation-start', required=True)
-    p.add_argument('--test-start', required=True)
+    p.add_argument('--validation-start', help='Override both v2 dates together')
+    p.add_argument('--test-start', help='Override both v2 dates together')
     a = p.parse_args()
+    if (a.validation_start is None) != (a.test_start is None):
+        p.error('Specify both split dates or neither')
+    if a.validation_start is None:
+        a.validation_start, a.test_start = VALIDATION_START, TEST_START
     if a.input.stat().st_size > 10_000_000:
         p.error('Input exceeds 10 MB')
     raw = a.input.read_bytes()

@@ -132,3 +132,26 @@ def test_calendar_gap_is_visible_and_disables_validation_interval(fixture):
     assert u['intervals'] is None and u['missing_calendar_days']==1
     assert result['evaluations']['test']['uncertainty']['status']=='SENSITIVITY_INTERVAL_AVAILABLE'
     assert not result['inference_enabled']
+
+
+def test_training_rehearsal_matches_evaluator_without_holdouts(fixture):
+    import ml_1d_train as trainer
+    report = trainer.rehearsal()
+    assert report == trainer.rehearsal()
+    assert report['training_audit_sha256'] == run(fixture)['training_audit_sha256']
+    assert len(report['training_audit']['training_ids']) == 189
+    assert not report['inference_enabled'] and not report['deployment_allowed']
+    assert 'evaluations' not in report
+    assert report['coverage']['coverage']['purged']['rows'] == 3
+    with pytest.raises(runner.research.Rejected, match='HOLDOUT_ROWS_FORBIDDEN'):
+        trainer.train(*fixture)
+
+
+def test_training_cli_refuses_real_input_and_overwrite(tmp_path):
+    cmd = [sys.executable, str(Path(runner.__file__).with_name('ml_1d_train.py')), '--synthetic-demo']
+    out = tmp_path / 'model.json'
+    assert subprocess.run(cmd + ['--input', 'prepared.json']).returncode != 0
+    subprocess.run(cmd + ['--output', str(out)], check=True)
+    before = out.read_bytes()
+    assert subprocess.run(cmd + ['--output', str(out)]).returncode != 0
+    assert out.read_bytes() == before

@@ -48,11 +48,14 @@ def synthetic_fixture():
         training_ready=False, rows=rows), (first+timedelta(days=64)).isoformat(), (first+timedelta(days=86)).isoformat()
 
 
-def run_synthetic(data, *, validation_start, test_start):
+def _admit(data, *, validation_start, test_start, train_only=False):
     if not isinstance(data, dict) or data.get('data_kind') != 'builtin_synthetic_v1':
         raise research.Rejected('SYNTHETIC_DATA_ONLY')
     coverage = readiness.assess(data, validation_start=validation_start, test_start=test_start)
-    if not coverage['proposed_minimum_coverage_met']:
+    if train_only and any(coverage['coverage'][k]['rows'] for k in ('validation', 'test')):
+        raise research.Rejected('HOLDOUT_ROWS_FORBIDDEN')
+    if coverage['coverage']['train']['missing_days'] or (
+            not train_only and not coverage['proposed_minimum_coverage_met']):
         raise research.Rejected('INSUFFICIENT_PUBLICATION_DAYS')
     rows = {r['features']['signal_id']: r for r in data['rows']}
     for sid, row in rows.items():
@@ -75,7 +78,10 @@ def run_synthetic(data, *, validation_start, test_start):
         if any(research.aware(rows[f['signal_id']]['label']['available_at']) >= research.aware(boundary)
                for f in splits[name]):
             raise research.Rejected('LABEL_UNAVAILABLE_AT_SPLIT_BOUNDARY')
-    train = splits['train']
+    return coverage, rows, splits
+
+
+def _fit(train, rows):
     y = [rows[f['signal_id']]['label']['direction'] for f in train]
     if set(y) != set(scoring.CLASSES):
         raise research.Rejected('TRAINING_REQUIRES_ALL_THREE_CLASSES')
@@ -103,6 +109,14 @@ def run_synthetic(data, *, validation_start, test_start):
         classes=model.classes_.tolist(), training_ids=[f['signal_id'] for f in train],
         training_day_weight=sum(weights), class_priors=priors)
     audit_hash = hashlib.sha256(json.dumps(audit,sort_keys=True,allow_nan=False).encode()).hexdigest()
+    versions = dict(sklearn=sklearn.__version__, numpy=np.__version__)
+    return scaler, model, audit, audit_hash, versions
+
+
+def run_synthetic(data, *, validation_start, test_start):
+    coverage, rows, splits = _admit(data, validation_start=validation_start, test_start=test_start)
+    scaler, model, audit, audit_hash, versions = _fit(splits['train'], rows)
+    priors = audit['class_priors']
     evaluations = {}
     for name in ('validation','test'):
         group = splits[name]
@@ -118,7 +132,7 @@ def run_synthetic(data, *, validation_start, test_start):
             uncertainty=uncertainty.compare(observations, candidate=predictions, baselines=baselines))
     return dict(version=VERSION, data_kind='SYNTHETIC_ONLY', coverage=coverage,
         feature_order=list(FEATURES), seed=SEED, model_config=dict(C=1,solver='lbfgs',max_iter=1000),
-        package_versions=dict(sklearn=sklearn.__version__,numpy=np.__version__),
+        package_versions=versions,
         training_audit=audit, training_audit_sha256=audit_hash, evaluations=evaluations,
         training_ready=False, inference_enabled=False,
         evidence_status='SYNTHETIC_WIRING_TEST_NOT_MARKET_PERFORMANCE')

@@ -70,3 +70,26 @@ def test_meeting_proposed_floor_still_does_not_authorize_training():
     r=m.assess(d,validation_start='2026-11-01T00:00:00Z',test_start='2026-12-01T00:00:00Z')
     assert r['proposed_minimum_coverage_met']
     assert not r['training_ready'] and not r['plan_approved']
+
+
+def test_v2_three_missing_days_per_window_and_boundary_purges():
+    data = prepared()
+    data.update(rows=[], as_of='2027-03-11T12:00:00Z')
+    for first, count in [('2026-11-21', 25), ('2026-12-19', 36),
+                         ('2027-01-27', 21), ('2027-02-17', 20)]:
+        for offset in range(count):
+            day = (datetime.fromisoformat(first) + timedelta(days=offset)).date().isoformat()
+            row = prepared(day)['rows'][0]
+            row['features']['signal_id'] = row['label']['signal_id'] = day
+            row['label']['available_at'] = data['as_of']
+            data['rows'].append(row)
+    result = m.assess(data, validation_start=m.VALIDATION_START, test_start=m.TEST_START)
+    coverage = result['coverage']
+    assert [coverage[k]['publication_days'] for k in ('train', 'validation', 'test')] == [60, 20, 20]
+    assert coverage['purged']['first_day'] == '2027-01-23'
+    assert coverage['purged']['last_day'] == '2027-02-16'
+    assert result['proposed_minimum_coverage_met'] and not result['training_ready']
+    data['rows'].pop(0)
+    short = m.assess(data, validation_start=m.VALIDATION_START, test_start=m.TEST_START)
+    assert short['coverage']['train']['missing_days'] == 1
+    assert not short['proposed_minimum_coverage_met']
