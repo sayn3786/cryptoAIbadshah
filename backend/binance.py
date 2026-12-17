@@ -1238,16 +1238,28 @@ class BinanceClient:
     _funding_cache: Dict[str, tuple] = {}
     FUNDING_TTL_S = 600      # one number for every timeframe; changes every few hours
 
-    def get_funding_rate(self, symbol: str, limit: int = 10) -> Dict:
+    def get_funding_rate(self, symbol: str, limit: int = 10, try_binance: bool = True) -> Dict:
         hit = self._funding_cache.get((symbol, limit))
         if hit and time.time() - hit[1] < self.FUNDING_TTL_S:
             return dict(hit[0])
-        got = self._funding_rate_live(symbol, limit)
+        got = self._funding_rate_live(symbol, limit, try_binance)
         if got.get("source") != "mock":
             self._funding_cache[(symbol, limit)] = (dict(got), time.time())
         return got
 
-    def _funding_rate_live(self, symbol: str, limit: int = 10) -> Dict:
+    def get_binance_funding(self, symbol: str, limit: int = 10) -> Optional[Dict]:
+        """Binance futures funding only, or None when Binance is unreachable
+        (geo-blocked) or doesn't list the coin. Lets callers put Binance ahead
+        of CoinGlass without paying for an OKX read they would throw away."""
+        hit = self._funding_cache.get((symbol, limit))
+        if hit and time.time() - hit[1] < self.FUNDING_TTL_S:
+            return dict(hit[0]) if hit[0].get("source") == "binance" else None
+        got = self._binance_funding(symbol, limit)
+        if got:
+            self._funding_cache[(symbol, limit)] = (dict(got), time.time())
+        return got
+
+    def _binance_funding(self, symbol: str, limit: int = 10) -> Optional[Dict]:
         try:
             data = self._get(f"{FUTURES_BASE}/fapi/v1/fundingRate",
                              {"symbol": symbol, "limit": limit})
@@ -1268,6 +1280,12 @@ class BinanceClient:
                 }
         except Exception:
             pass
+        return None
+
+    def _funding_rate_live(self, symbol: str, limit: int = 10, try_binance: bool = True) -> Dict:
+        got = self._binance_funding(symbol, limit) if try_binance else None
+        if got:
+            return got
         # Fallback: OKX perpetual funding history (Binance futures is geo-
         # blocked from some server regions; OKX serves the same perps).
         try:
