@@ -569,14 +569,21 @@ def _finish_aggregate(results, limit, label, price_map):
             "label":     label,
             "source":    "aggregated",
             "n_sources": len(results),
+            "sources":   [r.get("label") for r in results],
             "unit":      "usd",
         }
     # nothing convertible to USD (e.g. only a base source and no price map)
     best = max(results, key=lambda r: len(r.get("series") or []))
     best = dict(best)
+    best["sources"] = [best.get("label")]
     best["label"], best["source"], best["n_sources"] = label, "aggregated", 1
     best.setdefault("unit", "base")
     return best
+
+
+def has_binance(cvd) -> bool:
+    """True when an aggregate CVD includes Binance's own taker flow."""
+    return any(str(x or "").startswith("binance") for x in ((cvd or {}).get("sources") or []))
 
 
 def fetch_aggregated_spot_cvd(symbol: str, interval: str, limit: int,

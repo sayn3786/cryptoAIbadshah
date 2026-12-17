@@ -278,3 +278,18 @@ def test_oi_for_uses_coinglass_when_binance_blocked(monkeypatch):
 def test_oi_for_falls_to_okx_without_retrying_binance(monkeypatch):
     _app, cl, cg = _app_oi(monkeypatch, None, False, None)
     assert _app.open_interest_for("BTCUSDT", "4H")["source"] == "okx" and cl.fallback == [("4H", False)]
+
+
+# ── CVD: Binance futures flow kept over CoinGlass when it answered ──────────
+
+def test_aggregate_cvd_lists_its_sources():
+    import cvd_sources as cs
+    a = {"label": "binance_fut_usd", "unit": "usd", "series": [{"timestamp": 1, "delta": 5}]}
+    b = {"label": "futures", "unit": "usd", "series": [{"timestamp": 1, "delta": 2}]}
+    agg = cs._finish_aggregate([a, b], 30, "futures_aggregated", None)
+    assert agg["sources"] == ["binance_fut_usd", "futures"] and cs.has_binance(agg)
+    okx_only = cs._finish_aggregate([b], 30, "futures_aggregated", None)
+    assert not cs.has_binance(okx_only) and not cs.has_binance(None)
+    base_only = cs._finish_aggregate([{"label": "spot", "unit": "base",
+                                       "series": [{"timestamp": 1, "delta": 1}]}], 30, "x", None)
+    assert base_only["sources"] == ["spot"]
