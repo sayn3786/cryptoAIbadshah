@@ -157,7 +157,9 @@ def _build(btc_d, usdt_d, total_mcap, mcap_chg_24h, stable_30d, alt_spread_7d, o
     else:
         regime, regime_note = "balanced", "No strong BTC/alt rotation either way"
 
-    # Alt tilt for Signal Confluence (applied to non-BTC symbols only)
+    # Rotation / liquidity tilts: what they WOULD add - kept for research
+    # (regime_tilt_test) and display. Signals no longer score them: the
+    # pre-registered backtest failed in both eras. Only the OI tilt is scored.
     alt_tilt = 6 if regime == "altseason" else -6 if regime == "btc-led" else 0
     # Liquidity tilt (applies to everything)
     liq_tilt = 0
@@ -186,7 +188,7 @@ def _build(btc_d, usdt_d, total_mcap, mcap_chg_24h, stable_30d, alt_spread_7d, o
 
     # ── Rolled-up summary: what does the whole regime say for alt positions? ──
     oi_tilt = (oi or {}).get("oi_tilt_pts", 0) or 0
-    alt_pts = alt_tilt + oi_tilt            # both apply to alts only
+    alt_pts = oi_tilt                       # the only regime points signals score
     if alt_pts >= 4:
         bias = "alt-friendly"
     elif alt_pts <= -4:
@@ -201,7 +203,7 @@ def _build(btc_d, usdt_d, total_mcap, mcap_chg_24h, stable_30d, alt_spread_7d, o
     result["summary"] = {
         "bias":     bias,
         "alt_pts":  alt_pts,
-        "liq_pts":  liq_tilt,
+        "liq_pts":  0,
         "text":     " · ".join(parts),
     }
     return result

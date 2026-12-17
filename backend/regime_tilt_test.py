@@ -2,6 +2,11 @@
 Does the daily-close market regime tilt make the 1D trades better? A
 pre-registered test (written Dec 17 2026, before any data was fetched).
 
+RESULT (Dec 17 2026): does not hold in either era - the tilt lowered total R
+and avg R in 2018-21 and 2022+. Live signals no longer score rotation /
+stables (signals.SCORE_ROTATION_STABLES = False); this study switches the
+old scoring on only for its own replay.
+
 Why: MARKET_REGIME_DAILY (#616) fixes the Crypto Market Regime readings at
 the 00:00 UTC close, so for the first time they can be replayed. The tilt
 itself (alt rotation +/-6 to alt signals, stablecoin liquidity +/-4 to
@@ -88,7 +93,12 @@ def _with_regime(signal_fn: Callable, regime: Optional[Dict]) -> Callable:
         if fg is not None:
             a["fear_greed"] = {"value": fg, "label": tc._cls(fg), "classification": tc._cls(fg)}
         a["regime"] = regime
-        return signals.generate_signal(a)
+        prev = signals.SCORE_ROTATION_STABLES
+        signals.SCORE_ROTATION_STABLES = True     # replay the old (removed) scoring
+        try:
+            return signals.generate_signal(a)
+        finally:
+            signals.SCORE_ROTATION_STABLES = prev
     return fn
 
 

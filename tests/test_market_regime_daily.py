@@ -79,7 +79,9 @@ def test_build_keeps_the_live_thresholds():
     r = mr._build(53.3, 5.0, 3e12, 1.0, -2.13, 3.44, {"zone": "alt-froth", "oi_tilt_pts": -6,
                                                       "alt_btc_ratio": 1.09})
     assert r["regime"] == "altseason" and r["alt_tilt_pts"] == 6
-    assert r["liq_tilt_pts"] == -4 and r["summary"]["bias"] == "neutral" and r["summary"]["alt_pts"] == 0
+    # summary = only what signals score: the OI tilt (rotation / stables are context)
+    assert r["liq_tilt_pts"] == -4 and r["summary"]["bias"] == "alt-hostile"
+    assert r["summary"]["alt_pts"] == -6 and r["summary"]["liq_pts"] == 0
     b = mr._build(None, None, None, None, 0.5, -3.0, None)
     assert b["regime"] == "btc-led" and b["alt_tilt_pts"] == -6 and b["liq_tilt_pts"] == 0
 
