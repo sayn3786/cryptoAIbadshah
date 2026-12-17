@@ -1872,6 +1872,17 @@ a:hover { color: var(--gold2); }
                 border-radius: 20px; letter-spacing: .03em; vertical-align: middle; }
 
 /* ── Context strips (calendar / traditional markets / regime) ────────────── */
+.regime-hist { margin-top: 10px; font-size: .7rem; color: var(--muted); }
+.regime-hist > summary { cursor: pointer; padding: 4px 0; }
+.regime-hist-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin-top: 8px; }
+.rh-chart { position: relative; border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; }
+.rh-title { color: var(--text); font-weight: 600; font-size: .72rem; display: flex; justify-content: space-between; gap: 8px; }
+.rh-title b { font-family: var(--mono); }
+.rh-chart svg { display: block; overflow: visible; }
+.rh-tip { position: absolute; pointer-events: none; background: var(--card); border: 1px solid var(--border);
+          border-radius: 6px; padding: 3px 7px; color: var(--text); font-family: var(--mono); font-size: .66rem;
+          white-space: nowrap; display: none; transform: translate(-50%, -110%); }
+.rh-empty { font-size: .66rem; padding: 18px 0; text-align: center; }
 .ctx-strip { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
 .ctx-pill  { font-size: .64rem; font-weight: 600; padding: 3px 9px; border-radius: 20px;
              background: rgba(255,255,255,.04); border: 1px solid var(--border, #1e2d44);

@@ -2314,6 +2314,18 @@ def api_etf_history():
         return _db_error_response(exc)
 
 
+@app.get("/api/market-regime/history")
+def api_market_regime_history():
+    """Daily-close series behind the Crypto Market Regime card: alt rotation and
+    stablecoin supply (back-filled, completed days), BTC dominance and the
+    ALT/BTC OI ratio (daily snapshots). Computed once per UTC day."""
+    try:
+        import market_regime as _mr
+        return jsonify(_mr.regime_history())
+    except Exception as exc:                          # noqa: BLE001
+        return jsonify({"error": type(exc).__name__}), 503
+
+
 @app.get("/api/market-metrics")
 def api_market_metrics():
     """
