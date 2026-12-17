@@ -7489,16 +7489,32 @@ def _hl_1d_status_fn():
     status.detail(signal_id) gives the row (entry / close price) for the
     reason a trade was let go."""
     cache, rows = {}, {}
+    # Kept in KV for one half-hour slot (hl_books.db_slot: refreshed just after
+    # the outcome monitor, the job that updates these statuses, has woken the
+    # database), so the every-minute pass no longer keeps Neon awake.
+    import hl_books as _hb
+    key = f"hl1d:sigstatus:{_hb.db_slot()}"
+    try:
+        kept = json.loads(_hb._kv_get(key) or "{}")      # one KV read per pass, all signals
+    except Exception:
+        kept = {}
 
     def status(sid):
         if sid not in cache:
+            v = kept.get(sid)
+            if isinstance(v, dict):
+                rows[sid] = v.get("row")
+                cache[sid] = v.get("status") or None
+                return cache[sid]
             try:
                 import signal_store as _st
                 row = _st.get_signal(sid)
                 rows[sid] = row
                 cache[sid] = str(row.get("status") or "").upper() if row else None
+                kept[sid] = json.loads(json.dumps({"status": cache[sid] or "", "row": row}, default=str))
+                _hb._kv_set(key, json.dumps(kept))
             except Exception:
-                cache[sid] = None
+                cache[sid] = None                        # a failed read is never kept
         return cache[sid]
     status.detail = lambda sid: rows.get(sid)
     return status
