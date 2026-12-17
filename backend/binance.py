@@ -1325,18 +1325,57 @@ class BinanceClient:
         "2W":  ("1D", 60, 60),  "3W": ("1D", 60, 60),  "1M":  ("1D", 60, 60),
     }
 
-    def get_open_interest(self, symbol: str, timeframe: str = "1D") -> Dict:
+    def get_binance_open_interest(self, symbol: str, timeframe: str = "1D") -> Optional[Dict]:
+        """Binance futures open interest in USD, with history on the same bars
+        and change window as the OKX read (hourly for intraday TFs, daily for
+        1D+). None when Binance is unreachable (geo-blocked) or doesn't list
+        the coin, so callers can fall through to CoinGlass / OKX."""
+        period, keep, win = self._OI_TF.get(timeframe, ("1D", 30, 5))
+        try:
+            cur_coins = float(self._get(f"{FUTURES_BASE}/fapi/v1/openInterest",
+                                        {"symbol": symbol})["openInterest"])
+            mark = float(self._get(f"{FUTURES_BASE}/fapi/v1/premiumIndex",
+                                   {"symbol": symbol})["markPrice"])
+            oi_usd = cur_coins * mark
+            if oi_usd <= 0:
+                return None
+            history, chg = [], 0.0
+            try:
+                hist = self._get(f"{FUTURES_BASE}/futures/data/openInterestHist",
+                                 {"symbol": symbol, "period": period.lower(), "limit": keep})
+                # sumOpenInterestValue is already USD (sumOpenInterest is coins)
+                history = sorted(({"timestamp": int(d["timestamp"]),
+                                   "oi": float(d.get("sumOpenInterestValue") or 0)}
+                                  for d in (hist or [])), key=lambda r: r["timestamp"])[-keep:]
+                ref = history[-(win + 1)] if len(history) > win else (history[0] if history else None)
+                if ref and ref["oi"] > 0:
+                    chg = (history[-1]["oi"] - ref["oi"]) / ref["oi"] * 100
+            except Exception:
+                pass
+            return {"value": round(oi_usd, 2), "change_pct": round(chg, 2),
+                    "history": history, "source": "binance",
+                    "period": period, "window_bars": win}
+        except Exception:
+            return None
+
+    def get_open_interest(self, symbol: str, timeframe: str = "1D",
+                          try_binance: bool = True) -> Dict:
         """Open interest in USD with history matched to the request timeframe.
-        Primary source is OKX (works where Binance futures is geo-blocked and
-        covers alts like TAO that Binance may not list); Binance is a USD
-        fallback. Only when every live source fails do we return a mock
-        estimate (flagged source='mock'). change_pct is measured over ~5
-        candles of the request TF so it lines up with the price move the
-        signal engine compares it against."""
+        Binance futures first whenever it answers, then OKX (works where
+        Binance is geo-blocked and covers alts like TAO that Binance may not
+        list). Only when every live source fails do we return a mock estimate
+        (flagged source='mock'). change_pct is measured over ~5 candles of the
+        request TF so it lines up with the price move the signal engine
+        compares it against. try_binance=False skips Binance when the caller
+        already tried it."""
+        if try_binance:
+            got = self.get_binance_open_interest(symbol, timeframe)
+            if got:
+                return got
         base = symbol[:-4] if symbol.endswith("USDT") else symbol
         period, keep, win = self._OI_TF.get(timeframe, ("1D", 30, 5))
 
-        # ── Primary: OKX perpetual OI in USD ────────────────────────────────
+        # ── OKX perpetual OI in USD ────────────────────────────────
         try:
             d = self._get(f"{OKX_BASE}/api/v5/public/open-interest",
                           {"instId": f"{base}-USDT-SWAP"})
@@ -1357,26 +1396,6 @@ class BinanceClient:
                 return {"value": round(oi_usd, 2), "change_pct": round(chg, 2),
                         "history": history, "source": "okx",
                         "period": period, "window_bars": win}
-        except Exception:
-            pass
-
-        # ── Fallback: Binance futures, converted to USD ─────────────────────
-        try:
-            cur_coins = float(self._get(f"{FUTURES_BASE}/fapi/v1/openInterest",
-                                        {"symbol": symbol})["openInterest"])
-            mark = float(self._get(f"{FUTURES_BASE}/fapi/v1/premiumIndex",
-                                   {"symbol": symbol})["markPrice"])
-            oi_usd = cur_coins * mark
-            hist = self._get(f"{FUTURES_BASE}/futures/data/openInterestHist",
-                             {"symbol": symbol, "period": "1d", "limit": 14})
-            # sumOpenInterestValue is already USD (sumOpenInterest is coins)
-            history = [{"timestamp": int(d["timestamp"]),
-                        "oi": float(d.get("sumOpenInterestValue") or 0)} for d in hist]
-            chg = ((history[-1]["oi"] - history[0]["oi"]) / history[0]["oi"] * 100
-                   if len(history) >= 2 and history[0]["oi"] > 0 else 0.0)
-            if oi_usd > 0:
-                return {"value": round(oi_usd, 2), "change_pct": round(chg, 2),
-                        "history": history, "source": "binance"}
         except Exception:
             pass
 

@@ -148,6 +148,20 @@ def funding_for(bs):
         if got:
             return got
     return client.get_funding_rate(bs, try_binance=False)
+
+
+def open_interest_for(bs, timeframe="1D"):
+    """Open interest for one coin, same order as funding: Binance futures first
+    whenever it answers, then CoinGlass's aggregate when a key is set, then
+    OKX (and a mock only when everything fails)."""
+    got = client.get_binance_open_interest(bs, timeframe)
+    if got:
+        return got
+    if cg_client.enabled:
+        got = cg_client.get_open_interest(bs)
+        if got:
+            return got
+    return client.get_open_interest(bs, timeframe, try_binance=False)
 etf_client = ETFFlowClient()
 
 SYMBOLS = {
@@ -1705,11 +1719,11 @@ def build_analysis(symbol: str, timeframe: str) -> dict:
     # Use CoinGlass for richer derivatives data when API key is configured
     if cg_client.enabled:
         funding = funding_for(bs)
-        oi      = cg_client.get_open_interest(bs) or client.get_open_interest(bs, timeframe)
+        oi      = open_interest_for(bs, timeframe)
         liq     = cg_client.get_liquidations(bs)  or client.get_liquidations(bs)
     else:
         funding = funding_for(bs)
-        oi      = client.get_open_interest(bs, timeframe)
+        oi      = open_interest_for(bs, timeframe)
         liq     = client.get_liquidations(bs)
 
     # ── OI-price quadrant + squeeze-fuel classification ───────────────────────
