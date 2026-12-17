@@ -10471,6 +10471,12 @@ def _scalp_run(now_ms=None, *, fetch_fn=None, read_fn=None, observation_pilot=No
     pilot_kwargs = ({"observation_pilot": observation_pilot}
                     if observation_pilot is not None else {})
     hl = _scalp_hl(new, now_ms, reads=reads, **pilot_kwargs)
+    if observation_pilot is not None:
+        try:
+            status = observation_pilot.scan_status(found, found_in_session, new, skipped, hl)
+            print("[scalp-observation]", json.dumps(status, sort_keys=True))
+        except Exception:
+            pass  # Diagnostic failure cannot affect the existing runner.
     if new:
         why_not = _scalp_why_not(new, hl)
         if why_not:

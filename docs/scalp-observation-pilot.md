@@ -307,3 +307,29 @@ never touches `scalp-observation:*`, retries, deletes, falls back locally,
 places orders, or enables collection. Redis removes the probe by expiry.
 Errors are sanitized and responses are no-store. This establishes permissions
 at the time of the probe only. No live probe result has been recorded yet.
+
+## December 7 follow-up and proposed diagnostics
+
+The production scalp endpoint returned HTTP 200 at 21:01:33 Singapore time
+inside the approved BTC window. No corresponding trade or journal record
+was found. HTTP success alone cannot establish pilot admission or a fill.
+The window expired. Do not replay it or extend its approval.
+
+For a future separately approved slot, check for the scheduled request and
+the [scalp-observation] log after the execution pass. The patch emits only
+stage and, where applicable, admission, flush status and event count. It
+adds no Redis claims, storage writes or outbound notifications.
+
+- SYMBOL_SKIPPED or NO_MATCHING_SETUP means the scan supplied no matching
+  candidate. This includes missing or failed market data.
+- SESSION_OR_LEAN_FILTER, SIGNAL_NOT_CLAIMED, ENTRY_REJECTED and
+  EXISTING_POSITION distinguish subsequent gates. Never relax them to
+  produce observations.
+- RUNNER_SKIPPED, RUNNER_ERROR and NO_MARKET_CALLBACK require runner review.
+- MARKET_CALLED reports the target callback only. Check admission before
+  interpreting a flush. Event count is a batch size, not proof of commit.
+  Verify the matching journal independently and keep training disabled.
+
+No stage line is expected when the loader returns no pilot. An absent line
+can also mean an early return, interruption or log failure. Check the
+deployment, account, window and scheduler before interpreting silence.
