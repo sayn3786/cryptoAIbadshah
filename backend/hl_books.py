@@ -45,6 +45,44 @@ class BooksUnavailable(RuntimeError):
 
 _OWNER_CACHE = {"v": None, "t": 0.0}
 
+# Database wake-ups (Dec 17 2026): the every-minute pass read the owner and the
+# active books from Postgres each minute, so Neon never scaled to zero and the
+# free 100 CU-hours ran out on Dec 17. Both are now kept in KV for one
+# half-hour slot. A slot starts 8 minutes after :00 / :30, just after the
+# outcome monitor (:05 / :35) has woken the database anyway, so the refresh
+# rides that wake-up. A change made here is written through at once; a
+# superadmin's role change elsewhere applies from the next slot (<= 30 min).
+DB_SLOT_S, DB_SLOT_OFFSET_S = 1800, 480
+
+
+def db_slot(now_s: Optional[float] = None) -> int:
+    import time as _t
+    return int(((now_s if now_s is not None else _t.time()) - DB_SLOT_OFFSET_S) // DB_SLOT_S)
+
+
+def _kv_get(key: str) -> Optional[str]:
+    try:
+        import kv as _kv
+        return _kv.get_value(key)
+    except Exception:                                    # noqa: BLE001
+        return None
+
+
+def _kv_set(key: str, value: str) -> None:
+    try:
+        import kv as _kv
+        _kv.set_value(key, value, ttl_seconds=2 * DB_SLOT_S)
+    except Exception:                                    # noqa: BLE001
+        pass
+
+
+def _owner_key() -> str:
+    return f"hlbooks:owner:{db_slot()}"
+
+
+def _others_key() -> str:
+    return f"hlbooks:others:{db_slot()}"
+
 
 def owner_id() -> str:
     """The data owner of the Vercel-configured mainnet book: the
@@ -56,8 +94,13 @@ def owner_id() -> str:
     import time as _t
     if _OWNER_CACHE["v"] is not None and _t.time() - _OWNER_CACHE["t"] < 60:
         return _OWNER_CACHE["v"]
+    cached = _kv_get(_owner_key())
+    if cached is not None:
+        _OWNER_CACHE.update(v=cached, t=_t.time())
+        return cached
     try:
         v = _setting("mainnet_owner") or ""
+        _kv_set(_owner_key(), v)                         # only a real read is kept
     except Exception:                                    # noqa: BLE001 - DB down / not set up
         v = ""
     _OWNER_CACHE.update(v=v, t=_t.time())
@@ -96,6 +139,8 @@ def set_owner(data_owner: Optional[str]) -> str:
         else:
             s.execute(text("DELETE FROM app_settings WHERE key='mainnet_owner'"))
     _OWNER_CACHE.update(v=None, t=0.0)
+    _kv_set(_owner_key(), v)
+    _kv_set(_others_key(), "dirty")                      # re-read the books on the next pass
     return v
 
 
@@ -286,12 +331,14 @@ def save(owner: str, *, account_address: Optional[str] = None, agent_key: Option
           ON CONFLICT (data_owner) DO UPDATE SET account_address=:a, agent_address=:g, agent_key_enc=:k,
               settings=CAST(:s AS jsonb), updated_at=now()""",
        {"u": str(owner), "a": acct, "g": agent, "k": enc, "s": json.dumps(st)}, write=True)
+    _kv_set(_others_key(), "dirty")                      # re-read the books on the next pass
     return get(owner)
 
 
 def remove_key(owner: str) -> Dict[str, Any]:
     _q("UPDATE hl_books SET agent_key_enc=NULL, agent_address=NULL, updated_at=now() WHERE data_owner=:u",
        {"u": str(owner)}, write=True)
+    _kv_set(_others_key(), "dirty")                      # re-read the books on the next pass
     return get(owner)
 
 
@@ -299,6 +346,8 @@ def active_books() -> List[Dict[str, Any]]:
     """Every connected book that at least one ENABLED superadmin is mapped to,
     key decrypted - for the every-minute pass only (server-side; never returned
     to a client). A book nobody is mapped to any more stops trading."""
+    if _kv_get(_others_key()) == "0":
+        return []                                        # no other book this half hour: no database read
     rows = _q("""SELECT b.data_owner, b.account_address, b.agent_key_enc, b.settings
                  FROM hl_books b
                  WHERE b.account_address IS NOT NULL AND b.agent_key_enc IS NOT NULL
@@ -312,6 +361,8 @@ def active_books() -> List[Dict[str, Any]]:
             st = json.loads(st or "{}")
         out.append({"data_owner": r["data_owner"], "account_address": r["account_address"],
                     "agent_key": key, "settings": effective(st)})
+    owner = owner_id()
+    _kv_set(_others_key(), str(sum(1 for b in out if b["data_owner"] != owner)))
     return out
 
 
