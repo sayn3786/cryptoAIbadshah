@@ -22,11 +22,12 @@ def kvstore(monkeypatch):
     return store
 
 
-def test_slot_turns_just_after_the_monitor():
-    base = 1_800 * 1000                                  # some :00 / :30 boundary
+def test_slot_turns_just_after_the_hourly_monitor():
+    base = 3_600 * 1000                                  # some :00 boundary
     assert hb.db_slot(base + 7 * 60) == hb.db_slot(base - 60)            # :07 still the old slot
     assert hb.db_slot(base + 8 * 60) == hb.db_slot(base - 60) + 1        # :08 new slot
-    assert hb.db_slot(base + 37 * 60) == hb.db_slot(base + 8 * 60)       # until :38
+    assert hb.db_slot(base + 38 * 60) == hb.db_slot(base + 8 * 60)       # :38 too (no half-hour refresh)
+    assert hb.db_slot(base + 67 * 60) == hb.db_slot(base + 8 * 60)       # until the next :08
 
 
 def test_owner_read_once_per_slot_and_failures_not_kept(kvstore, monkeypatch):

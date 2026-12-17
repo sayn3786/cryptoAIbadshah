@@ -7489,8 +7489,8 @@ def _hl_1d_status_fn():
     status.detail(signal_id) gives the row (entry / close price) for the
     reason a trade was let go."""
     cache, rows = {}, {}
-    # Kept in KV for one half-hour slot (hl_books.db_slot: refreshed just after
-    # the outcome monitor, the job that updates these statuses, has woken the
+    # Kept in KV for one hourly slot (hl_books.db_slot: refreshed just after the
+    # outcome monitor, the job that updates these statuses, has woken the
     # database), so the every-minute pass no longer keeps Neon awake.
     import hl_books as _hb
     key = f"hl1d:sigstatus:{_hb.db_slot()}"

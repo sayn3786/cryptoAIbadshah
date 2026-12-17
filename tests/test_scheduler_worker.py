@@ -129,7 +129,7 @@ def test_schedule(result):
     assert due["0:7"] == ["manage"]
     assert due["0:15"] == ["manage", "patterns"]
     assert due["4:12"] == ["manage"] and due["4:32"] == ["manage"]
-    assert due["4:35"] == ["manage", "monitor"]
+    assert due["4:35"] == ["manage"]                      # hourly since Dec 17 2026
     assert due["8:7"] == ["manage"] and due["12:7"] == ["manage"]
     assert due["16:15"] == ["manage"]                     # daily list runs at 00:15 only
     assert due["3:59"] == ["manage"] and due["13:33"] == ["manage"]

@@ -48,11 +48,11 @@ _OWNER_CACHE = {"v": None, "t": 0.0}
 # Database wake-ups (Dec 17 2026): the every-minute pass read the owner and the
 # active books from Postgres each minute, so Neon never scaled to zero and the
 # free 100 CU-hours ran out on Dec 17. Both are now kept in KV for one
-# half-hour slot. A slot starts 8 minutes after :00 / :30, just after the
-# outcome monitor (:05 / :35) has woken the database anyway, so the refresh
-# rides that wake-up. A change made here is written through at once; a
-# superadmin's role change elsewhere applies from the next slot (<= 30 min).
-DB_SLOT_S, DB_SLOT_OFFSET_S = 1800, 480
+# one-hour slot. A slot starts 8 minutes past the hour, just after the hourly
+# outcome monitor (:05) has woken the database anyway, so the refresh rides
+# that wake-up. A change made here is written through at once; a superadmin's
+# role change elsewhere applies from the next slot (<= 1 hour).
+DB_SLOT_S, DB_SLOT_OFFSET_S = 3600, 480
 
 
 def db_slot(now_s: Optional[float] = None) -> int:
@@ -347,7 +347,7 @@ def active_books() -> List[Dict[str, Any]]:
     key decrypted - for the every-minute pass only (server-side; never returned
     to a client). A book nobody is mapped to any more stops trading."""
     if _kv_get(_others_key()) == "0":
-        return []                                        # no other book this half hour: no database read
+        return []                                        # no other book this slot (hour): no database read
     rows = _q("""SELECT b.data_owner, b.account_address, b.agent_key_enc, b.settings
                  FROM hl_books b
                  WHERE b.account_address IS NOT NULL AND b.agent_key_enc IS NOT NULL

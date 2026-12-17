@@ -576,7 +576,7 @@ since the signal's own candle and decides what the market did:
 | Runs on a clock | One run is bounded by `MONITOR_BUDGET_S` (45s, inside the 60s serverless ceiling) and fetches every symbol's candles in parallel. Past the budget it stops cleanly and reports `truncated`: what was decided has committed, and the next tick resumes, because every decision is keyed on its candle. Being killed mid-run records **nothing**. |
 | One bad signal never abandons the batch | A monitor that stops at the first error silently leaves the rest open. |
 
-The Cloudflare scheduler runs the monitor **every 30 minutes** (hh:05, hh:35);
+The Cloudflare scheduler runs the monitor **every hour** (hh:05; hourly since Dec 17 2026 so the Neon database can sleep);
 `.github/workflows/signal-monitor.yml` triggers it by hand from the Actions tab. Running it more often is harmless — every decision
 is keyed on the candle that caused it, so an extra run records nothing new.
 

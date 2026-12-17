@@ -7,7 +7,7 @@ decides which jobs run:
 |---|---|---|---|
 | every minute | Position manager: stop → entry at 1R (v54), cancels leftover exit orders | `POST /api/hl/manage` | `HL_MANAGE_TOKEN` |
 | 00:03, :08, :13, :18, :23, :28, :38, :48 UTC | **Close trades**: 1D top 5 daily; + business week (Mon-Fri) on Saturday; + crypto week (1W) on Monday; one grouped post | `POST /api/cron/close` | `SCHEDULER_TOKEN` |
-| hh:05, hh:35 | Outcome monitor (TP/SL hits, expiry) | `POST /api/signals/monitor` | `SCHEDULER_TOKEN` |
+| hh:05 | Outcome monitor (TP/SL hits, expiry) | `POST /api/signals/monitor` | `SCHEDULER_TOKEN` |
 | 00:15, 08:15, 16:15 | Pattern alerts → Telegram | `POST /api/patterns/alert` | `SCHEDULER_TOKEN` |
 | 00:20 | TAO snapshot | `POST /api/cron/tao-snapshot` | `SCHEDULER_TOKEN` |
 | 01:30 | ETF-flow and market snapshots | `POST /api/cron/etf-snapshot`, `/api/cron/market-snapshot` | `SCHEDULER_TOKEN` |
