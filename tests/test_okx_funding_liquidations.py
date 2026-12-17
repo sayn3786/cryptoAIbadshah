@@ -96,3 +96,83 @@ def test_forward_log_counts_okx_as_real():
     s = flowlog.snapshot({"liquidations": {"longs_liquidated": 5.0, "source": "okx"},
                           "funding_rate": {"current_8h": 0.01, "source": "okx"}})
     assert s["liq_longs_usd"] == 5.0 and s["funding_8h"] == 0.01
+
+
+# ── Binance first when reachable ────────────────────────────────────────────
+
+def _binance_rows(rate="0.0002"):
+    now = int(time.time() * 1000)
+    return [{"fundingTime": now - k * 8 * 3600_000, "fundingRate": rate} for k in range(3)]
+
+
+def test_binance_funding_when_reachable(client, monkeypatch):
+    monkeypatch.setattr(client, "_get", lambda url, params=None: _binance_rows()
+                        if "fundingRate" in url else (_ for _ in ()).throw(AssertionError(url)))
+    f = client.get_binance_funding("BTCUSDT")
+    assert f["source"] == "binance" and f["current_8h"] == 0.02
+
+
+def test_binance_funding_is_none_when_blocked_and_reads_no_okx(client, monkeypatch):
+    _okx_only(client, monkeypatch, {})                    # any OKX call would AssertionError
+    assert client.get_binance_funding("BTCUSDT") is None
+    assert ("BTCUSDT", 10) not in client._funding_cache
+
+
+def test_cached_okx_funding_is_not_returned_as_binance(client, monkeypatch):
+    client._funding_cache[("BTCUSDT", 10)] = ({"source": "okx", "current_8h": 0.01}, time.time())
+    monkeypatch.setattr(client, "_get", lambda *a, **k: (_ for _ in ()).throw(AssertionError("no call")))
+    assert client.get_binance_funding("BTCUSDT") is None
+
+
+def test_okx_path_can_skip_binance(client, monkeypatch):
+    now = int(time.time() * 1000)
+    rows = [{"fundingTime": str(now - k * 8 * 3600_000), "fundingRate": "0.0001"} for k in range(3)]
+    def get(url, params=None):
+        assert "fapi" not in url                          # Binance already tried by the caller
+        return {"code": "0", "data": rows}
+    monkeypatch.setattr(client, "_get", get)
+    assert client.get_funding_rate("BTCUSDT", try_binance=False)["source"] == "okx"
+
+
+class _CG:
+    def __init__(self, enabled, out):
+        self.enabled, self.out, self.calls = enabled, out, 0
+
+    def get_funding_rate(self, bs):
+        self.calls += 1
+        return self.out
+
+
+class _Client:
+    def __init__(self, binance):
+        self.binance, self.fallback = binance, []
+
+    def get_binance_funding(self, bs):
+        return self.binance
+
+    def get_funding_rate(self, bs, try_binance=True):
+        self.fallback.append(try_binance)
+        return {"source": "okx"}
+
+
+def _app_with(monkeypatch, binance, cg_on, cg_out):
+    import app as _app
+    cl, cg = _Client(binance), _CG(cg_on, cg_out)
+    monkeypatch.setattr(_app, "client", cl)
+    monkeypatch.setattr(_app, "cg_client", cg)
+    return _app, cl, cg
+
+
+def test_funding_for_prefers_binance_over_coinglass(monkeypatch):
+    _app, cl, cg = _app_with(monkeypatch, {"source": "binance"}, True, {"source": "coinglass"})
+    assert _app.funding_for("BTCUSDT")["source"] == "binance" and cg.calls == 0
+
+
+def test_funding_for_uses_coinglass_when_binance_blocked(monkeypatch):
+    _app, cl, cg = _app_with(monkeypatch, None, True, {"source": "coinglass"})
+    assert _app.funding_for("BTCUSDT")["source"] == "coinglass" and cl.fallback == []
+
+
+def test_funding_for_falls_to_okx_without_retrying_binance(monkeypatch):
+    _app, cl, cg = _app_with(monkeypatch, None, False, None)
+    assert _app.funding_for("BTCUSDT")["source"] == "okx" and cl.fallback == [False] and cg.calls == 0
