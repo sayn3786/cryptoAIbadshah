@@ -252,12 +252,9 @@ def snapshot_daily(*, environment: Optional[str] = None, session=None) -> Dict[s
             fear = _app._fetch_fear_greed()
         except Exception:                                    # noqa: BLE001
             pass
-        # Source funding/OI the way build_analysis does — funding: Binance when
-        # reachable, then CoinGlass, then OKX; OI: CoinGlass first (it works
-        # where Binance futures is geo-blocked on Vercel), the client as fallback — so the recorded figure matches
+        # Source funding/OI the way build_analysis does — Binance when
+        # reachable, then CoinGlass, then OKX — so the recorded figure matches
         # what the signals see and is a real read, not a mock.
-        cg = getattr(_app, "cg_client", None)
-        cg_on = bool(cg is not None and getattr(cg, "enabled", False))
         for sym in ("BTC", "ETH"):
             bs = (getattr(_app, "SYMBOLS", {}) or {}).get(sym)
             if not bs:
@@ -269,8 +266,7 @@ def snapshot_daily(*, environment: Optional[str] = None, session=None) -> Dict[s
             except Exception:                                # noqa: BLE001
                 pass
             try:
-                o = (cg.get_open_interest(bs) if cg_on else None) \
-                    or _app.client.get_open_interest(bs, "1D")
+                o = _app.open_interest_for(bs, "1D")
                 if o:
                     oi[sym] = o
             except Exception:                                # noqa: BLE001

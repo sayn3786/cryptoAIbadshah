@@ -176,3 +176,105 @@ def test_funding_for_uses_coinglass_when_binance_blocked(monkeypatch):
 def test_funding_for_falls_to_okx_without_retrying_binance(monkeypatch):
     _app, cl, cg = _app_with(monkeypatch, None, False, None)
     assert _app.funding_for("BTCUSDT")["source"] == "okx" and cl.fallback == [False] and cg.calls == 0
+
+
+# ── Open interest: Binance first when reachable ─────────────────────────────
+
+def _binance_oi_routes(hist_n=10):
+    now = int(time.time() * 1000)
+    hist = [{"timestamp": now - k * 3600_000, "sumOpenInterestValue": str(100 + (hist_n - k))}
+            for k in range(hist_n)]
+    seen = []
+
+    def get(url, params=None):
+        seen.append((url, dict(params or {})))
+        if "fapi/v1/openInterest" in url:
+            return {"openInterest": "10"}
+        if "premiumIndex" in url:
+            return {"markPrice": "50"}
+        if "openInterestHist" in url:
+            return hist
+        raise AssertionError(url)
+    return get, seen
+
+
+def test_binance_oi_matches_the_timeframe_bars(client, monkeypatch):
+    get, seen = _binance_oi_routes()
+    monkeypatch.setattr(client, "_get", get)
+    o = client.get_open_interest("BTCUSDT", "4H")
+    assert o["source"] == "binance" and o["value"] == 500.0
+    assert o["period"] == "1H" and o["window_bars"] == 20
+    hp = next(p for u, p in seen if "openInterestHist" in u)
+    assert hp["period"] == "1h" and hp["limit"] == 96
+    assert o["history"] == sorted(o["history"], key=lambda r: r["timestamp"])
+
+
+def test_binance_oi_change_over_window(client, monkeypatch):
+    get, _ = _binance_oi_routes(hist_n=10)                   # oi 101..110, oldest first
+    monkeypatch.setattr(client, "_get", get)
+    o = client.get_open_interest("BTCUSDT", "1H")            # window 5 bars
+    assert o["change_pct"] == round((110 - 105) / 105 * 100, 2)
+
+
+def test_binance_oi_none_when_blocked(client, monkeypatch):
+    _okx_only(client, monkeypatch, {})
+    assert client.get_binance_open_interest("BTCUSDT") is None
+
+
+def test_oi_falls_back_to_okx_when_binance_blocked(client, monkeypatch):
+    _okx_only(client, monkeypatch, {
+        "public/open-interest": {"code": "0", "data": [{"oiUsd": "1234"}]},
+        "open-interest-volume": {"code": "0", "data": []}})
+    assert client.get_open_interest("BTCUSDT")["source"] == "okx"
+
+
+def test_oi_skip_binance_reads_okx_only(client, monkeypatch):
+    def get(url, params=None):
+        assert "fapi" not in url and "futures/data" not in url
+        return {"code": "0", "data": [{"oiUsd": "99"}]} if "public/open-interest" in url else {"code": "0", "data": []}
+    monkeypatch.setattr(client, "_get", get)
+    assert client.get_open_interest("BTCUSDT", try_binance=False)["source"] == "okx"
+
+
+class _CGOI:
+    def __init__(self, enabled, out):
+        self.enabled, self.out, self.calls = enabled, out, 0
+
+    def get_open_interest(self, bs):
+        self.calls += 1
+        return self.out
+
+
+class _ClientOI:
+    def __init__(self, binance):
+        self.binance, self.fallback = binance, []
+
+    def get_binance_open_interest(self, bs, tf="1D"):
+        return self.binance
+
+    def get_open_interest(self, bs, tf="1D", try_binance=True):
+        self.fallback.append((tf, try_binance))
+        return {"source": "okx"}
+
+
+def _app_oi(monkeypatch, binance, cg_on, cg_out):
+    import app as _app
+    cl, cg = _ClientOI(binance), _CGOI(cg_on, cg_out)
+    monkeypatch.setattr(_app, "client", cl)
+    monkeypatch.setattr(_app, "cg_client", cg)
+    return _app, cl, cg
+
+
+def test_oi_for_prefers_binance_over_coinglass(monkeypatch):
+    _app, cl, cg = _app_oi(monkeypatch, {"source": "binance"}, True, {"source": "coinglass"})
+    assert _app.open_interest_for("BTCUSDT", "4H")["source"] == "binance" and cg.calls == 0
+
+
+def test_oi_for_uses_coinglass_when_binance_blocked(monkeypatch):
+    _app, cl, cg = _app_oi(monkeypatch, None, True, {"source": "coinglass"})
+    assert _app.open_interest_for("BTCUSDT")["source"] == "coinglass" and cl.fallback == []
+
+
+def test_oi_for_falls_to_okx_without_retrying_binance(monkeypatch):
+    _app, cl, cg = _app_oi(monkeypatch, None, False, None)
+    assert _app.open_interest_for("BTCUSDT", "4H")["source"] == "okx" and cl.fallback == [("4H", False)]
