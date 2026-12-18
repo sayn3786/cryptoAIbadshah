@@ -555,6 +555,41 @@ def score_text(detail: Dict[str, Any]) -> str:
     return t
 
 
+def _bounded_score(value, maximum=100):
+    return type(value) in (int, float) and 0 <= value <= maximum
+
+
+def valid_engine_score(setup):
+    """Recheck engine eligibility before any signal-driven change to the book."""
+    score = setup.get("strength")
+    if not _bounded_score(score, 100 + context_cap() + H1_POINTS) or score < min_strength():
+        return False
+    if "engine_strength" in setup and not _bounded_score(setup["engine_strength"]):
+        return False
+    if "score_detail" not in setup:
+        return True
+    detail = setup["score_detail"]
+    if not isinstance(detail, dict) or detail.get("passes") is not True:
+        return False
+    base, ctx, hourly = detail.get("base"), detail.get("context"), detail.get("h1")
+    return (_bounded_score(base) and base == setup.get("engine_strength")
+            and isinstance(ctx, dict) and _bounded_score(ctx.get("points"), context_cap())
+            and hourly in (-H1_POINTS, 0, H1_POINTS) and hourly == setup.get("h1_points")
+            and detail.get("final") == score == round(base + ctx["points"] + hourly, 1))
+
+
+def _current_hourly_window(bars, close_ms):
+    """Require the complete hourly input ending at the last closed UTC hour."""
+    if type(close_ms) is not int or not bars:
+        return False
+    end = close_ms // H1_MS * H1_MS
+    window = bars[-H1_WINDOW:]
+    return len(window) == H1_WINDOW and all(
+        isinstance(bar, dict) and type(bar.get("timestamp")) is int
+        and bar["timestamp"] == end - (H1_WINDOW - i) * H1_MS
+        for i, bar in enumerate(window))
+
+
 def blend(bars: Sequence[Dict[str, Any]], symbol: str, read_fn: Callable, *, now_ms: int,
           h1_fn: Optional[Callable] = None, floor: Optional[float] = None) -> tuple:
     """(scalp or None, why not). The score (compose_score): the 15m engine read
@@ -581,8 +616,12 @@ def blend(bars: Sequence[Dict[str, Any]], symbol: str, read_fn: Callable, *, now
     d = sig.get("direction")
     if d not in ("LONG", "SHORT"):
         return None, None
-    strength = float(sig.get("strength") or 0)
-    rev_reads = (sig.get("_reversal") or {}).get(d) or {}
+    strength = sig.get("strength")
+    reversals = sig.get("_reversal", {})
+    rev_reads = reversals.get(d, {}) if isinstance(reversals, dict) else None
+    if (not _bounded_score(strength) or not isinstance(rev_reads, dict)
+            or any(not _bounded_score(w, 1) for w in rev_reads.values())):
+        return None, f"{symbol.upper()} {d}: INVALID_STRENGTH"
     label = f"{symbol.upper()} {d}"
     if require_reversal() and not rev_reads:
         return None, (f"{label}: 15m {strength:g}, no fresh bottom / top, divergence, Fib "
@@ -600,7 +639,7 @@ def blend(bars: Sequence[Dict[str, Any]], symbol: str, read_fn: Callable, *, now
         try:
             h1_bars = h1_fn() or []
             hd = (read_fn(list(h1_bars[-H1_WINDOW:]), "1H", symbol) or {}).get("direction") \
-                if len(h1_bars) >= H1_WINDOW else None
+                if _current_hourly_window(h1_bars, close_ms) else None
         except Exception:                                 # noqa: BLE001
             hd = None
         h1 = H1_POINTS if hd == d else -H1_POINTS if hd in ("LONG", "SHORT") else 0.0
@@ -609,7 +648,9 @@ def blend(bars: Sequence[Dict[str, Any]], symbol: str, read_fn: Callable, *, now
     score = detail["final"]
     parts = score_text(detail)
     bonus = detail["structure"]["points"]
-    if score < floor:
+    if not _bounded_score(score, 100 + context_cap() + H1_POINTS):
+        return None, f"{label}: INVALID_STRENGTH"
+    if not detail["passes"]:
         return None, (f"{label}: {parts} = {score:g} < {floor:g}" if strength >= floor - 20
                       else None)
     ex = exits(bars, last, d, piv)
@@ -767,7 +808,8 @@ def agrees(setup: Dict[str, Any], bars: Sequence[Dict[str, Any]], tf: str,
 
 def h1_agrees(setup: Dict[str, Any], h1: Sequence[Dict[str, Any]], read_fn: Callable) -> bool:
     """The coin's 1H engine read at the last closed hour points the setup's way."""
-    return agrees(setup, h1, "1H", read_fn)
+    return (_current_hourly_window(h1, setup.get("slot_ms"))
+            and agrees(setup, h1, "1H", read_fn))
 
 
 def confirmed(setup: Dict[str, Any], m15: Sequence[Dict[str, Any]], fetch_h1: Callable,
@@ -776,7 +818,7 @@ def confirmed(setup: Dict[str, Any], m15: Sequence[Dict[str, Any]], fetch_h1: Ca
     mode = mode or confirm_mode()
     if mode in ("15m", "1h+15m") and not agrees(setup, m15, "15M", read_fn):
         return False
-    if mode in ("1h", "1h+15m") and not agrees(setup, fetch_h1(), "1H", read_fn):
+    if mode in ("1h", "1h+15m") and not h1_agrees(setup, fetch_h1(), read_fn):
         return False
     return True
 

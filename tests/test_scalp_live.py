@@ -78,8 +78,8 @@ def test_new_setup_only_on_the_latest_close():
 
 
 def test_h1_agreement():
-    s = {"symbol": "ETH", "direction": "LONG"}
-    h1 = [b(i, 1, 1, 1, 1) for i in range(sl.H1_WINDOW)]
+    s = {"symbol": "ETH", "direction": "LONG", "slot_ms": NOW_B - 60000}
+    h1 = hourly_window(NOW_B)
     assert sl.h1_agrees(s, h1, lambda w, tf, sym: {"direction": "LONG"})
     assert not sl.h1_agrees(s, h1, lambda w, tf, sym: {"direction": "SHORT"})
     assert not sl.h1_agrees(s, h1[:-1], lambda w, tf, sym: {"direction": "LONG"})
@@ -214,7 +214,7 @@ def test_run_alerts_each_setup_once_and_needs_1h(app_mod, monkeypatch):
     monkeypatch.setenv("SCALP_MODE", "sweep_fvg")
     calls = []
     monkeypatch.setattr(app_mod, "_scalp_hl", lambda s, now, **kw: calls.append(s) or {"ran": False})
-    h1 = [b(i, 1, 1, 1, 1) for i in range(sl.H1_WINDOW)]
+    h1 = hourly_window(NOW)
     fetch = lambda sym, iv: setup_bars() if iv == "15m" else h1                  # noqa: E731
     read = lambda w, tf, s: {"direction": "LONG" if s == "ETH" else "SHORT"}      # noqa: E731
     out = app_mod._scalp_run(NOW, fetch_fn=fetch, read_fn=read)
@@ -352,9 +352,11 @@ def test_confirm_modes(monkeypatch):
     assert sl.confirm_mode() == "1h"
     s = {"symbol": "ETH", "direction": "LONG"}
     m15 = [b(i, 1, 1, 1, 1) for i in range(sl.H1_WINDOW)]
-    h1 = lambda: m15                                                       # noqa: E731
+    s["slot_ms"] = len(m15) * M
+    h1 = lambda: hourly_window(s["slot_ms"])                                                       # noqa: E731
     read = lambda w, tf, sym: {"direction": "LONG" if tf == "1H" else "SHORT"}  # noqa: E731
     assert sl.confirmed(s, m15, h1, read)
+    assert not sl.confirmed(s, m15, lambda: hourly_window(s["slot_ms"] - H), read)
     for mode, want in (("15m", False), ("1h+15m", False), ("none", True), ("bogus", True)):
         monkeypatch.setenv("SCALP_CONFIRM", mode)
         assert sl.confirmed(s, m15, h1, read) is want
@@ -469,7 +471,7 @@ def test_blend_run_alerts_engine_scalps(app_mod, monkeypatch, injected):
         received.append(kw)
         return {"ran": False}
     monkeypatch.setattr(app_mod, "_scalp_hl", book)
-    h1 = [b(i, 1, 1, 1, 1) for i in range(sl.H1_WINDOW)]
+    h1 = hourly_window(NOW_B)
     fetch = lambda sym, iv: padded() if iv == "15m" else h1                          # noqa: E731
     read = lambda w, tf, s: {"direction": "LONG", "strength": 80} if s == "ETH" else {}  # noqa
     pilot = object()
@@ -658,7 +660,7 @@ def test_capture_flush_follows_emergency_protection(app_mod, monkeypatch, closed
 
 def test_blend_1h_is_points_not_a_gate():
     bars = padded()
-    h1 = [b(i, 1, 1, 1, 1) for i in range(sl.H1_WINDOW)]
+    h1 = hourly_window(NOW_B)
 
     def read(s15, h1dir):
         return lambda w, tf, sym: {"direction": h1dir if tf == "1H" else "LONG",
@@ -1004,7 +1006,7 @@ def test_run_skips_and_logs_untradeable(app_mod, monkeypatch):
     monkeypatch.setattr(hl_meta, "asset_table", lambda env=None: {"ETH": {}})
     monkeypatch.setattr(hl_account, "all_mids", lambda env=None: {"ETH": "103"})
     monkeypatch.setattr(app_mod, "_scalp_hl", lambda s, now, **kw: {"ran": False})
-    h1 = [b(i, 1, 1, 1, 1) for i in range(sl.H1_WINDOW)]
+    h1 = hourly_window(NOW_B)
     fetch = lambda sym, iv: padded() if iv == "15m" else h1                          # noqa
     read = lambda w, tf, s: {"direction": "LONG", "strength": 80}                    # noqa
     out = app_mod._scalp_run(NOW_B, fetch_fn=fetch, read_fn=read)
@@ -1274,3 +1276,80 @@ def test_pilot_diagnostic_after_book_only(app_mod, monkeypatch, capsys, mode):
     logs = capsys.readouterr().out
     assert ("[scalp-observation]" in logs) == (mode == "active")
     assert "private" not in logs
+
+
+def hourly_window(now):
+    end = now // H * H
+    return [dict(b(i, 1, 1, 1, 1), timestamp=end - (sl.H1_WINDOW - i) * H)
+            for i in range(sl.H1_WINDOW)]
+
+
+@pytest.mark.parametrize("raw", [None, True, "100", -0.1, 100.01, float("nan"),
+                                 float("inf"), -float("inf"), [], {}])
+def test_invalid_engine_input_cannot_be_promoted_by_context(raw):
+    def read(*args):
+        return {"direction": "LONG", "strength": raw, "_reversal": {"LONG": {"fib": 1}}}
+
+    setup, why = sl.blend(padded(), "ETH", read, now_ms=NOW_B, floor=100,
+                          h1_fn=lambda: pytest.fail("bad base reached hourly scoring"))
+    assert setup is None and "INVALID_STRENGTH" in why
+
+
+@pytest.mark.parametrize("fault", ["stale", "future", "gap", "duplicate", "missing", "short", "error"])
+@pytest.mark.parametrize("direction", ["LONG", "SHORT"])
+def test_untrusted_hour_neither_promotes_nor_penalizes(fault, direction):
+    hours = hourly_window(NOW_B)
+    if fault in ("stale", "future"):
+        for bar in hours:
+            bar["timestamp"] += H if fault == "future" else -H
+    elif fault == "gap":
+        hours[-10]["timestamp"] += 1
+    elif fault == "duplicate":
+        hours[-3] = hours[-2]
+    elif fault == "missing":
+        hours[-1].pop("timestamp")
+    elif fault == "short":
+        hours.pop(0)
+
+    def fetch():
+        if fault == "error":
+            raise TimeoutError()
+        return hours
+
+    def read(win, tf, sym):
+        assert tf == "15M"
+        return {"direction": "LONG", "strength": 85 if direction == "LONG" else 90}
+
+    setup, why = sl.blend(padded(), "ETH", read, now_ms=NOW_B, floor=100, h1_fn=fetch)
+    if direction == "LONG":
+        assert setup is None and "95 < 100" in why
+    else:
+        assert setup["strength"] == 100 and setup["h1_points"] == 0
+
+
+@pytest.mark.parametrize("offset", [0, M, 2 * M, 3 * M])
+def test_last_completed_hour_counts_throughout_hour(offset, monkeypatch):
+    monkeypatch.setenv("SCALP_MIN_STRENGTH", "100")
+    bars = [dict(x, timestamp=x["timestamp"] + offset) for x in padded()]
+    now = NOW_B + offset
+    setup, _ = sl.blend(bars, "ETH", lambda *a: {"direction": "LONG", "strength": 85},
+                        now_ms=now, h1_fn=lambda: hourly_window(now))
+    assert setup["strength"] == 100 and setup["h1_points"] == 5
+    assert sl.valid_engine_score(setup)
+    assert not sl.valid_engine_score(dict(setup, strength=101))
+    assert not sl.valid_engine_score(dict(setup, engine_strength=float("nan")))
+    assert not sl.valid_engine_score(dict(setup, score_detail=dict(setup["score_detail"], passes=False)))
+
+
+def test_deployed_scalp_limits_and_maximum_valid_score(monkeypatch):
+    monkeypatch.setenv("SCALP_MIN_STRENGTH", "100")
+    monkeypatch.setenv("SCALP_MARGIN_USD", "150")
+    monkeypatch.setenv("SCALP_MAX_HOLD_HOURS", "8")
+    assert (sl.min_strength(), sl.margin_usd(), sl.max_hold_ms()) == (100, 150, 8 * H)
+
+    def read(*args):
+        return {"direction": "LONG", "strength": 100, "_reversal": {"LONG": {"fib": 1}}}
+
+    setup, _ = sl.blend(padded(), "ETH", read, now_ms=NOW_B, h1_fn=lambda: hourly_window(NOW_B))
+    assert setup["strength"] == 130 and sl.valid_engine_score(setup)
+    assert not sl.valid_engine_score({"strength": 99.99})

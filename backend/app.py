@@ -9494,6 +9494,8 @@ def _scalp_market(setup, *, acct, table, recs, now_ms, orders=None,
     import hl_execution as _hx
     import hl_meta as _hm
     sym = setup["symbol"]
+    if not _sl.valid_engine_score(setup):
+        return {"symbol": sym, "ok": False, "reason": "INVALID_STRENGTH"}
     coin = _hm.resolve_coin(sym, table)
     if coin is None:
         return {"symbol": sym, "ok": False, "reason": "SYMBOL_NOT_ON_HYPERLIQUID"}
@@ -10061,6 +10063,8 @@ def _scalp_gate(setup, *, memory, batch, mids, table, now_ms, heat=None) -> tupl
     import scalp_live as _sl
     import scalp_guard as _sg
     import hl_meta as _hm
+    if not _sl.valid_engine_score(setup):
+        return "INVALID_STRENGTH", {}, None
     sym, d = setup["symbol"], setup["direction"]
     h = heat if heat is not None else getattr(batch, "heat", None)
     why = _sg.reentry_block(memory, sym, d, now_ms) or _sg.hot_block(h, d, now_ms) or \
@@ -10262,6 +10266,13 @@ def _scalp_hl(setups, now_ms, reads=None, *, observation_pilot=None) -> dict:
                                                table=table, now_ms=now_ms)
                 return why
             for rank, s in enumerate(setups, start=1):
+                # Reject before a flip can close a position or an update can add risk.
+                if s.get("kind") == "engine" and not _sl.valid_engine_score(s):
+                    results.append({"symbol": s["symbol"], "ok": False, "reason": "INVALID_STRENGTH"})
+                    decisions.append({"rank": rank, "symbol": s["symbol"], "direction": s["direction"],
+                                      "decision": "rejected", "reason": "INVALID_STRENGTH"})
+                    batch.note("INVALID_STRENGTH")
+                    continue
                 coin = (_hm.resolve_coin(s["symbol"], table) or "").upper()
                 if coin:                  # the levels onto HL's own prices
                     s = _sl.on_hl_prices(s, _ha.candle_close(
@@ -10445,6 +10456,8 @@ def _scalp_run(now_ms=None, *, fetch_fn=None, read_fn=None, observation_pilot=No
                                    h1_fn=lambda: fetch_fn(sym, "1h"))
                 if why:
                     rejected.append(why)
+                    if why.endswith("INVALID_STRENGTH"):
+                        return None  # Unknown evidence cannot reset a stop-out cooldown.
                 if s is not None and _sl.fixed_margin_usd() > 0:
                     # The owner's fixed exits: % of a fixed margin at the
                     # coin's leverage, replacing the structure stop / target.
