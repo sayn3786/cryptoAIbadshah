@@ -656,3 +656,35 @@ def test_placed_note_carries_the_wait_line():
          "notional_usd": 21, "leverage": 3, "risk_usd": 3.63, "size_cap": 0.33, "placed_ms": T0,
          "waited": "⏳ waited 3h 28m: THIN_BOOK 8:06 AM → 11:34 AM SGT"}
     assert "⏳ waited 3h 28m" in h.note("placed", r, "mainnet")
+
+
+@pytest.mark.parametrize("enabled", ["0", "1"])
+@pytest.mark.parametrize("score", [None, False, "90", {}, [], -1, 0, 50.99, 100.01,
+                                   float("nan"), float("inf"), -float("inf")])
+def test_invalid_mainnet_strength_never_claims_or_places(monkeypatch, enabled, score):
+    monkeypatch.setenv("HL_1D_SAFETY_GUARD", enabled)
+    io = MainIO(mids={"SOL": 100}, orders={"s1:open": {"known": False}})
+    signal = pick(strength=score)
+    if score is None:
+        signal.pop("strength")
+    book = {}
+    result = h.step(book, [signal], io=io, now_ms=T0, conf=CONF)
+    assert result["skipped"]["SOL"] == "INVALID_STRENGTH"
+    assert not book and not io.calls and not io.claims.taken
+
+
+@pytest.mark.parametrize("score", [51, 100])
+def test_malformed_sibling_does_not_block_valid_entry_or_bypass_replay(guard, score):
+    io = MainIO(mids={"SOL": 100}, orders={"s1:open": {"known": False}})
+    picks = [pick("ADA", sid="bad", strength="bad"), pick(strength=score)]
+    h.step({}, picks, io=io, now_ms=T0, conf=CONF)
+    assert places(io) == 1
+    h.step({}, picks, io=io, now_ms=T0 + 45000, conf=CONF)
+    assert places(io) == 1
+
+
+def test_bad_cached_score_preserves_existing_unconfirmed_position_and_stop(guard):
+    book = {"s1": {**rec("SOL", 2.0, d="LONG"), "sz_decimals": 2}}
+    io = MainIO(positions=[], flat=False, mids={"SOL": 100.0})
+    h.step(book, [pick(strength=float("nan"))], io=io, now_ms=T0 + H, conf=CONF)
+    assert book["s1"]["state"] == "open" and not io.calls
