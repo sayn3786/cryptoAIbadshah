@@ -127,6 +127,7 @@ class PilotCaller:
         self.scope = scope
         self.engine = engine
         self.report = report
+        self._target_status = None
         self.clock = clock or (lambda: datetime.now(timezone.utc))
 
     def _in_scope(self, setup, acct):
@@ -184,11 +185,44 @@ class PilotCaller:
         finally:
             if capture is not None:
                 status["flush_status"] = capture.flush_status
+            # Per-invocation summary only. Other symbols cannot overwrite it.
+            if (isinstance(setup, dict) and setup.get("symbol") == self.scope.symbol
+                    and setup.get("slot_ms") == self.scope.slot_ms):
+                self._target_status = dict(status)
             if self.report is not None:
                 try:
                     self.report(dict(status))
                 except Exception:
                     pass
+
+
+    def scan_status(self, found, filtered, new, skipped, hl):
+        """Return only bounded diagnostics for the configured symbol and slot."""
+        def matches(group):
+            return any(s.get("symbol") == self.scope.symbol and
+                       s.get("slot_ms") == self.scope.slot_ms for s in group)
+
+        if self._target_status is not None:
+            return dict(stage="MARKET_CALLED", **self._target_status)
+        if self.scope.symbol in skipped:
+            return dict(stage="SYMBOL_SKIPPED")
+        if not matches(found):
+            return dict(stage="NO_MATCHING_SETUP")
+        if not matches(filtered):
+            return dict(stage="SESSION_OR_LEAN_FILTER")
+        if not matches(new):
+            return dict(stage="SIGNAL_NOT_CLAIMED")
+        if hl.get("ok") is False:
+            return dict(stage="RUNNER_ERROR")
+        if hl.get("ran") is False:
+            return dict(stage="RUNNER_SKIPPED")
+        for decision in hl.get("decisions", []):
+            if decision.get("symbol") == self.scope.symbol:
+                if decision.get("decision") == "rejected":
+                    return dict(stage="ENTRY_REJECTED")
+                if decision.get("decision") in ("managed", "flip", "close"):
+                    return dict(stage="EXISTING_POSITION")
+        return dict(stage="NO_MARKET_CALLBACK")
 
 
 def configured_pilot():

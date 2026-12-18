@@ -129,6 +129,7 @@ def test_transaction_and_report_follow_protection(configured, monkeypatch, workf
         assert caller.run_market(market, dict(symbol="BTC", slot_ms=123), acct=acct) == "original result"
     assert reports == [dict(admission="CLAIMED", event_count=2,
                             flush_status="FAILED" if flush_raises else "FLUSHED")]
+    assert caller.scan_status([], [], [], {}, {}) == dict(stage="MARKET_CALLED", **reports[0])
     assert order[-1] == "report"
     assert persisted.call_count == 2
     assert [call.args for call in persisted.call_args_list] == [(e, connection) for e in events]
@@ -218,3 +219,39 @@ def test_account_context_excludes_capture_without_changing_workflow(
     assert report.call_args.args[0] == dict(
         admission="SCOPE_CHANGED" if during_claim else "OUT_OF_SCOPE",
         flush_status="NOT_RUN", event_count=0)
+
+
+@pytest.mark.parametrize("stage", [
+    "SYMBOL_SKIPPED", "NO_MATCHING_SETUP", "SESSION_OR_LEAN_FILTER",
+    "SIGNAL_NOT_CLAIMED", "ENTRY_REJECTED", "EXISTING_POSITION",
+    "RUNNER_ERROR", "RUNNER_SKIPPED", "NO_MARKET_CALLBACK"])
+def test_scan_diagnostics_are_scoped_and_read_only(configured, stage):
+    scope, now, acct, claim = configured
+    caller = pilot.PilotCaller(scope=scope, engine=Mock(), clock=lambda: now)
+    target = dict(symbol="BTC", slot_ms=123)
+    found = [target] if stage != "NO_MATCHING_SETUP" else [dict(target, slot_ms=456)]
+    filtered = [] if stage == "SESSION_OR_LEAN_FILTER" else found
+    new = [] if stage == "SIGNAL_NOT_CLAIMED" else filtered
+    skipped = {"BTC": "private"} if stage == "SYMBOL_SKIPPED" else {}
+    decision = {"ENTRY_REJECTED": "rejected", "EXISTING_POSITION": "managed"}.get(stage)
+    hl = dict(ran=stage != "RUNNER_SKIPPED", ok=stage != "RUNNER_ERROR",
+              decisions=[dict(symbol="BTC", decision=decision, reason="private")])
+    assert caller.scan_status(found, filtered, new, skipped, hl) == {"stage": stage}
+    claim.assert_not_called()
+
+
+@pytest.mark.parametrize("duplicate", [True, False])
+def test_target_diagnostics_survive_unrelated_market_calls(configured, duplicate):
+    scope, now, acct, claim = configured
+    caller = pilot.PilotCaller(scope=scope, engine=Mock(), clock=lambda: now)
+    if duplicate:
+        claim.return_value = False
+    else:
+        claim.side_effect = RuntimeError("private")
+    market = Mock(return_value=1234)
+    for symbol in ("BTC", "ETH"):
+        assert caller.run_market(market, dict(symbol=symbol, slot_ms=123), acct=acct) == 1234
+    assert caller.scan_status([], [], [], {}, {}) == dict(
+        stage="MARKET_CALLED", admission="DUPLICATE" if duplicate else "ADMISSION_FAILED",
+        event_count=0, flush_status="NOT_RUN")
+    assert market.call_count == 2 and claim.call_count == 1

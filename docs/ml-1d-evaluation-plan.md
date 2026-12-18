@@ -1,4 +1,4 @@
-# Proposed offline daily evaluation protocol v1
+# Proposed offline daily evaluation protocol v2
 
 Status: proposed for review; no model fitting or live activation authorized by
 this document. Scope is published production `close_top5`, timeframe `1D`, with
@@ -16,15 +16,15 @@ as a distinct historical profile; do not pool profiles or select one from test
 performance. Retain source/strategy versions, input hashes, availability cutoffs
 and exclusion counts. Never select rows by future tracker completion or P&L.
 
-Existing 72 records span November 19–December 9, 2026: 21 publication days.
+The December 17 snapshot covers 92 records across 25 publication days from November 19 through December 15, 2026.
 These records are development evidence already inspected during pipeline work;
 they cannot subsequently be described as an untouched holdout. Do not recreate
 missing historical receipts or features from present-day state.
 
 ## Proposed chronological partitions
 
-All times UTC (08:00 Singapore). Proposed validation starts January 20, 2027
-at 00:00 UTC; proposed test starts February 10, 2027 at 00:00 UTC. All rows from
+All times UTC (08:00 Singapore). Proposed validation starts January 24, 2027
+at 00:00 UTC; proposed test starts February 17, 2027 at 00:00 UTC. All rows from
 the same publication date stay in one partition. Purge training outcomes ending
 at or after validation start, and validation outcomes ending at or after test
 start. Require mature, source-matched hourly labels through the chosen cutoff.
@@ -74,20 +74,25 @@ claim. Failing this yields inconclusive/no demonstrated improvement, not a
 post-hoc search for a better-looking target. Predictive improvement alone never
 authorizes publishing, filtering, sizing, order placement or a profitability claim.
 
-## Current readiness and next actions
+## December 17 calendar revision
 
-`ml-1d-evaluation-readiness-20261211.json` was generated from the frozen December
-10 prepared artifact, not a fresh December 11 database extract. All 72 records
-currently fall in training: 21 days versus the proposed 60-day floor, with zero
-validation or test coverage. The readiness CLI reads no return/direction values,
-performs no fitting, and always reports training_ready=false and plan_approved=false.
-It measures calendar coverage, not the correctness of upstream source evidence.
+The [original plan](ml-1d-evaluation-plan-v1.md) remains available alongside
+its dated results. This revision uses publication dates and label timing only.
+The former January 20 split could retain at most 59 training days because the
+January 19 outcomes would cross the boundary.
+
+For normal morning receipts, December 16 through January 22 adds up to 38
+days to the existing 25. January 23 is excluded for overlap. January 24
+through February 15 provides up to 23 validation days. February 16 is excluded
+for overlap. Each window therefore allows three missed days. Actual receipt
+and outcome times govern exclusion. Retain the prior snapshot history when
+refreshing so that a rolling source window cannot discard early training days.
+
+The December 17 v2 readiness report still lacks 35 training days and all
+validation and test days. If coverage falls short, keep the model blocked.
+The readiness command now defaults to v2. Specify both dates to replay a
+historical plan.
 
 ```
-python3 scripts/ml_1d_readiness.py PREPARED.json --validation-start 2027-01-20T00:00:00Z --test-start 2027-02-10T00:00:00Z
+python3 scripts/ml_1d_readiness.py PREPARED.json
 ```
-
-Next review: approve/revise the protocol, then build the synthetic evaluation
-harness and expand authorized read-only snapshots of existing publications.
-No new production collector, migration, schedule, credentials, messaging or
-execution behavior is introduced. Raw datasets remain local and Git-ignored.

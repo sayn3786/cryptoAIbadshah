@@ -1247,3 +1247,30 @@ def _pre_nov17_scalp_defaults(monkeypatch):
     for k, v in (("SCALP_FIXED_MARGIN_USD", "50"), ("SCALP_MIN_ROOM_R", "0.5"),
                  ("SCALP_MAX_HOLD_HOURS", "4"), ("SCALP_RISK_USD", "1")):
         monkeypatch.setenv(k, v)
+
+
+@pytest.mark.parametrize("mode", ["inactive", "active", "broken"])
+def test_pilot_diagnostic_after_book_only(app_mod, monkeypatch, capsys, mode):
+    from unittest.mock import Mock
+    calls = []
+
+    def book(*args, **kwargs):
+        calls.append("book")
+        return {"ran": False, "reason": "private"}
+
+    def summary(*args):
+        calls.append("diagnostic")
+        if mode == "broken":
+            raise RuntimeError("private")
+        return {"stage": "NO_MATCHING_SETUP"}
+
+    monkeypatch.setattr(app_mod, "_scalp_hl", book)
+    monkeypatch.setattr(sl, "SYMBOLS", ())
+    pilot = None if mode == "inactive" else Mock(scan_status=summary)
+    result = app_mod._scalp_run(NOW_B, observation_pilot=pilot)
+    assert calls == (["book"] if pilot is None else ["book", "diagnostic"])
+    assert result["scalp_hl"] == {"ran": False, "reason": "private"}
+    assert not app_mod._sent
+    logs = capsys.readouterr().out
+    assert ("[scalp-observation]" in logs) == (mode == "active")
+    assert "private" not in logs
