@@ -24,7 +24,7 @@
     for (var i = 1; i < arguments.length; i++) if (arguments[i]) parent.appendChild(arguments[i]);
     return parent;
   }
-  function num(v) { var n = Number(v); return isFinite(n) ? n : null; }
+  function num(v) { if (v === null || v === undefined || v === "") return null; var n = Number(v); return isFinite(n) ? n : null; }
   function usd(v, signed) {
     var n = num(v);
     if (n === null) return "—";
@@ -587,6 +587,43 @@
     box.insertBefore(s, tip);
   }
 
+  // ── closed-trades filter (period / coin / side / result, paged) ───────────
+  var CF_PAGE = 20;
+  var CF = { p: "all", from: "", to: "", coin: "", side: "", res: "", shown: CF_PAGE };
+  try { var cfs = JSON.parse(localStorage.getItem("sc_cf") || "null");
+        if (cfs && typeof cfs === "object") ["p", "from", "to", "coin", "side", "res"].forEach(function (k) {
+          if (typeof cfs[k] === "string") CF[k] = cfs[k]; }); } catch (_) {}
+  function cfSave() {
+    try { localStorage.setItem("sc_cf", JSON.stringify({ p: CF.p, from: CF.from, to: CF.to, coin: CF.coin,
+                                                         side: CF.side, res: CF.res })); } catch (_) {}
+  }
+  function dateMs(v) {                       // "YYYY-MM-DD" -> local midnight
+    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v || "");
+    return m ? new Date(+m[1], +m[2] - 1, +m[3]).getTime() : null;
+  }
+  // [from, to) by the time the trade CLOSED, local time
+  function cfRange() {
+    var n = new Date(), today = new Date(n.getFullYear(), n.getMonth(), n.getDate()).getTime(), DAY = 86400000;
+    if (CF.p === "today") return [today, Infinity];
+    if (CF.p === "yesterday") return [today - DAY, today];
+    if (CF.p === "7d") return [today - 6 * DAY, Infinity];
+    if (CF.p === "custom") {
+      var f = dateMs(CF.from), t = dateMs(CF.to);
+      return [f === null ? -Infinity : f, t === null ? Infinity : t + DAY];
+    }
+    return [-Infinity, Infinity];
+  }
+  function cfMatch(r, rng) {
+    var t = ms(r.closed_at) || ms(r.placed_at) || 0;
+    if (t < rng[0] || t >= rng[1]) return false;
+    if (CF.coin && String(r.symbol || "").toUpperCase().indexOf(CF.coin.trim().toUpperCase()) < 0) return false;
+    if (CF.side && String(r.direction || "").toUpperCase() !== CF.side) return false;
+    var p = num(r.pnl_usd);
+    if (CF.res === "win" && !(p !== null && p > 0)) return false;
+    if (CF.res === "loss" && !(p !== null && p <= 0)) return false;
+    return true;
+  }
+
   function renderTrades() {
     var t = $("trades");
     clear(t);
@@ -595,9 +632,20 @@
       hd.appendChild(el("th", (k >= 3 && k !== 5) ? "num" : "", h));
     });
     t.appendChild(hd);
-    var rows = closedRows().slice().sort(function (a, b) { return (ms(b.closed_at) || 0) - (ms(a.closed_at) || 0); }).slice(0, 40);
+    var all = closedRows().slice().sort(function (a, b) { return (ms(b.closed_at) || 0) - (ms(a.closed_at) || 0); });
+    var rng = cfRange();
+    var match = all.filter(function (r) { return cfMatch(r, rng); });
+    var net = 0, wins = 0, nP = 0;
+    match.forEach(function (r) { var p = num(r.pnl_usd); if (p !== null) { net += p; nP++; if (p > 0) wins++; } });
+    $("cfSum").textContent = match.length + " of " + all.length + " trades" +
+      (nP ? " · won " + wins + "/" + nP + " (" + Math.round(100 * wins / nP) + "%) · P&L " + usd(net, true) : "");
+    var rows = match.slice(0, CF.shown);
+    var more = $("cfMore"), left = match.length - rows.length;
+    more.style.display = left > 0 ? "" : "none";
+    more.textContent = "Show " + Math.min(left, CF_PAGE) + " more (" + left + " left)";
     if (!rows.length) {
-      var tr0 = el("tr"), td0 = el("td", "empty", "No closed trades in the last 14 days.");
+      var tr0 = el("tr"), td0 = el("td", "empty", all.length ? "No closed trades match these filters."
+                                                               : "No closed trades in the last 14 days.");
       td0.colSpan = 7; tr0.appendChild(td0); t.appendChild(tr0); return;
     }
     rows.forEach(function (r) {
@@ -609,6 +657,26 @@
       t.appendChild(tr);
     });
   }
+  function cfSync() {
+    Array.prototype.forEach.call(document.querySelectorAll("#cfPeriod [data-cp]"), function (b) {
+      b.classList.toggle("on", b.getAttribute("data-cp") === CF.p);
+    });
+    $("cfCustom").style.display = CF.p === "custom" ? "" : "none";
+    $("cfFrom").value = CF.from; $("cfTo").value = CF.to;
+    $("cfCoin").value = CF.coin; $("cfSide").value = CF.side; $("cfRes").value = CF.res;
+  }
+  function cfChanged() { CF.shown = CF_PAGE; cfSave(); cfSync(); if (S.data) renderTrades(); }
+  $("cfPeriod").addEventListener("click", function (e) {
+    var b = e.target.closest ? e.target.closest("[data-cp]") : null;
+    if (b) { CF.p = b.getAttribute("data-cp"); cfChanged(); }
+  });
+  $("cfFrom").addEventListener("change", function () { CF.from = this.value; cfChanged(); });
+  $("cfTo").addEventListener("change", function () { CF.to = this.value; cfChanged(); });
+  $("cfCoin").addEventListener("input", function () { CF.coin = this.value; cfChanged(); });
+  $("cfSide").addEventListener("change", function () { CF.side = this.value; cfChanged(); });
+  $("cfRes").addEventListener("change", function () { CF.res = this.value; cfChanged(); });
+  $("cfMore").addEventListener("click", function () { CF.shown += CF_PAGE; renderTrades(); });
+  cfSync();
 
   // ── controls ─────────────────────────────────────────────────────────────
   Array.prototype.forEach.call(document.querySelectorAll(".tabs button"), function (b) {
