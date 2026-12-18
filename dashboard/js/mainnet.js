@@ -298,6 +298,97 @@
     t.appendChild(tb); host.appendChild(t);
   }
 
+  // ── closed-trades filter (period / coin / side / result, paged) ──────────
+  var CF_PAGE = 20;
+  var CF = { p: "all", from: "", to: "", coin: "", side: "", res: "", shown: CF_PAGE };
+  try { var cfs = JSON.parse(localStorage.getItem("mn_cf") || "null");
+        if (cfs && typeof cfs === "object") ["p", "from", "to", "coin", "side", "res"].forEach(function (k) {
+          if (typeof cfs[k] === "string") CF[k] = cfs[k]; }); } catch (_) {}
+  function cfSave() {
+    try { localStorage.setItem("mn_cf", JSON.stringify({ p: CF.p, from: CF.from, to: CF.to, coin: CF.coin,
+                                                         side: CF.side, res: CF.res })); } catch (_) {}
+  }
+  function dayStart(d) { var x = new Date(d); x.setHours(0, 0, 0, 0); return x.getTime(); }
+  function dateMs(v) {                       // "YYYY-MM-DD" -> local midnight
+    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v || "");
+    return m ? new Date(+m[1], +m[2] - 1, +m[3]).getTime() : null;
+  }
+  // [from, to) in ms for the chosen period, by the time the trade CLOSED (local time)
+  function cfRange(now) {
+    var today = dayStart(now), DAY = 86400000;
+    if (CF.p === "today") return [today, Infinity];
+    if (CF.p === "yesterday") return [today - DAY, today];
+    if (CF.p === "7d") return [today - 6 * DAY, Infinity];
+    if (CF.p === "30d") return [today - 29 * DAY, Infinity];
+    if (CF.p === "custom") {
+      var f = dateMs(CF.from), t = dateMs(CF.to);
+      return [f == null ? -Infinity : f, t == null ? Infinity : t + DAY];
+    }
+    return [-Infinity, Infinity];
+  }
+  function cfMatch(r, rng) {
+    var t = r.closed_ms || r.filled_ms || 0;
+    if (t < rng[0] || t >= rng[1]) return false;
+    if (CF.coin && String(r.coin || "").toUpperCase().indexOf(CF.coin.trim().toUpperCase()) < 0) return false;
+    var s = String(r.direction || "").toUpperCase(), isLong = s === "LONG" || s === "L";
+    if (CF.side && (CF.side === "LONG") !== isLong) return false;
+    if (CF.res === "win" && !(num(r.pnl_usd) > 0)) return false;
+    if (CF.res === "loss" && !(num(r.pnl_usd) <= 0)) return false;
+    return true;
+  }
+  function renderClosed() {
+    var all = S.closed || [], rng = cfRange(Date.now());
+    var rows = all.filter(function (r) { return cfMatch(r, rng); });
+    var pnl = 0, wins = 0, nP = 0, rSum = 0, nR = 0;
+    rows.forEach(function (r) {
+      var p = num(r.pnl_usd); if (p != null) { pnl += p; nP++; if (p > 0) wins++; }
+      var m = num(r.r_mult); if (m != null) { rSum += m; nR++; }
+    });
+    var sum = $("cfSum");
+    if (sum) sum.textContent = rows.length + " of " + all.length + " trades" +
+      (nP ? " · won " + wins + "/" + nP + " (" + Math.round(100 * wins / nP) + "%) · P&L " + usd(pnl, true) : "") +
+      (nR ? " · avg " + (rSum / nR > 0 ? "+" : "") + (rSum / nR).toFixed(2) + "R" : "");
+    var show = rows.slice(0, CF.shown).map(function (r) {
+      return [when(r.filled_ms), when(r.closed_ms), r.coin, side(r.direction), px(r.fill_px || r.entry), px(r.exit_px),
+        r.pnl_usd == null ? { v: "pending", cls: "muted" } : { v: usd(r.pnl_usd, true), cls: sc(r.pnl_usd) },
+        r.r_mult == null ? "—" : { v: (r.r_mult > 0 ? "+" : "") + r.r_mult + "R", cls: sc(r.r_mult) },
+        dur((r.closed_ms || 0) - (r.filled_ms || 0)), r.reason || "—"];
+    });
+    table($("closedTbl"), [{ h: "Filled" }, { h: "Closed" }, { h: "Coin" }, { h: "Side" }, { h: "Entry", r: 1 },
+      { h: "Exit", r: 1 }, { h: "P&L", r: 1 }, { h: "R", r: 1 }, { h: "Held", r: 1 }, { h: "Why it closed", txt: 1 }],
+      show, all.length ? "No closed trades match these filters." : "No closed trades yet.");
+    var more = $("cfMore");
+    if (more) {
+      var left = rows.length - show.length;
+      more.style.display = left > 0 ? "" : "none";
+      more.textContent = "Show " + Math.min(left, CF_PAGE) + " more (" + left + " left)";
+    }
+  }
+  function cfSync() {
+    var pb = $("cfPeriod"); if (!pb) return;
+    Array.prototype.forEach.call(pb.querySelectorAll("[data-p]"), function (b) {
+      b.classList.toggle("on", b.getAttribute("data-p") === CF.p);
+    });
+    $("cfCustom").style.display = CF.p === "custom" ? "" : "none";
+    $("cfFrom").value = CF.from; $("cfTo").value = CF.to;
+    $("cfCoin").value = CF.coin; $("cfSide").value = CF.side; $("cfRes").value = CF.res;
+  }
+  function cfChanged() { CF.shown = CF_PAGE; cfSave(); cfSync(); renderClosed(); }
+  function bindClosedFilter() {
+    var pb = $("cfPeriod"); if (!pb) return;
+    pb.addEventListener("click", function (e) {
+      var b = e.target.closest ? e.target.closest("[data-p]") : null;
+      if (b) { CF.p = b.getAttribute("data-p"); cfChanged(); }
+    });
+    $("cfFrom").addEventListener("change", function () { CF.from = this.value; cfChanged(); });
+    $("cfTo").addEventListener("change", function () { CF.to = this.value; cfChanged(); });
+    $("cfCoin").addEventListener("input", function () { CF.coin = this.value; cfChanged(); });
+    $("cfSide").addEventListener("change", function () { CF.side = this.value; cfChanged(); });
+    $("cfRes").addEventListener("change", function () { CF.res = this.value; cfChanged(); });
+    $("cfMore").addEventListener("click", function () { CF.shown += CF_PAGE; renderClosed(); });
+    cfSync();
+  }
+
   // ── auth ─────────────────────────────────────────────────────────────────
   function show(which) {
     $("login").style.display = which === "login" ? "block" : "none";
@@ -563,17 +654,10 @@
     table($("pendTbl"), [{ h: "Coin" }, { h: "Side" }, { h: "Limit", r: 1 }, { h: "Stop", r: 1 }, { h: "Targets" },
       { h: "Size", r: 1 }, { h: "Risk", r: 1 }, { h: "Placed" }, { h: "Expires in", r: 1 }], pend, "Nothing waiting to fill.");
 
-    // closed trades (newest first)
-    var closed = trades.filter(function (r) { return r.filled_ms && (r.state === "closed" || r.pnl_usd != null); })
-      .sort(function (a, c) { return (c.closed_ms || 0) - (a.closed_ms || 0); }).map(function (r) {
-        return [when(r.filled_ms), when(r.closed_ms), r.coin, side(r.direction), px(r.fill_px || r.entry), px(r.exit_px),
-          r.pnl_usd == null ? { v: "pending", cls: "muted" } : { v: usd(r.pnl_usd, true), cls: sc(r.pnl_usd) },
-          r.r_mult == null ? "—" : { v: (r.r_mult > 0 ? "+" : "") + r.r_mult + "R", cls: sc(r.r_mult) },
-          dur((r.closed_ms || 0) - (r.filled_ms || 0)), r.reason || "—"];
-      });
-    table($("closedTbl"), [{ h: "Filled" }, { h: "Closed" }, { h: "Coin" }, { h: "Side" }, { h: "Entry", r: 1 },
-      { h: "Exit", r: 1 }, { h: "P&L", r: 1 }, { h: "R", r: 1 }, { h: "Held", r: 1 }, { h: "Why it closed", txt: 1 }],
-      closed, "No closed trades yet.");
+    // closed trades (newest first), filtered by the bar above the table
+    S.closed = trades.filter(function (r) { return r.filled_ms && (r.state === "closed" || r.pnl_usd != null); })
+      .sort(function (a, c) { return (c.closed_ms || 0) - (a.closed_ms || 0); });
+    renderClosed();
 
     // by coin
     var coins = (st.by_coin || []).slice().sort(function (a, c) { return c.pnl_usd - a.pnl_usd; }).map(function (c) {
@@ -741,10 +825,11 @@
     btn.addEventListener("click", function () {
       S.net = btn.getAttribute("data-net");
       try { localStorage.setItem("mn_net", S.net); } catch (_) {}
-      S.book = S.live = null;
+      S.book = S.live = null; S.closed = [];
       load();
     });
   });
 
+  bindClosedFilter();
   start();
 })();
