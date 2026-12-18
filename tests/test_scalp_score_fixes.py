@@ -157,7 +157,7 @@ def app_mod(monkeypatch):
 
 
 def _run(app_mod):
-    h1 = [{"timestamp": k * H, "open": 1, "high": 1, "low": 1, "close": 1, "volume": 1}
+    h1 = [{"timestamp": (NOW_B // H - sl.H1_WINDOW + k) * H, "open": 1, "high": 1, "low": 1, "close": 1, "volume": 1}
           for k in range(sl.H1_WINDOW)]
     fetch = lambda sym, iv: _padded() if iv == "15m" else h1                       # noqa: E731
     rev = {"LONG": {"fib": 1.0, "bottom": 1.0}, "SHORT": {}}

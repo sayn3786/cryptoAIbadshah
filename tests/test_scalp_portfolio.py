@@ -236,7 +236,7 @@ def test_a_flip_close_is_remembered_as_a_flip(app_mod, market, monkeypatch):
     market["positions"] = AAVE_POS
     market["orders"] = AAVE_ORDERS
     app_mod._scalp_save({"AAVE": _aave(opened_ms=0, placed_ms=0)})
-    out = app_mod._scalp_hl([engine("AAVE", "LONG", strength=70.0, entry=144.1)], 2 * H)
+    out = app_mod._scalp_hl([engine("AAVE", "LONG", strength=78.0, entry=144.1)], 2 * H)
     assert app_mod._scalp_exits()["AAVE:SHORT"]["reason"] == "flip"
     assert out["decisions"][0]["decision"] == "close"                    # weak: closed, waits
 
@@ -379,7 +379,7 @@ def test_live_check_reward_after_costs_and_stop_distance():
 
 def test_a_high_score_does_not_override_poor_quality(app_mod, market):
     bad = {"ok": False, "reasons": ["EXTENDED"], "ext_atr": 3.2}
-    out = app_mod._scalp_hl([engine("ETH", strength=180.0, quality=bad), engine("SOL")], 2 * H)
+    out = app_mod._scalp_hl([engine("ETH", strength=130.0, quality=bad), engine("SOL")], 2 * H)
     assert [s["symbol"] for s in market["opened"]] == ["SOL"]
     d = out["decisions"][0]
     assert d["reason"] == "ENTRY_QUALITY" and d["quality"]["reasons"] == ["EXTENDED"]
@@ -466,12 +466,12 @@ def test_the_admin_view_shows_the_portfolio(app_mod, market, monkeypatch):
 
 
 def test_the_run_ranks_by_score_attaches_quality_and_passes_the_reads(app_mod, monkeypatch):
-    from test_scalp_live import NOW_B, padded, b
+    from test_scalp_live import NOW_B, padded, hourly_window
     seen = {}
     monkeypatch.setattr(app_mod, "_scalp_hl", lambda s, now, **kw: seen.update(setups=s, **kw)
                         or {"ran": False})
-    h1 = [b(i, 1, 1, 1, 1) for i in range(sl.H1_WINDOW)]
-    strength = {"ETH": 90, "SOL": 120, "BTC": 100}
+    h1 = hourly_window(NOW_B)
+    strength = {"ETH": 90, "SOL": 100, "BTC": 95}
     fetch = lambda sym, iv: padded() if iv == "15m" else h1                          # noqa
     read = lambda w, tf, s: ({"direction": "LONG", "strength": strength[s]}          # noqa
                              if s in strength else {"direction": "NEUTRAL", "strength": 0})
@@ -831,3 +831,29 @@ def test_no_spending_held_or_separate_spot(app_mod, market, monkeypatch, mode, h
     out = app_mod._scalp_hl([engine("ETH")], 2 * H)
     assert out["results"][0]["reason"] == "INSUFFICIENT_MARGIN"
     assert not market["opened"]
+
+
+@pytest.mark.parametrize("bad", [None, True, "101", 99.99, 130.01, float("nan"),
+                                 float("inf"), -float("inf"), {}, []])
+def test_execution_rechecks_scores_without_blocking_valid_siblings(app_mod, market, monkeypatch, bad):
+    monkeypatch.setenv("SCALP_MIN_STRENGTH", "100")
+    invalid = engine("ETH", strength=bad)
+    if bad is None:
+        invalid.pop("strength")
+    assert app_mod._scalp_gate(invalid, memory={}, batch=None, mids={}, table={}, now_ms=H)[0] == "INVALID_STRENGTH"
+    result = app_mod._scalp_hl([invalid, engine("SOL", strength=100)], 2 * H)
+    assert result["decisions"][0]["reason"] == "INVALID_STRENGTH"
+    assert [s["symbol"] for s in market["opened"]] == ["SOL"]
+
+
+@pytest.mark.parametrize("direction", ["LONG", "SHORT"])
+def test_bad_strength_cannot_flip_add_or_cancel_exits(app_mod, market, monkeypatch, direction):
+    monkeypatch.setenv("SCALP_MIN_STRENGTH", "100")
+    monkeypatch.setenv("SCALP_MAX_ADDS", "2")
+    market["positions"] = AAVE_POS
+    market["orders"] = AAVE_ORDERS
+    app_mod._scalp_save({"AAVE": _aave(opened_ms=0, placed_ms=0)})
+    result = app_mod._scalp_hl([engine("AAVE", direction, strength=float("nan"))], 2 * H)
+    assert result["decisions"][0]["reason"] == "INVALID_STRENGTH"
+    assert not market["closed"] and not market["cancelled"] and not market["opened"]
+    assert app_mod._scalp_records()["AAVE"]["state"] == "open"
