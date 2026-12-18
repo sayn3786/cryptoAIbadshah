@@ -37,6 +37,7 @@ from __future__ import annotations
 import csv
 import io
 import sys
+import time
 from datetime import datetime, timezone
 from typing import Callable, Dict, List, Optional, Sequence
 
@@ -59,7 +60,9 @@ UA = {"User-Agent": "Mozilla/5.0 (backtest)"}
 # ── data ────────────────────────────────────────────────────────────────────
 def _yahoo(sym: str, session) -> List[Dict]:
     r = session.get(f"https://query1.finance.yahoo.com/v8/finance/chart/{sym}",
-                    params={"range": "max", "interval": "1d"}, headers=UA, timeout=30)
+                    # explicit dates: range=max silently returns MONTHLY bars
+                    params={"period1": 0, "period2": int(time.time()), "interval": "1d"},
+                    headers=UA, timeout=30)
     r.raise_for_status()
     res = ((r.json() or {}).get("chart") or {}).get("result") or []
     if not res:
@@ -94,12 +97,16 @@ def _stooq(sym: str, session) -> List[Dict]:
 
 
 def clean(rows: Sequence[Dict]) -> List[Dict]:
-    """Sorted, one candle per day, no zero / broken bars."""
+    """Sorted, one candle per day, no zero / broken bars; [] unless it is DAILY data."""
     by_day = {}
     for c in rows:
         if min(c["open"], c["high"], c["low"], c["close"]) > 0 and c["high"] >= c["low"]:
             by_day[c["timestamp"]] = c
-    return [by_day[k] for k in sorted(by_day)]
+    out = [by_day[k] for k in sorted(by_day)]
+    gaps = sorted(b["timestamp"] - a["timestamp"] for a, b in zip(out, out[1:]))
+    if gaps and gaps[len(gaps) // 2] > 4 * DAY_MS:      # weekly / monthly bars
+        return []
+    return out
 
 
 def fetch(sym: str, session=None, log=print):
@@ -115,6 +122,7 @@ def fetch(sym: str, session=None, log=print):
         if len(rows) > rv.LOOKBACK + HOLD:
             log(f"  {sym}: {len(rows)} daily candles ({name})")
             return rows, name
+        log(f"  {sym}: {name} gave {len(rows)} usable daily candles")
     return [], None
 
 

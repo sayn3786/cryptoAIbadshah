@@ -79,3 +79,10 @@ def test_render_and_clean():
     assert "NVDA 5000 days from 1999 (yahoo)" in txt and "does not hold" in txt   # equal to baseline
     rows = st.clean([_bar(1, 2, 0.5, 1.5, 2), _bar(1, 2, 0.5, 1.5, 1), _bar(0, 2, 0.5, 1.5, 3)])
     assert [r["timestamp"] // DAY for r in rows] == [1, 2]
+
+
+def test_clean_rejects_monthly_bars():
+    monthly = [_bar(1, 2, 0.5, 1.5, 30 * k) for k in range(300)]
+    assert st.clean(monthly) == []
+    weekdays = [_bar(1, 2, 0.5, 1.5, k) for k in range(400) if k % 7 not in (5, 6)]
+    assert len(st.clean(weekdays)) == len(weekdays)
