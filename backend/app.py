@@ -6392,14 +6392,14 @@ def api_cron_exit_8h():
     return jsonify({"ok": bool(res.get("ran")), "result": res}), (200 if res.get("ran") else 503)
 
 
-def _close_read(data: dict) -> dict:
+def _close_read(data: dict, *, strict_daily=False) -> dict:
     sig = data.get("signal") or {}
     return {"direction": sig.get("direction", "NEUTRAL"),
-            "strength": sig.get("strength", 0) or 0, "sig": sig,
+            "strength": sig.get("strength") if strict_daily else (sig.get("strength") or 0), "sig": sig,
             "rsi": data.get("rsi"), "current_price": sig.get("current_price"),
             "live_price": data.get("live_price"), "signal_price": data.get("signal_price"),
-            "data_quality": data.get("data_quality", "good"),
-            "tradeable": data.get("tradeable", True),
+            "data_quality": data.get("data_quality", None if strict_daily else "good"),
+            "tradeable": data.get("tradeable", False if strict_daily else True),
             "closed_at": data.get("signal_candle_closed_at")}
 
 
@@ -6569,7 +6569,8 @@ def _close_compute(tf: str, now: datetime, *, build=None, higher=None) -> dict:
         for sym, data in ex.map(lambda x: _get(build, x, tf), syms):
             if data:
                 analyses[sym] = data
-    reads = {sym: _close_read(a) for sym, a in analyses.items()}
+    daily = tf == close_publish.DAILY
+    reads = {sym: _close_read(a, strict_daily=daily) for sym, a in analyses.items()}
     current = {sym for sym, r in reads.items() if r.get("closed_at") == expected}
     if len(current) < CLOSE_MIN_CURRENT * len(syms):
         return {"ready": False, "current": len(current), "of": len(syms)}
@@ -6596,12 +6597,21 @@ def _close_compute(tf: str, now: datetime, *, build=None, higher=None) -> dict:
     with ThreadPoolExecutor(max_workers=20) as ex:
         for sym, data in ex.map(lambda x: _get(higher, x, htf), wanted):
             if data:
-                hreads[sym] = _close_read(data)
+                hreads[sym] = _close_read(data, strict_daily=daily)
 
     btc = reads.get("BTC") or {}
+    if tf == close_publish.DAILY:
+        if not close_publish.current_confirmation(btc, expected):
+            btc = {}
+        # The latest completed crypto week ends Monday 00:00 UTC, even on Sunday.
+        weekly_close = expected - close_publish.close_day(now).weekday() * close_publish.DAY_MS
+        hreads = {sym: rd for sym, rd in hreads.items()
+                  if close_publish.current_confirmation(rd, weekly_close)}
     try:
         _oc_score = ((get_btc_mining_signals() or {}).get("onchain_score") or {}).get("score", 50)
     except Exception:
+        _oc_score = 50
+    if tf == close_publish.DAILY and not rec_policy.valid_strength(_oc_score):
         _oc_score = 50
     influence = rec_policy.btc_influence(btc.get("direction", "NEUTRAL"),
                                          btc.get("strength", 0), onchain_score=_oc_score)
