@@ -89,6 +89,17 @@
     .chip { font: 600 .75rem var(--mono); padding: 3px 8px; border-radius: 6px; background: var(--bg2);
             border: 1px solid var(--border); }
 
+    .cf { display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; }
+    .cf-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .cf-row label { display: flex; align-items: center; gap: 6px; font-size: .78rem; color: var(--muted2); }
+    .cf-row input, .cf-row select { padding: 7px 9px; background: var(--bg2); color: var(--text); min-width: 0;
+      border: 1px solid var(--border); border-radius: 8px; font: 500 .84rem var(--mono); }
+    #cfCoin { flex: 1 1 140px; }
+    .pill { font: 600 .78rem var(--mono); padding: 6px 11px; border-radius: 999px; background: var(--bg2);
+            color: var(--muted2); border: 1px solid var(--border); cursor: pointer; }
+    .pill.on { color: var(--text); border-color: var(--good); background: rgba(34,197,94,.12); }
+    .cf-sum { font: 500 .8rem var(--mono); color: var(--muted2); }
+    .cf-more { display: block; margin: 10px auto 0; }
     #gate, #login { display: none; }
     .login { max-width: 360px; margin: 10vh auto 0; }
     .login input { width: 100%; padding: 10px 12px; margin: 6px 0 10px; background: var(--bg2); color: var(--text);
@@ -216,7 +227,30 @@
 
     <div class="card" style="margin-top:14px">
       <h2>Closed trades <span class="sub">only picks that actually filled · P&amp;L after fees</span></h2>
+      <div class="cf" id="closedFilter">
+        <div class="chips" id="cfPeriod" role="group" aria-label="Period">
+          <button type="button" class="pill" data-p="today">Today</button>
+          <button type="button" class="pill" data-p="yesterday">Yesterday</button>
+          <button type="button" class="pill" data-p="7d">7 days</button>
+          <button type="button" class="pill" data-p="30d">30 days</button>
+          <button type="button" class="pill" data-p="all">All</button>
+          <button type="button" class="pill" data-p="custom">Custom</button>
+        </div>
+        <div class="cf-row" id="cfCustom" style="display:none">
+          <label>From <input type="date" id="cfFrom"></label>
+          <label>To <input type="date" id="cfTo"></label>
+        </div>
+        <div class="cf-row">
+          <input type="search" id="cfCoin" placeholder="Coin (e.g. ETH)" autocomplete="off" aria-label="Search coin">
+          <select id="cfSide" aria-label="Side"><option value="">Long &amp; short</option>
+            <option value="LONG">Long</option><option value="SHORT">Short</option></select>
+          <select id="cfRes" aria-label="Result"><option value="">Wins &amp; losses</option>
+            <option value="win">Wins</option><option value="loss">Losses</option></select>
+        </div>
+        <div class="cf-sum" id="cfSum"></div>
+      </div>
       <div class="tbl-wrap" id="closedTbl"></div>
+      <button type="button" class="pill cf-more" id="cfMore" style="display:none"></button>
     </div>
 
     <div class="grid g-2">
@@ -240,6 +274,6 @@
   </div>
 </div>
 <div id="toast"></div>
-<script src="/dashboard/js/mainnet.js?v=24"></script>
+<script src="/dashboard/js/mainnet.js?v=25"></script>
 </body>
 </html>
