@@ -800,3 +800,32 @@ def test_stable_trend_today_fetches_once_a_day_and_never_raises(monkeypatch):
     monkeypatch.setattr(requests, "get", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("down")))
     store.clear()
     assert app._stable_trend_today(now) is None
+
+
+def test_vol_bands_today_once_a_day_skips_demo_and_never_raises(monkeypatch):
+    import app
+    import kv
+    store, calls = {}, []
+    monkeypatch.setattr(kv, "get_value", lambda k: store.get(k))
+    monkeypatch.setattr(kv, "set_value", lambda k, v, ttl_seconds=0: store.__setitem__(k, v) or True)
+    day = 86_400_000
+    bars = [{"timestamp": k * day, "open": 100.0, "high": 101.0, "low": 99.0, "close": 100.0} for k in range(139)] + \
+           [{"timestamp": 139 * day, "open": 100.0, "high": 130.0, "low": 70.0, "close": 100.0}]
+
+    class C:
+        data_source = "binance"
+
+        def get_spot_klines(self, sym, tf, limit):
+            calls.append(sym)
+            return bars
+    monkeypatch.setattr(app, "BinanceClient", C)
+    now = 140 * day + 3_600_000
+    picks = [{"symbol": "ETH"}, {"symbol": "ETH"}, {"symbol": "SOLUSDT"}]
+    assert app._vol_bands_today(picks, now) == {"ETH": "EXPANSION", "SOLUSDT": "EXPANSION"}
+    assert calls == ["ETHUSDT", "SOLUSDT"]
+    assert app._vol_bands_today(picks, now) == {"ETH": "EXPANSION", "SOLUSDT": "EXPANSION"} and len(calls) == 2
+    C.data_source = "demo"
+    store.clear()
+    assert app._vol_bands_today(picks, now) == {}                          # never tags from demo candles
+    monkeypatch.setattr(kv, "get_value", lambda k: (_ for _ in ()).throw(RuntimeError("down")))
+    assert app._vol_bands_today(picks, now) == {}

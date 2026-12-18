@@ -7664,6 +7664,39 @@ def _stable_trend_today(now_ms: int):
         return None
 
 
+def _vol_bands_today(picks, now_ms: int) -> dict:
+    """{SYMBOL: COMPRESSION / NORMAL / EXPANSION} for today's picks, for the 1D
+    volatility shadow check (hl_1d.vol_band). One daily-candle read per coin per
+    UTC day (KV); demo candles are never used. Never raises."""
+    out = {}
+    try:
+        import kv as _kv
+        import hl_1d as _h1
+        day = datetime.fromtimestamp(now_ms / 1000, timezone.utc).strftime("%Y-%m-%d")
+        for p in picks or []:
+            sym = str(p.get("symbol") or "").upper()
+            if not sym or sym in out:
+                continue
+            key = f"hl:vol_band:{day}:{sym}"
+            try:
+                raw = _kv.get_value(key)
+                if raw is not None:
+                    t = json.loads(raw).get("t") or None
+                else:
+                    base = sym[:-4] if sym.endswith("USDT") else sym
+                    cl = BinanceClient()
+                    rows = cl.get_spot_klines(SYMBOLS.get(base) or f"{base}USDT", "1d", 140)
+                    t = None if cl.data_source == "demo" else _h1.vol_band(rows, now_ms)
+                    _kv.set_value(key, json.dumps({"t": t or ""}), ttl_seconds=2 * 86_400 if t else 3_600)
+                if t:
+                    out[sym] = t
+            except Exception:
+                continue
+    except Exception:
+        return out
+    return out
+
+
 def _hl_1d_pass_run(now_ms, b, book) -> dict:
     import hl_1d as _h1
     net = b["net"]
@@ -7715,6 +7748,9 @@ def _hl_1d_pass_run(now_ms, b, book) -> dict:
                 stt = _stable_trend_today(now_ms)        # shadow tag only - changes no trade
                 if stt:
                     conf = {**conf, "stable_trend": stt}
+                vb = _vol_bands_today(picks, now_ms)     # shadow tag only - changes no trade
+                if vb:
+                    conf = {**conf, "vol_bands": vb}
             res = _h1.step(book, picks, io=io, now_ms=now_ms, conf=conf, max_new=cap)
             res["risk_scale"] = scale
             # why picks waited (one store per UTC day; written only when a reason changes)
@@ -7842,6 +7878,7 @@ def api_hl_1d():
            "summary": _h1.summary(book), "record": _h1.record(book), "stats": _h1.stats(book),
            "dollar_shadow": _h1.dollar_shadow(book),
            "stable_shadow": _h1.stable_shadow(book),
+           "vol_shadow": _h1.vol_shadow(book),
            "paused": paused, "loss_24h_usd": _h1.loss_24h(book, now_ms),
            "blocked": _h1.new_trades_block(book, now_ms, net=net, paused=paused, conf=conf,
                                            drift_since=_book_resumed_ms(b)),

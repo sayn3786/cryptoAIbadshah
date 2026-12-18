@@ -926,3 +926,41 @@ def test_stable_tag_and_shadow_summary():
     s = h.stable_shadow(book)
     assert s["longs"]["SHRINKING"]["n"] == 30 and s["ready"] and s["verdict"] == "DOES NOT AGREE"
     assert h.dollar_shadow({})["shorts"]["FALLING"]["n"] == 0     # dollar check unchanged
+
+
+# ── volatility shadow tag (record only) ─────────────────────────────────────
+def _vbars(widths):
+    return [{"timestamp": k * 24 * h.HOUR_MS, "open": 100.0, "high": 100 + w / 2, "low": 100 - w / 2,
+             "close": 100.0} for k, w in enumerate(widths)]
+
+
+def test_vol_band_matches_the_backtest_and_drops_the_forming_candle():
+    import atr_ratio_1d_test as ar
+    import random
+    rnd = random.Random(7)
+    bars = _vbars([rnd.uniform(1, 6) for _ in range(160)] + [12.0] * 10 + [0.5] * 30)
+    atrs = ar.atr_series(bars)
+    for i in (130, 165, 175, 199):
+        now = (i + 1) * 24 * h.HOUR_MS + 5 * h.HOUR_MS            # candle i is the last CLOSED one
+        assert h.vol_band(bars + _vbars([99.0] * (i + 2))[i + 1:i + 2], now) == \
+            (ar.band(ar.ratio_at(atrs, i)) or "").upper()
+    assert h.vol_band(bars[:50], 50 * 24 * h.HOUR_MS) is None
+    assert h.vol_band([{"bad": 1}] * 200, 300 * 24 * h.HOUR_MS) is None
+
+
+def test_vol_tag_and_shadow_summary():
+    p = pick()
+    out = h.step({}, [p], io=FakeIO(mids={"SOL": 100.5}), now_ms=4 * 24 * h.HOUR_MS,
+                 conf={**CONF, "vol_bands": {str(p["symbol"]).upper(): "COMPRESSION"}})
+    assert out["placed"][0]["vol"] == "COMPRESSION"
+    out2 = h.step({}, [pick()], io=FakeIO(mids={"SOL": 100.5}), now_ms=4 * 24 * h.HOUR_MS, conf=CONF)
+    assert "vol" not in out2["placed"][0]
+    book = {}
+    for k in range(60):
+        book[f"c{k}"] = {"direction": "LONG" if k % 2 else "SHORT", "filled_ms": 1, "vol": "COMPRESSION", "r_mult": 0.3}
+        book[f"n{k}"] = {"direction": "LONG", "filled_ms": 1, "vol": "NORMAL", "r_mult": 0.05}
+    book["u"] = {"direction": "LONG", "vol": "COMPRESSION", "r_mult": -1.0}       # never filled: ignored
+    s = h.vol_shadow(book)
+    assert s["bands"]["COMPRESSION"]["n"] == 60 and s["ready"] and s["verdict"] == "AGREES"
+    assert s["rest_avg_r"] == 0.05
+    assert not h.vol_shadow({})["ready"]

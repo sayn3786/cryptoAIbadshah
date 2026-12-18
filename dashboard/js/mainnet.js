@@ -599,6 +599,15 @@
         (ss.rest_avg_r == null ? "—" : ss.rest_avg_r + "R") +
         (ss.verdict ? " · " + (ss.verdict === "AGREES" ? "live agrees with the test" : "live does not agree") : " · record only"));
     }
+    var vs = b.vol_shadow || {}, vsb = vs.bands || {};
+    if (vsb.COMPRESSION) {
+      var cp = vsb.COMPRESSION;
+      kpi("Volatility shadow", cp.n ? (cp.avg_r == null ? "—" : cp.avg_r + "R") : "—",
+        vs.verdict === "AGREES" ? "pos" : "",
+        "compression: " + cp.n + "/" + vs.need + " closed · rest avg " +
+        (vs.rest_avg_r == null ? "—" : vs.rest_avg_r + "R") +
+        (vs.verdict ? " · " + (vs.verdict === "AGREES" ? "live agrees with the test" : "live does not agree") : " · record only"));
+    }
 
     // settings + controls
     $("acct").textContent = (b.data_owner ? "data owner " + b.data_owner + " · " : "") +
