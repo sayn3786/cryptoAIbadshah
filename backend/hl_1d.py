@@ -50,7 +50,7 @@ import json
 import os
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
-from typing import Any, Callable, Dict, Iterable, List, Optional
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence
 
 import size_cap
 
@@ -421,6 +421,59 @@ def stable_shadow(book: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
     out = _shadow(book, "stable", "LONG", "SHRINKING", ("SHRINKING", "STEADY", "GROWING"))
     out["longs"] = out.pop("rows")
     return out
+
+
+# VOLATILITY SHADOW CHECK (record only - changes no trade). atr_ratio_1d_test
+# (Dec 18 2026): skipping / half-sizing volatility EXPANSIONS failed both eras,
+# but picks in a COMPRESSION (the coin's ATR(14) < 0.7x its 100-day average)
+# did best in both (+0.13R / +0.17R vs ~+0.03R) - found after the run, so it
+# must prove itself on new trades. Tag each new 1D trade with the band of its
+# pick candle (the last CLOSED daily candle, the test's own definition) and
+# compare live once enough closed compression trades exist.
+VOL_ATR_N, VOL_AVG_DAYS, VOL_LO, VOL_HI, VOL_SHADOW_MIN = 14, 100, 0.7, 1.8, 60
+
+
+def vol_band(daily: Sequence[Dict[str, Any]], now_ms: int) -> Optional[str]:
+    """COMPRESSION / NORMAL / EXPANSION for the last daily candle closed before
+    now_ms (the forming candle is dropped), or None without enough history."""
+    day = 24 * HOUR_MS
+    c = [r for r in daily or [] if int(r.get("timestamp") or 0) < now_ms // day * day]
+    n, m = VOL_ATR_N, VOL_AVG_DAYS
+    if len(c) < n + m + 1:
+        return None
+    try:
+        trs = [max(float(c[k]["high"]) - float(c[k]["low"]),
+                   abs(float(c[k]["high"]) - float(c[k - 1]["close"])),
+                   abs(float(c[k]["low"]) - float(c[k - 1]["close"]))) for k in range(1, len(c))]
+    except (KeyError, TypeError, ValueError):
+        return None
+    atrs = [sum(trs[k - n + 1:k + 1]) / n for k in range(n - 1, len(trs))]
+    if len(atrs) < m + 1:
+        return None
+    avg = sum(atrs[-m - 1:-1]) / m
+    if avg <= 0:
+        return None
+    r = atrs[-1] / avg
+    return "COMPRESSION" if r < VOL_LO else "EXPANSION" if r > VOL_HI else "NORMAL"
+
+
+def vol_shadow(book: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
+    """Closed, filled 1D trades (both sides) by the volatility band at placement.
+    AGREES when compression trades beat the rest by 0.10R+ per trade."""
+    def rs(pred):
+        return [float(r["r_mult"]) for r in book.values()
+                if r.get("filled_ms") and r.get("r_mult") is not None and pred(r.get("vol"))]
+    rows = {}
+    for t in ("COMPRESSION", "NORMAL", "EXPANSION"):
+        x = rs(lambda v, t=t: v == t)
+        rows[t] = {"n": len(x), "avg_r": round(sum(x) / len(x), 2) if x else None,
+                   "win_pct": round(100 * sum(1 for y in x if y > 0) / len(x), 1) if x else None}
+    rest = rs(lambda v: v in ("NORMAL", "EXPANSION"))
+    comp = rows["COMPRESSION"]
+    ready = comp["n"] >= VOL_SHADOW_MIN and len(rest) >= VOL_SHADOW_MIN
+    rest_avg = round(sum(rest) / len(rest), 2) if rest else None
+    verdict = ("AGREES" if (comp["avg_r"] - rest_avg) >= 0.10 else "DOES NOT AGREE") if ready else None
+    return {"bands": rows, "rest_avg_r": rest_avg, "ready": ready, "verdict": verdict, "need": VOL_SHADOW_MIN}
 
 
 def closed_recently(book: Dict[str, Dict[str, Any]], coin: str, direction: str, ref_ms: int,
@@ -970,6 +1023,7 @@ def step(book: Dict[str, Dict[str, Any]], picks: List[Dict[str, Any]], *, io: An
              "placed_ms": now_ms, "state": "pending", "strength": p.get("strength"),
              **({"dollar": conf["dollar_trend"]} if conf.get("dollar_trend") else {}),
              **({"stable": conf["stable_trend"]} if conf.get("stable_trend") else {}),
+             **({"vol": (conf.get("vol_bands") or {})[sym]} if (conf.get("vol_bands") or {}).get(sym) else {}),
              **({"outcome_unknown": True} if res.get("state") == "unknown" else {}),
              **({"px_scale": scale} if scale != 1.0 else {})}
         book[sid] = r
