@@ -271,3 +271,61 @@ def test_money_lean_filter_skips_1d_picks_against_a_lean():
     s = cp.screen("ETH", read, None, tf=cp.BUSINESS, corr_factor=0.0, influence={},
                   money_leans={"stable": "SHORT"})
     assert s.get("reason") != "MONEY_LEAN_AGAINST"          # weekly picks: not tested, not filtered
+
+
+@pytest.mark.parametrize("score", [None, False, True, "80", -0.01, 100.01, float("nan"),
+                                   float("inf"), -float("inf"), {}, []])
+def test_daily_invalid_raw_score_before_rounding_or_adjustment(score):
+    result = cp.screen("SOL", read(strength=score), read(), tf="1D",
+                       corr_factor=1, influence=NO_BTC)
+    assert not result["ok"] and result["reason"] == "INVALID_STRENGTH"
+
+
+@pytest.mark.parametrize("now", [MON, MON - timedelta(days=1)])
+@pytest.mark.parametrize("source", ["BTC", "weekly"])
+@pytest.mark.parametrize("fault", [None, "stale", "future", "missing", "invalid", "untradeable",
+                                    "missing_score", "nan", "missing_quality", "stale_opposing"])
+def test_daily_confirmation_at_week_boundary(app_mod, monkeypatch, now, source, fault):
+    import signal_publish
+    for name in ("_flowlog_record", "_flowanom_record", "_pattern_log_close", "_hlliq_log_close",
+                 "_money_leans_live", "get_btc_mining_signals"):
+        monkeypatch.setattr(app_mod, name, lambda *a, **kw: {})
+    monkeypatch.setattr(app_mod, "SCAN_SYMBOLS", ["BTC", "SOL", "ETH"])
+    monkeypatch.setattr(signal_publish, "persist_recommendation",
+                        lambda rec, *a, **kw: signal_publish.PersistResult(
+                            symbol=rec["symbol"], ok=True, actionable=True, signal_id="mock"))
+    t = int(now.timestamp() * 1000)
+    boundary = t if source == "BTC" or now == MON else t - 6 * DAY
+    context = _analysis("LONG", 100, boundary)
+    if fault == "stale_opposing":
+        context = _analysis("SHORT", 100, boundary - 7 * DAY)
+    elif fault in ("stale", "future"):
+        context["signal_candle_closed_at"] += -DAY if fault == "stale" else DAY
+    elif fault == "missing":
+        context.pop("signal_candle_closed_at")
+    elif fault == "invalid":
+        context["data_quality"] = "invalid"
+    elif fault == "untradeable":
+        context["tradeable"] = False
+    elif fault == "missing_score":
+        context["signal"].pop("strength")
+    elif fault == "nan":
+        context["signal"]["strength"] = float("nan")
+    elif fault == "missing_quality":
+        context.pop("data_quality")
+
+    def build(sym, tf):
+        if sym == "BTC" and source == "BTC":
+            return context
+        return _analysis("LONG" if sym == "SOL" else "NEUTRAL",
+                         51 if fault == "stale_opposing" else 46, t)
+
+    result = app_mod._close_compute("1D", now, build=build,
+                                    higher=lambda *a: context if source == "weekly" else {})
+    scores = {r["symbol"]: r["strength"] for r in result["recs"]}
+    if fault == "stale_opposing":
+        assert scores["SOL"] == 51
+    elif fault:
+        assert "SOL" not in scores and result["rejected"]["SOL"] == "MIN_STRENGTH 46"
+    else:
+        assert scores["SOL"] == (54.4 if source == "BTC" else 51)

@@ -856,6 +856,22 @@ def step(book: Dict[str, Dict[str, Any]], picks: List[Dict[str, Any]], *, io: An
                 out["errors"].append({"coin": coin, "step": "close", "error": type(exc).__name__})
 
     # 2) new picks, strongest first, sized by what is already open the same way
+    if mainnet:
+        # Validate before sorting. Bad cache data cannot interrupt management
+        # above, consume a replay claim or prevent a valid sibling from running.
+        import rec_policy
+        eligible = []
+        for pick in picks:
+            if not isinstance(pick, dict):
+                continue
+            score = pick.get("strength")
+            if rec_policy.valid_strength(score) and rec_policy.meets_min_strength(score):
+                eligible.append(pick)
+            elif str(pick.get("signal_id") or "") not in book:
+                symbol = str(pick.get("symbol") or "").upper()
+                if symbol:
+                    out["skipped"][symbol] = "INVALID_STRENGTH"
+        picks = eligible
     busy = {_ckey(r["coin"]) for r in book.values() if _active(r)} | set(positions)
     if guard:
         import hl_reconcile as _rc

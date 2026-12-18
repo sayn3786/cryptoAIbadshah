@@ -234,6 +234,11 @@ def price_divergence_ok(signal_price, live_price) -> bool:
     return abs(sig - live) / live <= MAX_SIGNAL_LIVE_DIVERGENCE
 
 
+def valid_strength(value) -> bool:
+    """Only finite numeric scores in the original domain, before rounding or caps."""
+    return type(value) in (int, float) and 0 <= value <= 100
+
+
 def meets_min_strength(strength) -> bool:
     try:
         return float(strength) >= MIN_ADJUSTED_STRENGTH

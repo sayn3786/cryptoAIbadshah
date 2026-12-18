@@ -332,8 +332,10 @@
     if (CF.coin && String(r.coin || "").toUpperCase().indexOf(CF.coin.trim().toUpperCase()) < 0) return false;
     var s = String(r.direction || "").toUpperCase(), isLong = s === "LONG" || s === "L";
     if (CF.side && (CF.side === "LONG") !== isLong) return false;
-    if (CF.res === "win" && !(num(r.pnl_usd) > 0)) return false;
-    if (CF.res === "loss" && !(num(r.pnl_usd) <= 0)) return false;
+    if (CF.res === "win" || CF.res === "loss") {
+      var p = num(r.pnl_usd);
+      if (p === null || (CF.res === "win" ? p <= 0 : p > 0)) return false;
+    }
     return true;
   }
   function renderClosed() {

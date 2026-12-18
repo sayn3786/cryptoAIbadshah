@@ -123,6 +123,15 @@ def business_weeks(daily: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
 
 # ── Screening one coin ───────────────────────────────────────────────────────
 
+def current_confirmation(read, expected_ms):
+    """Ignore stale, future or untrusted context. Never substitute another candle."""
+    return (isinstance(read, dict) and type(read.get("closed_at")) is int
+            and read["closed_at"] == expected_ms and read.get("tradeable") is True
+            and read.get("data_quality") in ("good", "degraded")
+            and read.get("direction") in ("LONG", "SHORT")
+            and rec_policy.valid_strength(read.get("strength")))
+
+
 def lean_against(direction: str, money_leans: Optional[Dict[str, Any]]) -> Optional[str]:
     """The name of a money lean pointing the other way, else None."""
     for k in ("premium", "stable"):
@@ -166,6 +175,10 @@ def screen(sym: str, read: Optional[Dict[str, Any]], higher: Optional[Dict[str, 
             out["lean_against"] = against
             return out
     sig = read.get("sig") or {}
+    # min(100, NaN) would otherwise turn a missing score into maximum strength.
+    if tf == DAILY and not rec_policy.valid_strength(read.get("strength")):
+        out["reason"] = "INVALID_STRENGTH"
+        return out
     raw = round(float(read.get("strength") or 0), 1)
     out["raw_strength"] = raw
 
