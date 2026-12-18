@@ -10386,6 +10386,11 @@ def _scalp_hl(setups, now_ms, reads=None, *, observation_pilot=None) -> dict:
                            setups, results, decisions)
         except Exception as exc:
             app.logger.warning("Scalp expiry shadow skipped (%s)", type(exc).__name__)
+        try:
+            import scalp_rf_shadow
+            scalp_rf_shadow.observe(env, acct, setups, decisions, recs, now_ms)
+        except Exception as exc:
+            app.logger.warning("Scalp RF shadow skipped (%s)", type(exc).__name__)
     return out
 
 
@@ -10701,6 +10706,18 @@ def _scalp_history() -> dict:
     import scalp_store as _ss
     rows = _ss.recent(_deploy_env(), days=14)
     return {"summary_14d": _ss.summary(rows), "history": rows}
+
+
+@app.get("/api/hl/scalp/rf-shadow")
+def api_scalp_rf_shadow():
+    guard = _require_hl_admin()
+    if guard:
+        return guard
+    try:
+        import scalp_rf_shadow
+        return jsonify(scalp_rf_shadow.report(_deploy_env())), 200, {"Cache-Control": "no-store"}
+    except Exception:
+        return jsonify({"status": "unavailable"}), 503, {"Cache-Control": "no-store"}
 
 
 @app.get("/api/hl/scalp/expiry-shadow")

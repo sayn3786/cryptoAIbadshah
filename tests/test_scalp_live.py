@@ -1353,3 +1353,65 @@ def test_deployed_scalp_limits_and_maximum_valid_score(monkeypatch):
     setup, _ = sl.blend(padded(), "ETH", read, now_ms=NOW_B, h1_fn=lambda: hourly_window(NOW_B))
     assert setup["strength"] == 130 and sl.valid_engine_score(setup)
     assert not sl.valid_engine_score({"strength": 99.99})
+
+
+def test_rf_failure_after_unlock_does_not_change_book(app_mod, hl_fake, monkeypatch):
+    import scalp_rf_shadow
+    import scalp_expiry_shadow
+    calls = []
+    monkeypatch.setattr(app_mod, "_deploy_env", lambda: "production")
+    monkeypatch.setattr(app_mod, "_scalp_lock_drop", lambda *a: calls.append("unlock"))
+    monkeypatch.setattr(scalp_expiry_shadow, "observe", lambda *a: None)
+
+    def broken(*args):
+        calls.append("observe")
+        raise TimeoutError()
+
+    monkeypatch.setattr(scalp_rf_shadow, "observe", broken)
+    out = app_mod._scalp_hl([_setup("ETH")], H)
+    assert calls == ["unlock", "observe"]
+    assert out["results"][0]["ok"] and "error" not in out
+    assert len(hl_fake["sent"]) == 1
+
+
+def test_rf_would_skip_still_opens_protected_short(app_mod, hl_fake, monkeypatch):
+    import hl_autoexec
+    import kv
+    import scalp_rf_shadow as rf
+    import scalp_expiry_shadow
+    import scalp_store
+    monkeypatch.setenv("VERCEL_ENV", "production")
+    monkeypatch.setenv("SCALP_RF_SHADOW", "1")
+    monkeypatch.setattr(app_mod, "_deploy_env", lambda: "production")
+    monkeypatch.setattr(scalp_expiry_shadow, "observe", lambda *a: None)
+    monkeypatch.setattr(scalp_store, "recent", lambda *a, **kw: [])
+    monkeypatch.setattr(rf, "probability", lambda x: 0.2)
+    original = kv._kv_cmd
+
+    def redis(op, *args, **kw):
+        if op == "EVAL" and args[0] == rf.CAS:
+            assert "scalp:lock:production" not in app_mod._mem
+            app_mod._mem[args[2]] = args[4]
+            return 1
+        return original(op, *args, **kw)
+
+    monkeypatch.setattr(kv, "_kv_cmd", redis)
+    monkeypatch.setattr(hl_autoexec, "execute", lambda *a, **kw: {"results": [
+        dict(ok=True, coin="ETH", mark_px=100, size=2, notional_usd=200,
+             exits={"sl": STOP_OK}, sl_ack="accepted", exits_ok=True)]})
+    setup = dict(kind="engine", symbol="ETH", direction="SHORT", strength=106,
+                 engine_strength=81, h1_points=5, entry=100, limit=100, sl=101,
+                 target=98, rr=2, slot_ms=H, quality=GOOD_Q,
+                 score_detail=dict(base=81, context=dict(points=20), h1=5, final=106,
+                                   passes=True, regime=dict(chop=42, adx=23, atr_vs_median=1)))
+    out = app_mod._scalp_hl([setup], H)
+    assert out["results"][0]["protection"] == "STOP_CONFIRMED"
+    assert app_mod._scalp_records()["ETH"]["state"] == "open"
+    assert rf.report("production")["would_skip"] == 1
+    with app_mod.app.test_request_context():
+        monkeypatch.setattr(app_mod, "_hl_admin_ok", lambda: False)
+        assert app_mod.api_scalp_rf_shadow()[1] == 401
+        monkeypatch.setattr(app_mod, "_hl_admin_ok", lambda: True)
+        response, status, headers = app_mod.api_scalp_rf_shadow()
+        assert status == 200 and headers["Cache-Control"] == "no-store"
+        assert response.get_json()["count"] == 1
