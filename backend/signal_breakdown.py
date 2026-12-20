@@ -41,7 +41,8 @@ def _f(v) -> Optional[float]:
     return x if x == x else None
 
 
-def fetch(app_url: str, version: str, *, session=None, max_pages: int = 50) -> List[Dict]:
+def fetch(app_url: str, version: str, *, secret: str = "", session=None,
+          max_pages: int = 50) -> List[Dict]:
     import requests
     s = session or requests.Session()
     out, off = [], 0
@@ -49,7 +50,8 @@ def fetch(app_url: str, version: str, *, session=None, max_pages: int = 50) -> L
         params = [("status", st) for st in TERMINAL] + [
             ("strategy_version", version), ("include_archived", "1"), ("include_targets", "1"),
             ("limit", str(PAGE)), ("offset", str(off))]
-        r = s.get(f"{app_url.rstrip('/')}/api/signals/history", params=params, timeout=60)
+        r = s.get(f"{app_url.rstrip('/')}/api/signals/history", params=params,
+                  headers={"x-cron-secret": secret} if secret else {}, timeout=60)
         r.raise_for_status()
         items = (r.json() or {}).get("items") or []
         out += items
@@ -209,9 +211,10 @@ def main(argv=None) -> int:
         print("error: APP_URL is needed", file=sys.stderr)
         return 2
     try:
-        rows = fetch(app_url, args.version)
+        rows = fetch(app_url, args.version, secret=os.getenv("CRON_SECRET", ""))
     except Exception as exc:                             # noqa: BLE001
-        print(f"error: history read failed ({type(exc).__name__})", file=sys.stderr)
+        code = getattr(getattr(exc, "response", None), "status_code", None)
+        print(f"error: history read failed ({type(exc).__name__} {code})", file=sys.stderr)
         return 1
     if not rows:
         print("no closed signals for that version; nothing sent")

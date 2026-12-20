@@ -48,7 +48,7 @@ def test_fetch_pages_until_short_page():
     calls = []
 
     class S:
-        def get(self, url, params, timeout):
+        def get(self, url, params, timeout, headers=None):
             calls.append(dict(params))
             return R(100 if len(calls) < 3 else 7)
     rows = sb.fetch("https://x.test/", "v53_4h_avg", session=S())
