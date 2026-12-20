@@ -10443,10 +10443,12 @@ def _scalp_run(now_ms=None, *, fetch_fn=None, read_fn=None, observation_pilot=No
     fetch_fn = fetch_fn or (lambda sym, iv: _sl.fetch_closed(SYMBOLS[sym], now_ms, interval=iv,
                                                             count=245 if iv == "15m" else 241))
     read_fn = read_fn or _scalp_engine_read
+    signal_bars = {}
 
     def _one(sym):
         try:
             m15 = fetch_fn(sym, "15m")
+            signal_bars[sym] = m15
             why_not = _sl.untradeable(sym, float(m15[-1]["close"]) if m15 else None,
                                       hl_table, hl_mids, _hm.resolve_coin)
             if why_not:
@@ -10560,6 +10562,11 @@ def _scalp_run(now_ms=None, *, fetch_fn=None, read_fn=None, observation_pilot=No
         **{k: hl.get(k) for k in ("reason", "results", "notes", "error", "held", "batch",
                                   "decisions", "repair") if hl.get(k)}},
         cap=96)
+    try:
+        import scalp_signal_shadow
+        scalp_signal_shadow.observe(_deploy_env(), found, found_in_session, new, hl, signal_bars, now_ms)
+    except Exception as exc:
+        app.logger.warning("Scalp signal shadow skipped (%s)", type(exc).__name__)
     return {"ok": True, "ran": True, "coins": len(syms), "signals": label,
             "rejected": sorted(rejected), "skipped": skipped,
             "new": len(new), "scalp_hl": hl}
@@ -10706,6 +10713,18 @@ def _scalp_history() -> dict:
     import scalp_store as _ss
     rows = _ss.recent(_deploy_env(), days=14)
     return {"summary_14d": _ss.summary(rows), "history": rows}
+
+
+@app.get("/api/hl/scalp/signal-shadow")
+def api_scalp_signal_shadow():
+    guard = _require_hl_admin()
+    if guard:
+        return guard
+    try:
+        import scalp_signal_shadow
+        return jsonify(scalp_signal_shadow.report(_deploy_env())), 200, {"Cache-Control": "no-store"}
+    except Exception:
+        return jsonify({"status": "unavailable"}), 503, {"Cache-Control": "no-store"}
 
 
 @app.get("/api/hl/scalp/rf-shadow")
