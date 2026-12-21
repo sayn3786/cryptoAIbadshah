@@ -1415,3 +1415,33 @@ def test_rf_would_skip_still_opens_protected_short(app_mod, hl_fake, monkeypatch
         response, status, headers = app_mod.api_scalp_rf_shadow()
         assert status == 200 and headers["Cache-Control"] == "no-store"
         assert response.get_json()["count"] == 1
+
+
+def test_signal_shadow_runs_after_book_and_failure_is_isolated(app_mod, monkeypatch):
+    import scalp_signal_shadow
+    calls = []
+    monkeypatch.setenv("SCALP_MODE", "sweep_fvg")
+    monkeypatch.setattr(app_mod, "_scalp_hl",
+                        lambda *a, **kw: calls.append("book") or {"ran": False})
+
+    def fail(env, found, kept, new, hl, candles, now):
+        calls.append(("observer", hl["ran"], len(candles)))
+        raise TimeoutError()
+
+    monkeypatch.setattr(scalp_signal_shadow, "observe", fail)
+    result = app_mod._scalp_run(NOW, fetch_fn=lambda *a: [])
+    assert result["ok"] and result["scalp_hl"] == {"ran": False}
+    assert calls == ["book", ("observer", False, result["coins"])]
+    assert not app_mod._sent
+
+
+def test_signal_shadow_requires_admin(app_mod, monkeypatch):
+    import scalp_signal_shadow
+    with app_mod.app.test_request_context():
+        monkeypatch.setattr(app_mod, "_hl_admin_ok", lambda: False)
+        assert app_mod.api_scalp_signal_shadow()[1] == 401
+        monkeypatch.setattr(app_mod, "_hl_admin_ok", lambda: True)
+        monkeypatch.setattr(scalp_signal_shadow, "report", lambda env: {"hypothetical_only": True})
+        response, status, headers = app_mod.api_scalp_signal_shadow()
+        assert status == 200 and headers["Cache-Control"] == "no-store"
+        assert response.get_json()["hypothetical_only"]
