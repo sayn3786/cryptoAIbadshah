@@ -24,3 +24,14 @@ def test_past_stop_and_render():
     assert res["BW"]["past_stop"] == 1
     t = s.render_telegram(res)
     assert "ABC -20.5% (stop 10.0%, -2.05R)" in t and "no decided trades" in t
+
+
+def test_tracker_view_uses_original_stop_not_moved_stop():
+    # tracker view: stop_loss = current (moved to entry after TP1), original_stop = the real one
+    win = {"timeframe": "1D", "status": "TP_HIT", "move_pct": 3.0, "direction": "SHORT",
+           "entry": 100, "stop_loss": 100, "original_stop": 106, "symbol": "W"}
+    loss = {"timeframe": "1D", "status": "SL_HIT", "move_pct": -6.0, "direction": "SHORT",
+            "entry": 100, "stop_loss": 106, "original_stop": 106, "symbol": "L"}
+    r = s.analyse([win, loss])["1D"]
+    assert r["all"]["n"] == 2 and r["all"]["win_pct"] == 50.0
+    assert r["w_win"]["median"] == 6.0 and r["all"]["avg_r"] == round((0.5 - 1) / 2, 3)

@@ -31,7 +31,7 @@ import statistics
 import sys
 from typing import Dict, List, Optional, Sequence
 
-from signal_breakdown import r_mult, risk_pct
+from signal_breakdown import _f
 from weekly_picks_record import DECIDED, _ret
 
 TFS = ("1D", "BW", "1W")
@@ -43,17 +43,29 @@ def _pf(xs: Sequence[float]) -> Optional[float]:
     return round(w / l, 2) if l > 0 else None
 
 
+def width_pct(r: Dict) -> Optional[float]:
+    """Entry -> ORIGINAL stop, %. The tracker view names them `entry` and
+    `original_stop` (its `stop_loss` is where the stop sits NOW - at entry once
+    TP1 moved it); the raw signal rows name them entry_price / stop_loss."""
+    e = _f(r.get("entry_fill_price")) or _f(r.get("entry")) or _f(r.get("entry_price"))
+    sl = _f(r.get("original_stop"))
+    if sl is None and "original_stop" not in r:
+        sl = _f(r.get("stop_loss"))
+    if not e or sl is None or e <= 0:
+        return None
+    d = abs(e - sl) / e * 100
+    return d if d > 0 else None
+
+
 def rows_for(closed: Sequence[Dict], tf: str) -> List[Dict]:
     out = []
     for r in closed:
         if str(r.get("timeframe") or "") != tf or r.get("status") not in DECIDED:
             continue
-        ret, w = _ret(r), risk_pct(r)
+        ret, w = _ret(r), width_pct(r)
         if ret is None or w is None:
             continue
-        rm = r_mult(r)
-        if rm is None:
-            rm = ret / w
+        rm = ret / w
         out.append({"symbol": str(r.get("symbol") or "").upper(),
                     "direction": r.get("direction"), "ret": ret, "width": w, "r": rm})
     return out
@@ -142,8 +154,10 @@ def main(argv=None) -> int:
     import weekly_picks_record as wp
     closed = wp.fetch(args.days)
     res = analyse(closed)
-    print("closed rows: " + str(len(closed)) + "; with a stop: "
-          + ", ".join(f"{tf} {res[tf]['all'].get('n', 0)}" for tf in TFS))
+    dec = {tf: sum(1 for r in closed if str(r.get("timeframe") or "") == tf
+                   and r.get("status") in DECIDED and _ret(r) is not None) for tf in TFS}
+    print("closed rows: " + str(len(closed)) + "; decided / with a stop: "
+          + ", ".join(f"{tf} {dec[tf]}/{res[tf]['all'].get('n', 0)}" for tf in TFS))
     if args.telegram:
         # Public repo, public Actions log: results go to the private chat only.
         import weekly_report
