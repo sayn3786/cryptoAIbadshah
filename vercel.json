@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "env": { "SCALP_RF_SHADOW": "1", "SCALP_SIGNAL_SHADOW": "1" },
+  "env": { "SCALP_RF_SHADOW": "1", "SCALP_SIGNAL_SHADOW": "1", "SCALP_PAIRED_SHADOW": "1" },
   "git": { "deploymentEnabled": { "space/1d-authoritative-book-read": false, "space/1d-tp1-fill-reporting": false, "space/autotune-promotion-evidence": false, "space/hourly-monitor-alert": false } },
   "buildCommand": "echo No build step required",
   "functions": {
