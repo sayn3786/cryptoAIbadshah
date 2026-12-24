@@ -1355,7 +1355,8 @@ def test_deployed_scalp_limits_and_maximum_valid_score(monkeypatch):
     assert not sl.valid_engine_score({"strength": 99.99})
 
 
-def test_rf_failure_after_unlock_does_not_change_book(app_mod, hl_fake, monkeypatch):
+@pytest.mark.parametrize("observer", ["scalp_rf_shadow", "scalp_paired_shadow"])
+def test_rf_failure_after_unlock_does_not_change_book(app_mod, hl_fake, monkeypatch, observer):
     import scalp_rf_shadow
     import scalp_expiry_shadow
     calls = []
@@ -1367,7 +1368,8 @@ def test_rf_failure_after_unlock_does_not_change_book(app_mod, hl_fake, monkeypa
         calls.append("observe")
         raise TimeoutError()
 
-    monkeypatch.setattr(scalp_rf_shadow, "observe", broken)
+    monkeypatch.setattr(scalp_rf_shadow, "observe", lambda *a: None)
+    monkeypatch.setattr(observer + ".observe", broken)
     out = app_mod._scalp_hl([_setup("ETH")], H)
     assert calls == ["unlock", "observe"]
     assert out["results"][0]["ok"] and "error" not in out
@@ -1386,6 +1388,7 @@ def test_rf_would_skip_still_opens_protected_short(app_mod, hl_fake, monkeypatch
     monkeypatch.setattr(scalp_expiry_shadow, "observe", lambda *a: None)
     monkeypatch.setattr(scalp_store, "recent", lambda *a, **kw: [])
     monkeypatch.setattr(rf, "probability", lambda x: 0.2)
+    monkeypatch.setenv("SCALP_PAIRED_SHADOW", "1")
     original = kv._kv_cmd
 
     def redis(op, *args, **kw):
@@ -1410,8 +1413,12 @@ def test_rf_would_skip_still_opens_protected_short(app_mod, hl_fake, monkeypatch
     assert rf.report("production")["would_skip"] == 1
     with app_mod.app.test_request_context():
         monkeypatch.setattr(app_mod, "_hl_admin_ok", lambda: False)
+        assert app_mod.api_scalp_paired_shadow()[1] == 401
         assert app_mod.api_scalp_rf_shadow()[1] == 401
         monkeypatch.setattr(app_mod, "_hl_admin_ok", lambda: True)
+        response, status, headers = app_mod.api_scalp_paired_shadow()
+        assert status == 200 and headers["Cache-Control"] == "no-store"
+        assert response.get_json()["v1"]["would_skip"] == 1
         response, status, headers = app_mod.api_scalp_rf_shadow()
         assert status == 200 and headers["Cache-Control"] == "no-store"
         assert response.get_json()["count"] == 1

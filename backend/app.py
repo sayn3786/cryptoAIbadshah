@@ -10391,6 +10391,11 @@ def _scalp_hl(setups, now_ms, reads=None, *, observation_pilot=None) -> dict:
             scalp_rf_shadow.observe(env, acct, setups, decisions, recs, now_ms)
         except Exception as exc:
             app.logger.warning("Scalp RF shadow skipped (%s)", type(exc).__name__)
+        try:
+            import scalp_paired_shadow
+            scalp_paired_shadow.observe(env, acct, setups, decisions, recs, now_ms)
+        except Exception as exc:
+            app.logger.warning("Scalp paired shadow skipped (%s)", type(exc).__name__)
     return out
 
 
@@ -10735,6 +10740,18 @@ def api_scalp_rf_shadow():
     try:
         import scalp_rf_shadow
         return jsonify(scalp_rf_shadow.report(_deploy_env())), 200, {"Cache-Control": "no-store"}
+    except Exception:
+        return jsonify({"status": "unavailable"}), 503, {"Cache-Control": "no-store"}
+
+
+@app.get("/api/hl/scalp/paired-shadow")
+def api_scalp_paired_shadow():
+    guard = _require_hl_admin()
+    if guard:
+        return guard
+    try:
+        import scalp_paired_shadow
+        return jsonify(scalp_paired_shadow.report(_deploy_env())), 200, {"Cache-Control": "no-store"}
     except Exception:
         return jsonify({"status": "unavailable"}), 503, {"Cache-Control": "no-store"}
 
