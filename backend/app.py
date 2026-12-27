@@ -6131,7 +6131,14 @@ def api_cron_weekly_report():
             try:
                 # Shadow test only (shadow_tp1_btc, pre-registered): never changes a pick.
                 import shadow_tp1_btc as _st
-                d1 = store.attach_targets([r for r in rows if str(r.get("timeframe") or "").upper() == "1D"])
+                # The 1D picks are recorded under the close picks' own version
+                # (close_publish.STRATEGY_VERSION), not the 4H channel's `sver`:
+                # filtering `rows` found none, so the shadow never counted a pick.
+                import close_publish as _cp
+                d1_rows = store.list_closed_with_snapshots(
+                    strategy_version=_cp.STRATEGY_VERSION, include_archived=True,
+                    offset=0, limit=1000)
+                d1 = store.attach_targets([r for r in d1_rows if str(r.get("timeframe") or "").upper() == "1D"])
                 btc, why = _fetch_alert_candles("BTC", "1D", limit=400)
                 if not why:
                     alld = {"BTC": btc}
