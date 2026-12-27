@@ -10744,6 +10744,19 @@ def api_scalp_rf_shadow():
         return jsonify({"status": "unavailable"}), 503, {"Cache-Control": "no-store"}
 
 
+@app.get("/api/hl/scalp/ml-monitor")
+def api_scalp_ml_monitor():
+    import scalp_ml_monitor as monitor
+    headers = {"Cache-Control": "private, no-store"}
+    if not monitor.authorized(request, _deploy_env()):
+        return jsonify({"error": "Unauthorized"}), 401, headers
+    try:
+        return jsonify(monitor.snapshot()), 200, headers
+    except Exception as exc:
+        app.logger.warning("Scalp monitor unavailable (%s)", type(exc).__name__)
+        return jsonify({"status": "unavailable"}), 503, headers
+
+
 @app.get("/api/hl/scalp/paired-shadow")
 def api_scalp_paired_shadow():
     guard = _require_hl_admin()
@@ -11541,6 +11554,9 @@ def _enforce_dashboard_auth():
     # gate — they authenticate their own way and must keep working headless. Use
     # the FAIL-CLOSED internal check (not _cron_authorized, which is permissive
     # when CRON_SECRET is unset) so a missing secret can never open the gate.
+    # Dedicated report handler always authenticates, even with login disabled.
+    if request.endpoint == "api_scalp_ml_monitor" and request.method == "GET":
+        return None
     if _internal_auth_ok() or _hl_admin_ok():
         return None
     # The narrow manager token opens exactly one path, nothing else.
