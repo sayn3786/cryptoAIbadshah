@@ -36,3 +36,39 @@ def snapshot():
                 paired=scalp_paired_shadow.report("production"),
                 rf=scalp_rf_shadow.report("production"),
                 signal=scalp_signal_shadow.report("production"))
+
+
+def chop_snapshot():
+    """Return only scalar setup evidence, settings and entry/exit identifiers."""
+    import kv
+    import scalp_live as sl
+
+    def history(name, limit):
+        value = json.loads(kv.get_strict(f"scalp:{name}:production") or "null")
+        if not isinstance(value, list):
+            raise ValueError("unavailable history")
+        return value[-limit:]
+
+    if not kv.kv_enabled():
+        raise RuntimeError("missing KV")
+    runs = []
+    for row in history("runs", 96):
+        details = []
+        for item in row.get("score_details") or []:
+            regime = item.get("regime") or {}
+            details.append(dict(symbol=item["symbol"], direction=item["direction"],
+                                slot=item["close_ms"], threshold=item["threshold"],
+                                score=item["final"], chop=regime.get("chop"),
+                                applied=regime.get("applied")))
+        runs.append(dict(at=row["at"], details=details, setups=len(row.get("setups") or [])))
+    audit = []
+    for row in history("audit", 200):
+        if row.get("event") not in ("entry", "exit") or not row.get("signal_slot_ms"):
+            continue
+        audit.append(dict(event=row["event"], symbol=row["symbol"], coin=row["coin"],
+                          direction=row["direction"], slot=row["signal_slot_ms"],
+                          score=row.get("strength"),
+                          net=row.get("pnl_usd") if row["event"] == "exit" else None))
+    return dict(network="testnet", floor=sl.min_strength(), margin=sl.margin_usd(),
+                expiry_hours=sl.max_hold_ms()/3600000, applied=sl.regime_at_close([])["applied"],
+                runs=runs, audit=audit)
