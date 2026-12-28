@@ -40,6 +40,16 @@ across coins (10+ needed): R drops a LONG on a top-20% week and a SHORT on a
 bottom-20% week (no read: kept). Shadow R = the real results of the picks it
 keeps. "R HELD" by the same rule as T (60 days / 40 closed picks; keeps >= 30%
 AND average R >= all picks' + 0.03).
+
+SHADOW O (added Dec 28 2026, before any of its forward data): exit_1d_unseen_test
+found "everything at TP1" better than the thirds in BOTH halves of 2,066 picks
+no exit study had read (mid-2021 - May 2024: +0.019R and +0.027R a pick, lower
+drawdown) but below its +0.03R bar. Watched forward on picks published from
+O_START_MS on, whatever BTC does:
+    shadow O   TP1 was hit: everything closed at TP1; otherwise the real result
+  "O HELD" only after 60 days from O_START_MS AND 40+ of those picks closed,
+  and only if the shadow's average R per pick is >= the real's (same picks)
+  + 0.03. Even then a prompt to decide, not an automatic switch.
 """
 from __future__ import annotations
 
@@ -47,6 +57,8 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional, Sequence
 
 START_MS = 1_796_601_600_000          # 2026-12-07 00:00 UTC: the first shadow day
+O_START_MS = 1_798_502_400_000        # 2026-12-29 00:00 UTC: shadow O's first day
+O_EDGE_R = 0.03
 DAY_MS = 86_400_000
 EMA_N = 50
 MIN_DAYS, MIN_PICKS, EDGE_R = 60, 40, 0.02
@@ -145,10 +157,12 @@ def score(row: Dict, weak: Dict[int, Optional[bool]],
     w = weak.get(_ms(row.get("candle_close_time")) or -1)
     real_r = real_pct / risk_pct
     shadow_r, switched = real_r, False
-    if w and tp1 and tp1.get("hit_at"):
+    tp1_r = None
+    if tp1 and tp1.get("hit_at"):
         sgn = 1 if row.get("direction") == "LONG" else -1
-        shadow_r = sgn * (float(tp1["target_price"]) - entry) / entry * 100 / risk_pct
-        switched = True
+        tp1_r = sgn * (float(tp1["target_price"]) - entry) / entry * 100 / risk_pct
+    if w and tp1_r is not None:
+        shadow_r, switched = tp1_r, True
     sym = str(row.get("symbol") or "").upper().split("/")[0]
     sym = sym[:-4] if sym.endswith("USDT") and len(sym) > 4 else sym
     cms = _ms(row.get("candle_close_time")) or -1
@@ -156,6 +170,8 @@ def score(row: Dict, weak: Dict[int, Optional[bool]],
     wday = (wk or {}).get(cms)
     d = str(row.get("direction") or "")
     return {"real_r": real_r, "shadow_r": shadow_r, "btc_weak": w, "switched": switched,
+            "o_r": real_r if tp1_r is None else tp1_r,
+            "o_in": (_ms(row.get("generated_at")) or 0) >= O_START_MS,
             "t_keep": t_keeps(sym, d, day), "t_read": bool(day and sym in day),
             "r_keep": r_keeps(sym, d, wday), "r_read": bool(wday and sym in wday)}
 
@@ -183,6 +199,19 @@ def summary(rows: Sequence[Dict], btc_daily: Sequence[Dict], now_ms: int,
     out["r"] = {"on": bool(wk), "kept_n": len(rk), "read_n": sum(1 for s in got if s["r_read"]),
                 "avg_r": round(sum(s["real_r"] for s in rk) / len(rk), 3) if rk else None,
                 "total_r": round(sum(s["real_r"] for s in rk), 1) if rk else None}
+    oo = [s for s in got if s["o_in"]]
+    o_days = max(0, (now_ms - O_START_MS) // DAY_MS)
+    out["o"] = {"n": len(oo), "days": o_days,
+                "real_avg_r": round(sum(s["real_r"] for s in oo) / len(oo), 3) if oo else None,
+                "avg_r": round(sum(s["o_r"] for s in oo) / len(oo), 3) if oo else None,
+                "switched_n": sum(1 for s in oo if s["o_r"] != s["real_r"])}
+    if o_days < MIN_DAYS or len(oo) < MIN_PICKS:
+        out["o"]["verdict"] = (f"in progress: day {o_days} of {MIN_DAYS}, "
+                               f"{len(oo)} of {MIN_PICKS} closed picks")
+    else:
+        out["o"]["verdict"] = ("O HELD ✅ (decide whether to switch)"
+                               if out["o"]["avg_r"] >= out["o"]["real_avg_r"] + O_EDGE_R
+                               else "O did not hold ❌ (keep the thirds)")
     if days < MIN_DAYS or n < MIN_PICKS:
         prog = f"in progress: day {days} of {MIN_DAYS}, {n} of {MIN_PICKS} closed picks"
         out["verdict"] = out["t"]["verdict"] = out["r"]["verdict"] = prog
@@ -208,7 +237,7 @@ def lines(s: Optional[Dict]) -> List[str]:
         return []
     L = ["Shadow test · 1D picks all-out at TP1 while BTC < 1D 50 EMA (from Dec 7)"]
     if not s.get("n"):
-        return L + [f"• no closed 1D picks yet · {s['verdict']}", ""]
+        return L + [f"• no closed 1D picks yet · {s['verdict']}"] + _o_lines(s.get("o")) + [""]
     L += [f"• Closed picks: {s['n']} · BTC weak on {s['weak_n']} · switched {s['switched_n']}",
           f"• Real (thirds): avg {s['real_avg_r']:+.3f}R, total {s['real_total_r']:+.1f}R",
           f"• Shadow B: avg {s['shadow_avg_r']:+.3f}R, total {s['shadow_total_r']:+.1f}R",
@@ -227,4 +256,16 @@ def lines(s: Optional[Dict]) -> List[str]:
               f"• Kept {r['kept_n']} of {s['n']} (week read on {r['read_n']})"
               + (f" · avg {r['avg_r']:+.3f}R, total {r['total_r']:+.1f}R" if r.get("avg_r") is not None else ""),
               f"• {r.get('verdict')}"]
+    L += _o_lines(s.get("o"))
     return L + [""]
+
+
+def _o_lines(o: Optional[Dict]) -> List[str]:
+    if not o:
+        return []
+    L = ["Shadow test · 1D picks all-out at TP1, any market (from Dec 29)"]
+    if not o.get("n"):
+        return L + [f"• no closed picks yet · {o['verdict']}"]
+    return L + [f"• Closed picks: {o['n']} · TP1 hit on {o['switched_n']}",
+                f"• Real (thirds): avg {o['real_avg_r']:+.3f}R · Shadow O: avg {o['avg_r']:+.3f}R",
+                f"• {o['verdict']}"]
