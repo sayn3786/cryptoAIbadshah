@@ -10764,6 +10764,19 @@ def api_scalp_ml_monitor():
         return jsonify({"status": "unavailable"}), 503, headers
 
 
+@app.get("/api/hl/scalp/chop-monitor")
+def api_scalp_chop_monitor():
+    import scalp_ml_monitor as monitor
+    headers = {"Cache-Control": "private, no-store"}
+    if not monitor.authorized(request, _deploy_env()):
+        return jsonify({"error": "Unauthorized"}), 401, headers
+    try:
+        return jsonify(monitor.chop_snapshot()), 200, headers
+    except Exception as exc:
+        app.logger.warning("CHOP monitor unavailable (%s)", type(exc).__name__)
+        return jsonify({"status": "unavailable"}), 503, headers
+
+
 @app.get("/api/hl/scalp/paired-shadow")
 def api_scalp_paired_shadow():
     guard = _require_hl_admin()
@@ -11562,7 +11575,7 @@ def _enforce_dashboard_auth():
     # the FAIL-CLOSED internal check (not _cron_authorized, which is permissive
     # when CRON_SECRET is unset) so a missing secret can never open the gate.
     # Dedicated report handler always authenticates, even with login disabled.
-    if request.endpoint == "api_scalp_ml_monitor" and request.method == "GET":
+    if request.endpoint in ("api_scalp_ml_monitor", "api_scalp_chop_monitor") and request.method == "GET":
         return None
     if _internal_auth_ok() or _hl_admin_ok():
         return None
