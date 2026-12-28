@@ -192,3 +192,37 @@ def test_workflow_never_prints_report_data():
     for leaky in ("/api/signals/analytics", "/api/paper/account", "/api/signals/cadence",
                   "/api/signals/postmortem-report", 'echo "$BODY"'):
         assert leaky not in raw
+
+
+def test_shadow_reads_1d_picks_from_the_close_picks_version(client, monkeypatch):
+    """Regression (Dec 27 2026): the shadow filtered the 4H version's rows for
+    1D picks, found none, and reported 'no closed 1D picks yet' for weeks."""
+    app, c = client
+    import db, close_publish, signal_publish, shadow_tp1_btc
+    monkeypatch.setattr(db, "db_configured", lambda: True)
+    asked, got = [], {}
+
+    class Store:
+        MAX_PAGE_SIZE = 100
+
+        def list_closed_with_snapshots(self, *, strategy_version=None, **k):
+            asked.append(strategy_version)
+            if strategy_version == close_publish.STRATEGY_VERSION:
+                return [{"timeframe": "1D", "id": "a"}, {"timeframe": "BW", "id": "b"}]
+            return [{"timeframe": "2H", "id": "c"}]
+
+        def list_signals(self, **k):
+            return {"items": []}
+
+        def attach_targets(self, rows):
+            return rows
+
+    monkeypatch.setattr(app, "_signal_store", lambda: Store())
+    monkeypatch.setattr(app, "_fetch_alert_candles", lambda *a, **k: ([], None))
+    monkeypatch.setattr(app, "SCAN_SYMBOLS", ["BTC"])
+    monkeypatch.setattr(shadow_tp1_btc, "summary",
+                        lambda rows, *a, **k: got.setdefault("rows", rows) and {"n": 0, "days": 1,
+                                                                                "verdict": "x"} or {"n": 0, "days": 1, "verdict": "x"})
+    c.post("/api/cron/weekly-report?dry=1", headers=H)
+    assert close_publish.STRATEGY_VERSION in asked and signal_publish.STRATEGY_VERSION in asked
+    assert [r["id"] for r in got["rows"]] == ["a"]
