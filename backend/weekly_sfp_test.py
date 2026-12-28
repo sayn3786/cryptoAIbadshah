@@ -155,13 +155,30 @@ def forward(daily_by_coin: Dict[str, List[Dict]], *, log=print) -> Dict:
                         "r": e["trade"]["r"]} for e in evs], "stats": st, "verdict": verdict}
 
 
+LIST_MAX = 25
+
+
+def shown_events(events: List[Dict], cap: int = LIST_MAX) -> List[Dict]:
+    """Every RESOLVED entry (they make the record), then the newest pending ones
+    up to `cap` in all; oldest first. A plain last-25 cut hid early stops while
+    the summary line still counted them."""
+    idx = [i for i, e in enumerate(events) if e.get("result") != "pending"]
+    room = max(0, cap - len(idx))
+    pend = [i for i, e in enumerate(events) if e.get("result") == "pending"]
+    keep = set(idx) | set(pend[len(pend) - room:] if room else [])
+    return [e for i, e in enumerate(events) if i in keep]
+
+
 def render_forward(res: Dict) -> str:
     st = res["stats"]
     L = ["🪝 Weekly bullish SFP - forward record (rule fixed Nov 23 2026; weeks closing from then on)"]
     if not res["events"]:
         L.append("no bullish weekly SFP yet")
-    for e in res["events"][-25:]:
+    for e in shown_events(res["events"]):
         L.append(f"  {e['date']} {e['symbol']}: {e['result']}" + (f" {e['r']:+.2f}R" if e["r"] is not None else ""))
+    hidden = len(res["events"]) - len(shown_events(res["events"]))
+    if hidden:
+        L.append(f"  (+{hidden} older pending not listed)")
     if st["resolved"]:
         L.append(f"resolved {st['resolved']} · win {st['win_pct']}% · avg {st['avg_r']:+.3f}R")
     L.append(f"verdict: {res['verdict']} (judged at {FWD_N} resolved: win ≥ {WIN_HI:g}% and avg R > 0)")

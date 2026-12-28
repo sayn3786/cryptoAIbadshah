@@ -34,3 +34,19 @@ def test_no_sfp_without_a_sweep():
 def test_walk_stop_first():
     r = t.walk("LONG", 100.0, 10.0, [{"high": 120.0, "low": 80.0}])
     assert r["result"] == "stop"
+
+
+def test_forward_list_keeps_resolved_entries_past_the_cap():
+    import weekly_sfp_test as ws
+    ev = [{"symbol": f"C{i}", "date": f"2026-11-{i + 1:02d}", "result": "pending", "r": None}
+          for i in range(27)]
+    ev[0] = {**ev[0], "result": "stop", "r": -1.01}      # the oldest is resolved
+    res = {"events": ev, "stats": {"resolved": 1, "win_pct": 0.0, "avg_r": -1.01},
+           "verdict": "waiting"}
+    text = ws.render_forward(res)
+    rows = [ln for ln in text.splitlines() if ln.startswith("  2026")]
+    assert len(rows) == 25 and rows[0] == "  2026-11-01 C0: stop -1.01R"
+    assert "C26: pending" in text and "C2: pending" not in text and "C3: pending" in text
+    assert "(+2 older pending not listed)" in text
+    short = ws.render_forward({**res, "events": ev[:5]})
+    assert "not listed" not in short
