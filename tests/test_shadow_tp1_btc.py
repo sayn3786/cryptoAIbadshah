@@ -133,3 +133,28 @@ def test_summary_r_line_and_verdict():
     assert "extreme week" in txt and "Kept 20 of 40" in txt
     s = st.summary(rows, btc, T0 + 10 * D, _daily())
     assert s["r"]["verdict"].startswith("in progress")
+
+
+O0 = st.O_START_MS
+
+
+def test_shadow_o_any_market_from_its_own_start():
+    strong = st.btc_weak_by_close(_btc(60, 110.0))     # BTC strong: B does not switch, O still does
+    s = st.score(_row(gen=O0 + 60_000), strong)
+    assert s["o_in"] and not s["switched"] and abs(s["o_r"] - 0.6) < 1e-9
+    s = st.score(_row(tp1_hit=False, real=-10.0, gen=O0 + 60_000), strong)
+    assert s["o_r"] == s["real_r"] == -1.0
+    assert st.score(_row(gen=O0 - 60_000), strong)["o_in"] is False   # before O's start: B only
+
+
+def test_shadow_o_verdict_waits_then_judges():
+    btc = _btc(60, 110.0)
+    early = [_row(gen=O0 + 60_000) for _ in range(45)]
+    s = st.summary(early, btc, O0 + 10 * D)
+    assert s["o"]["n"] == 45 and s["o"]["verdict"].startswith("in progress: day 10 of 60")
+    s = st.summary(early, btc, O0 + 61 * D)              # +0.6R vs +0.2R a pick: held
+    assert s["o"]["verdict"].startswith("O HELD")
+    flat = [_row(real=6.0, gen=O0 + 60_000) for _ in range(45)]     # thirds already +0.6R
+    assert st.summary(flat, btc, O0 + 61 * D)["o"]["verdict"].startswith("O did not hold")
+    text = "\n".join(st.lines(st.summary(early, btc, O0 + 10 * D)))
+    assert "all-out at TP1, any market (from Dec 29)" in text and "Shadow O: avg +0.600R" in text
