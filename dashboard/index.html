@@ -117,20 +117,6 @@
 <!-- ── OPTIONS EXPIRY BANNER ───────────────────────────────────────────────── -->
 <div id="optionsBanner" class="options-banner hidden"></div>
 
-<!-- ── RECOMMENDED TRADES ──────────────────────────────────────────────────── -->
-<section id="recSection" class="rec-section hidden">
-  <div class="rec-header">
-    <span class="rec-title">🎯 Recommended Trades for Today</span>
-    <span id="recDateLabel" class="rec-date"></span>
-    <span id="recGenerated" class="rec-generated" title="Exact moment this signal was computed"></span>
-    <span id="recValidity" class="rec-validity"></span>
-    <button class="btn-tg" id="tgSendBtn" onclick="sendToTelegram()" title="Send to Telegram channel">
-      <span id="tgBtnIcon">✈️</span> <span id="tgBtnLabel">Send to Telegram</span>
-    </button>
-  </div>
-  <div id="recCards" class="rec-cards"></div>
-</section>
-
 <!-- ── SIGNAL TRACKER ──────────────────────────────────────────────────────── -->
 <!-- How every published signal is actually going: ladder state, distance to the
      next target and stop, and what to do about it. Closed trades stay for a few
@@ -148,16 +134,6 @@
     </button>
   </div>
   <div id="trackerBody" class="tracker-body"></div>
-</section>
-
-<!-- ── HYPERLIQUID CONNECTION (read-only status) ──────────────────────────── -->
-<section id="hlStatusCard" class="rec-section" style="display:none">
-  <div class="rec-header" style="cursor:default">
-    <span class="rec-title">🔌 Hyperliquid · traded</span>
-    <span id="hlStatusMeta" class="rec-generated"></span>
-  </div>
-  <div id="hlStatusBody" style="padding:10px 14px 14px"></div>
-  <div id="hlPositions" class="hlp" style="display:none"></div>
 </section>
 
 <!-- ── LOADING OVERLAY ────────────────────────────────────────────────────── -->
@@ -1084,10 +1060,8 @@
   }
   /* ── Role-based visibility (separation of duties) ──────────────────────────
      Cosmetic layer only — the server also gates these by role. */
-  /* A normal user: hide trades / tracker / Hyperliquid sections. */
-  body[data-role="user"] #recSection,
-  body[data-role="user"] #trackerSection,
-  body[data-role="user"] #hlStatusCard { display:none !important; }
+  /* Only operators can see the signal tracker. */
+  body[data-role="user"] #trackerSection { display:none !important; }
   /* A user_admin manages accounts ONLY — hide everything but the HEADER (which
      carries the toolbar) and the dialogs; and hide the header's ticker too. */
   body[data-role="user_admin"] > *:not(header):not(#cm-users-modal):not(#cm-pw-modal):not(#cm-auth){
