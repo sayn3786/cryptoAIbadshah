@@ -1030,3 +1030,19 @@ def test_cancel_entry_rest_uses_the_record_oid_when_the_lookup_fails():
     io = FakeIO()
     assert h.cancel_entry_rest(_gram(), io) is True and ("cancel", "GRAM", 632888567464) in io.calls
     assert h.cancel_entry_rest(_gram(oid=None), FakeIO()) is False
+
+
+def test_record_and_stats_leave_out_a_trade_cut_back_to_size():
+    book = {"ok": {"coin": "SOL", "state": "closed", "filled_ms": 1, "closed_ms": 2, "pnl_usd": -5.0, "r_mult": -0.5},
+            "gram": {"coin": "GRAM", "state": "closed", "filled_ms": 1, "closed_ms": 3, "pnl_usd": 74.48,
+                     "r_mult": 6.53, "reduced_to_record": {"excess": 660, "outcome": "filled"}},
+            "open": {"coin": "ETH", "state": "open", "filled_ms": 1}}
+    rec = h.record(book)
+    assert rec["closed"] == 1 and rec["pnl_usd"] == -5.0 and rec["avg_r"] == -0.5 and rec["wins"] == 0
+    assert rec["oversized_excluded"] == 1 and rec["traded"] == 3 and rec["open"] == 1
+    assert "1 oversized trade left out (cut back to size)" in h.record_line(rec)
+    st = h.stats(book)
+    assert st["closed"] == 1 and st["oversized_excluded"] == 1 and st["best_usd"] == -5.0
+    assert [c["coin"] for c in st["by_coin"]] == ["SOL"]
+    clean = h.record({"ok": book["ok"]})
+    assert clean["oversized_excluded"] == 0 and "oversized" not in h.record_line(clean)

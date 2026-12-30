@@ -1509,17 +1509,27 @@ def attach_pnl(book: Dict[str, Dict[str, Any]], trades: List[Dict[str, Any]]) ->
     return n
 
 
+def oversized(r: Dict[str, Any]) -> bool:
+    """A trade the book had to CUT back to its recorded size (duplicate entries
+    made the position far bigger than planned - testnet GRAM, Dec 12 2026: 174
+    planned, 1,240 closed). Its P&L measures the excess size, not the strategy,
+    so the record and the stats leave it out (and say how many they left out)."""
+    return bool(r.get("reduced_to_record"))
+
+
 def record(book: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
-    """Only the picks that were actually traded (filled)."""
+    """Only the picks that were actually traded (filled); oversized trades are
+    counted apart (`oversized_excluded`), not in the results."""
     traded = [r for r in book.values() if r.get("filled_ms")]
-    done = [r for r in traded if r.get("pnl_usd") is not None]
+    done = [r for r in traded if r.get("pnl_usd") is not None and not oversized(r)]
     pnl = [float(r["pnl_usd"]) for r in done]
     rs = [float(r["r_mult"]) for r in done if r.get("r_mult") is not None]
     return {"traded": len(traded), "open": sum(1 for r in traded if r.get("state") == "open"),
             "closed": len(done), "wins": sum(1 for x in pnl if x > 0),
             "win_pct": round(100 * sum(1 for x in pnl if x > 0) / len(pnl), 1) if pnl else None,
             "pnl_usd": round(sum(pnl), 2), "avg_r": round(sum(rs) / len(rs), 2) if rs else None,
-            "not_filled": sum(1 for r in book.values() if r.get("state") == "cancelled" and not r.get("filled_ms"))}
+            "not_filled": sum(1 for r in book.values() if r.get("state") == "cancelled" and not r.get("filled_ms")),
+            "oversized_excluded": sum(1 for r in traded if r.get("pnl_usd") is not None and oversized(r))}
 
 
 def record_line(rec: Optional[Dict[str, Any]]) -> str:
@@ -1527,14 +1537,17 @@ def record_line(rec: Optional[Dict[str, Any]]) -> str:
         return ""
     return (f"1D traded record: {rec['closed']} closed · win {rec['win_pct']}% · ${rec['pnl_usd']:+,.2f}"
             + (f" · avg {rec['avg_r']:+.2f}R" if rec.get("avg_r") is not None else "")
-            + f" · {rec['open']} open · {rec['not_filled']} picks never filled (not counted)")
+            + f" · {rec['open']} open · {rec['not_filled']} picks never filled (not counted)"
+            + (f" · {rec['oversized_excluded']} oversized trade{'s' if rec['oversized_excluded'] != 1 else ''}"
+               " left out (cut back to size)" if rec.get("oversized_excluded") else ""))
 
 
 def stats(book: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
     """The dashboard's numbers from the TRADED, closed trades: profit factor,
     average win / loss, best / worst, the equity curve (cumulative P&L by close
     time) and a per-coin table."""
-    done = sorted((r for r in book.values() if r.get("filled_ms") and r.get("pnl_usd") is not None),
+    done = sorted((r for r in book.values() if r.get("filled_ms") and r.get("pnl_usd") is not None
+                   and not oversized(r)),
                   key=lambda r: int(r.get("closed_ms") or r.get("filled_ms") or 0))
     pnl = [float(r["pnl_usd"]) for r in done]
     wins, losses = [x for x in pnl if x > 0], [x for x in pnl if x <= 0]
@@ -1554,6 +1567,8 @@ def stats(book: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
         c["wins"] += x > 0
         c["pnl_usd"] = round(c["pnl_usd"] + x, 2)
     return {"closed": len(done),
+            "oversized_excluded": sum(1 for r in book.values() if r.get("filled_ms")
+                                      and r.get("pnl_usd") is not None and oversized(r)),
             "profit_factor": round(gw / gl, 2) if gl > 0 else None,
             "avg_win_usd": round(gw / len(wins), 2) if wins else None,
             "avg_loss_usd": round(-gl / len(losses), 2) if losses else None,
