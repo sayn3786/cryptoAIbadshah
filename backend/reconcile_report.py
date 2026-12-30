@@ -60,17 +60,54 @@ def render(d: Dict) -> str:
     return "\n".join(L)
 
 
+def closes_after(book: Dict, after_ms: int) -> List[Dict]:
+    """1D trades that FILLED and then closed after `after_ms` (cancelled entries
+    never held anything), oldest first."""
+    rows = (book or {}).get("trades") or []
+    got = [r for r in rows if isinstance(r, dict) and r.get("state") == "closed" and r.get("filled_ms")
+           and int(r.get("closed_ms") or 0) > after_ms]
+    return sorted(got, key=lambda r: int(r.get("closed_ms") or 0))
+
+
+def close_header(closed: List[Dict]) -> str:
+    from datetime import datetime, timezone
+    parts = []
+    for r in closed:
+        t = datetime.fromtimestamp(int(r["closed_ms"]) / 1000, tz=timezone.utc).strftime("%d %b %H:%M UTC")
+        parts.append(f"{r.get('coin')} {r.get('direction') or ''} closed {t} ({r.get('reason') or 'no reason'})")
+    return "🔁 Check after the first close since the Dec 30 fix:\n" + "\n".join(f"  {p}" for p in parts)
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="reconcile_report")
     ap.add_argument("--net", default="mainnet", choices=("mainnet", "testnet"))
     ap.add_argument("--days", type=int, default=30)
     ap.add_argument("--telegram", action="store_true")
+    ap.add_argument("--after-close", type=int, default=None,
+                    help="epoch ms: report only once a filled 1D trade has closed after this")
     args = ap.parse_args(argv)
     app_url, secret = os.getenv("APP_URL", "").rstrip("/"), os.getenv("CRON_SECRET", "")
     if not app_url or not secret:
         print("error: APP_URL and CRON_SECRET are needed", file=sys.stderr)
         return 2
     import requests
+    header = ""
+    if args.after_close is not None:
+        try:
+            br = requests.get(app_url + "/api/hl/1d", params={"net": args.net},
+                              headers={"x-cron-secret": secret}, timeout=60)
+            book = br.json() if br.ok else None
+        except Exception as exc:                         # noqa: BLE001
+            print(f"book read error: {type(exc).__name__}")
+            return 1
+        if not isinstance(book, dict):
+            print(f"book: HTTP {br.status_code}, no data")
+            return 1
+        closed = closes_after(book, args.after_close)
+        print(f"closes since the fix: {len(closed)}")
+        if not closed:
+            return 0                                     # nothing closed yet: no report
+        header = close_header(closed) + "\n\n"
     try:
         r = requests.get(app_url + "/api/hl/1d/reconcile", params={"net": args.net, "days": args.days},
                          headers={"x-cron-secret": secret}, timeout=90)
@@ -81,7 +118,7 @@ def main(argv=None) -> int:
     if not isinstance(d, dict):
         print(f"reconcile: HTTP {code}, no data")
         return 1
-    text = render(d)
+    text = header + render(d)
     if not args.telegram:
         print(text)
         return 0

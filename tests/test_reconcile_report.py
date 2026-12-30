@@ -23,3 +23,16 @@ def test_render_shows_problems_and_live_positions_only():
 def test_main_needs_env(monkeypatch):
     monkeypatch.delenv("APP_URL", raising=False)
     assert rr.main([]) == 2
+
+
+def test_closes_after_counts_only_filled_trades_closed_after_the_fix():
+    book = {"trades": [
+        {"coin": "BLUR", "state": "closed", "filled_ms": 1, "closed_ms": 2_000, "reason": "stop"},
+        {"coin": "GRAM", "state": "closed", "filled_ms": 1, "closed_ms": 500},
+        {"coin": "KAS", "state": "cancelled", "closed_ms": 3_000},
+        {"coin": "XRP", "state": "closed", "filled_ms": None, "closed_ms": 3_000},
+        {"coin": "DOGE", "state": "open", "filled_ms": 1}]}
+    got = rr.closes_after(book, 1_000)
+    assert [r["coin"] for r in got] == ["BLUR"]
+    assert "BLUR" in rr.close_header(got) and "stop" in rr.close_header(got)
+    assert rr.closes_after({}, 0) == []
