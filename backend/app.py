@@ -7873,6 +7873,25 @@ def _hl_1d_pass_run(now_ms, b, book) -> dict:
         return {"ran": False, "error": type(exc).__name__}
 
 
+@app.get("/api/hl/1d/shadows")
+def api_daily_shadows():
+    import auth
+    headers = {"Cache-Control": "private, no-store"}
+    if not auth.is_admin():
+        return jsonify({"error": "Forbidden"}), 403, headers
+    import daily_shadow_view as view
+    try:
+        if request.args.get("study") == "picks":
+            data = view.picks(_signal_store(), _fetch_alert_candles, SCAN_SYMBOLS)
+        else:
+            keys = dict(rsi=_rsi3_key(), signal=_sig1d_key(), reversal=_rev_fwd_key(), liquidation=_liqsh_key(),
+                        premium=_moneysh_key("premium"), stable=_moneysh_key("stable"))
+            data = dict(checkpoint=view.CHECKPOINT, paper=view.paper(keys))
+        return jsonify(data), 200, headers
+    except Exception:
+        return jsonify({"error": "Study unavailable"}), 503, headers
+
+
 @app.get("/api/hl/1d")
 def api_hl_1d():
     """A 1D book: switches, sizing, its trades, record and stats. ?net=testnet

@@ -392,7 +392,9 @@
   }
 
   // ── auth ─────────────────────────────────────────────────────────────────
+  const dailyShadow = window.initDailyShadow?.({ $, el, usd, sc, when });
   function show(which) {
+    if (which !== "app") dailyShadow?.reset();
     $("login").style.display = which === "login" ? "block" : "none";
     $("gate").style.display = which === "gate" ? "block" : "none";
     $("app").style.display = which === "app" ? "block" : "none";
@@ -442,6 +444,7 @@
         show("app");
         if (!res[0].ok) throw new Error((res[0].j && res[0].j.error) || "book HTTP " + res[0].status);
         S.book = res[0].j;
+        dailyShadow?.update(S.role, net, S.book);
         S.live = res[1].ok ? res[1].j : { error: "Hyperliquid read failed (HTTP " + res[1].status + ")" };
         $("warn").style.display = "none";
         $("updated").textContent = "updated " + when(Date.now());
