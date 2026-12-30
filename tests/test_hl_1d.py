@@ -31,8 +31,13 @@ class FakeIO:
     def status(self, sid):
         return self.st.get(sid)
 
-    def order(self, cloid):
-        return self.orders.get(cloid)
+    def order(self, ref):
+        if ref in self.orders:
+            return self.orders[ref]
+        return next((o for o in self.orders.values() if isinstance(o, dict) and o.get("oid") == ref), None)
+
+    def confirm_flat(self, coin):
+        return True
 
     def place(self, coin, is_buy, size, px, sl, tp, cl, lev):
         self.calls.append(("place", coin, is_buy, size, px, sl, tp, lev))
@@ -44,6 +49,10 @@ class FakeIO:
 
     def cancel(self, coin, oid):
         self.calls.append(("cancel", coin, oid))
+        for o in self.orders.values():
+            if o.get("oid") == oid and o.get("coin") == coin:
+                o["status"] = "canceled"
+        return {"status": "ok", "response": {"type": "cancel", "data": {"statuses": ["success"]}}}
 
     def close(self, coin, cloid):
         self.calls.append(("close", coin))
@@ -128,15 +137,16 @@ def test_fill_adds_tp1_and_tp2_for_a_third_each():
 def test_unfilled_after_24h_is_cancelled():
     book = {"s1": {"signal_id": "s1", "coin": "SOL", "direction": "LONG", "state": "pending",
                    "placed_ms": 0, "cloid": "c", "oid": 9}}
-    io = FakeIO(orders={"c": {"status": "open"}}, status={"s1": "PENDING"})
+    io = FakeIO(orders={"c": entry_order("SOL", 9, "open")}, status={"s1": "PENDING"})
     h.step(book, [], io=io, now_ms=24 * H, conf=CONF)
     assert book["s1"]["state"] == "cancelled" and ("cancel", "SOL", 9) in io.calls
 
 
 def test_tracker_close_closes_the_position_at_market():
     book = {"s1": {"signal_id": "s1", "coin": "SOL", "direction": "LONG", "state": "open",
-                   "placed_ms": 0, "filled_ms": 0}}
-    io = FakeIO(positions=[{"coin": "SOL"}], status={"s1": "CLOSED"})
+                   "placed_ms": 0, "filled_ms": 0, "cloid": "s1:open", "oid": 7}}
+    io = FakeIO(positions=[{"coin": "SOL"}], status={"s1": "CLOSED"},
+                orders={"s1:open": entry_order("SOL", 7)})
     h.step(book, [], io=io, now_ms=H, conf=CONF)
     assert book["s1"]["state"] == "closed" and ("close", "SOL") in io.calls
     assert book["s1"]["reason"] == "the published pick was closed - ours was closed at market to match"
@@ -144,10 +154,11 @@ def test_tracker_close_closes_the_position_at_market():
 
 def test_seven_days_closes_and_hl_exit_marks_closed():
     book = {"a": {"signal_id": "a", "coin": "SOL", "direction": "LONG", "state": "open", "placed_ms": 0,
-                  "filled_ms": 0},
+                  "filled_ms": 0, "cloid": "a:open", "oid": 7},
             "b": {"signal_id": "b", "coin": "ETH", "direction": "SHORT", "state": "open", "placed_ms": 0,
-                  "filled_ms": 0}}
-    io = FakeIO(positions=[{"coin": "SOL"}], status={"a": "OPEN", "b": "OPEN"})
+                  "filled_ms": 0, "cloid": "b:open", "oid": 8}}
+    io = FakeIO(positions=[{"coin": "SOL"}], status={"a": "OPEN", "b": "OPEN"},
+                orders={"a:open": entry_order("SOL", 7), "b:open": entry_order("ETH", 8)})
     h.step(book, [], io=io, now_ms=7 * 24 * H, conf=CONF)
     assert book["a"]["reason"] == "held 7 days (the time limit) - closed at market"
     assert book["b"]["reason"] == "closed on Hyperliquid by its stop or a target (which one could not be read)"
@@ -235,7 +246,7 @@ def test_the_reason_says_what_the_published_pick_did():
 
 
 def test_a_cancel_uses_the_tracker_row_when_the_io_has_it():
-    io = FakeIO(mids={"SOL": 100.0}, status={"s1": "SL_HIT"})
+    io = FakeIO(mids={"SOL": 100.0}, status={"s1": "SL_HIT"}, orders={"c": entry_order("SOL", 1, "open")})
     io.detail = lambda sid: {"entry_price": 100.0, "close_price": 100.0, "targets": [{"hit_at": "x"}]}
     book = {"s1": {"signal_id": "s1", "coin": "SOL", "state": "pending", "placed_ms": 0, "cloid": "c", "oid": 1,
                    "direction": "LONG"}}
@@ -273,7 +284,7 @@ def test_tracker_8h_early_exit_is_named():
 def test_unfilled_reason_reads_plainly():
     book = {"s1": {"signal_id": "s1", "coin": "SOL", "direction": "LONG", "state": "pending",
                    "placed_ms": 0, "cloid": "c", "oid": 9}}
-    h.step(book, [], io=FakeIO(orders={"c": {"status": "open"}}, status={"s1": "PENDING"}), now_ms=24 * H, conf=CONF)
+    h.step(book, [], io=FakeIO(orders={"c": entry_order("SOL", 9, "open")}, status={"s1": "PENDING"}), now_ms=24 * H, conf=CONF)
     assert book["s1"]["reason"] == "our limit order did not fill within 24 hours - cancelled"
 
 
@@ -376,7 +387,7 @@ def test_repair_waits_on_a_failed_lookup_and_leaves_live_orders():
     book = _open_rec()
     h.step(book, [], io=io, now_ms=H, conf=CONF)
     assert not [c for c in io.calls if c[0] == "tp"] and not book["s1"].get("tps_ok")
-    io = FakeIO(positions=[{"coin": "SOL"}], orders=_orders(tp1={"known": True, "status": "filled"},
+    io = FakeIO(positions=[{"coin": "SOL"}], orders=_orders(tp1=entry_order("GRAM", 632888567464),
                                                          tp2={"known": True, "status": "open"}))
     h.step(book, [], io=io, now_ms=H, conf=CONF)
     assert not [c for c in io.calls if c[0] == "tp"] and book["s1"]["tps_ok"]
@@ -563,8 +574,9 @@ def test_switch_off_after_tp1_or_small_moves(monkeypatch):
 
 def test_full_switch_closes_the_trade(monkeypatch):
     monkeypatch.setenv("HL_1D_SHOCK_EXIT", "full")
-    io = ShockIO(DROP, positions=[{"coin": "SOL", "size": 2.0}])
-    book = _open_long()
+    io = ShockIO(DROP, positions=[{"coin": "SOL", "size": 2.0}],
+                 orders={"s1:open": entry_order("SOL", 7)})
+    book = _open_long(cloid="s1:open", oid=7)
     h.step(book, [], io=io, now_ms=6 * H, conf=CONF)
     assert ("reduce", "SOL", 2.0) in io.calls and book["s1"]["state"] == "closed"
     assert "fast drop" in book["s1"]["reason"]
@@ -968,6 +980,10 @@ def test_vol_tag_and_shadow_summary():
 
 # ── GRAM, Dec 2026: a partly filled entry kept resting after its trade ended ──
 
+def entry_order(coin, oid, status="filled"):
+    return {"known": True, "status": status, "oid": oid, "coin": coin}
+
+
 def _gram(**kw):
     return {"signal_id": "g", "coin": "GRAM", "direction": "SHORT", "state": "open", "placed_ms": 0,
             "filled_ms": 0, "cloid": "g:open", "oid": 632888567464, "size": 42.0, **kw}
@@ -992,7 +1008,7 @@ class FlatIO(FakeIO):
 def test_time_limit_close_cancels_the_resting_rest_of_the_entry_first():
     book = {"g": _gram()}
     io = FlatIO(positions=[{"coin": "GRAM", "size": 28}], status={"g": "OPEN"},
-                orders={"g:open": {"known": True, "status": "open", "oid": 632888567464}})
+                orders={"g:open": entry_order("GRAM", 632888567464, "open")})
     h.step(book, [], io=io, now_ms=7 * 24 * H, conf=CONF)
     assert io.calls.index(("cancel", "GRAM", 632888567464)) < io.calls.index(("close", "GRAM"))
     assert book["g"]["state"] == "closed" and book["g"]["entry_rest_cancelled"] is True
@@ -1001,7 +1017,7 @@ def test_time_limit_close_cancels_the_resting_rest_of_the_entry_first():
 def test_a_fully_filled_entry_is_not_cancelled():
     book = {"g": _gram()}
     io = FlatIO(positions=[{"coin": "GRAM", "size": 42}], status={"g": "OPEN"},
-                orders={"g:open": {"known": True, "status": "filled", "oid": 632888567464}})
+                orders={"g:open": entry_order("GRAM", 632888567464)})
     h.step(book, [], io=io, now_ms=7 * 24 * H, conf=CONF)
     assert not [c for c in io.calls if c[0] == "cancel"] and book["g"]["state"] == "closed"
 
@@ -1009,15 +1025,15 @@ def test_a_fully_filled_entry_is_not_cancelled():
 def test_stop_or_target_close_also_cancels_the_entry_rest():
     book = {"g": _gram()}
     io = FlatIO(positions=[], status={"g": "OPEN"},
-                orders={"g:open": {"known": True, "status": "open", "oid": 5}})
+                orders={"g:open": entry_order("GRAM", 632888567464, "open")})
     h.step(book, [], io=io, now_ms=H, conf=CONF)
-    assert ("cancel", "GRAM", 5) in io.calls and book["g"]["state"] == "closed"
+    assert ("cancel", "GRAM", 632888567464) in io.calls and book["g"]["state"] == "closed"
 
 
 def test_partial_market_close_keeps_stop_and_record_then_retries_with_a_new_id():
     book = {"g": _gram()}
     io = FlatIO(flat=[False, True], positions=[{"coin": "GRAM", "size": 42}], status={"g": "OPEN"},
-                orders={"g:open": {"known": True, "status": "filled"}})
+                orders={"g:open": entry_order("GRAM", 632888567464)})
     out = h.step(book, [], io=io, now_ms=7 * 24 * H, conf=CONF)
     assert book["g"]["state"] == "open" and ("cancel_exits", "GRAM") not in io.calls
     assert any("left part of the position open" in e["error"] for e in out["errors"])
@@ -1027,6 +1043,92 @@ def test_partial_market_close_keeps_stop_and_record_then_retries_with_a_new_id()
 
 
 def test_cancel_entry_rest_uses_the_record_oid_when_the_lookup_fails():
-    io = FakeIO()
+    io = FakeIO(orders={632888567464: entry_order("GRAM", 632888567464, "open")})
     assert h.cancel_entry_rest(_gram(), io) is True and ("cancel", "GRAM", 632888567464) in io.calls
     assert h.cancel_entry_rest(_gram(oid=None), FakeIO()) is False
+
+
+class RejectedCancelIO(FlatIO):
+    def cancel(self, coin, oid):
+        self.calls.append(("cancel", coin, oid))
+        return {"status": "ok", "response": {"type": "cancel", "data": {"statuses": [{"error": "rejected"}]}}}
+
+
+def test_rejected_cancel_even_with_flat_position_does_not_retire_or_cancel_protection():
+    book = {"g": _gram(entry_rest_cancelled=True)}
+    io = RejectedCancelIO(positions=[], orders={"g:open": entry_order("GRAM", 632888567464, "open")})
+    out = h.step(book, [], io=io, now_ms=H, conf=CONF)
+    assert not out["closed"] and book["g"]["state"] == "open"
+    assert book["g"]["entry_cleanup_pending"] and not book["g"].get("entry_rest_cancelled")
+    assert ("cancel_exits", "GRAM") not in io.calls and out["errors"]
+    # A later verified cancellation permits the normal retirement.
+    io2 = FlatIO(positions=[], orders={"g:open": entry_order("GRAM", 632888567464, "open")})
+    h.step(book, [], io=io2, now_ms=H + 60_000, conf=CONF)
+    assert book["g"]["state"] == "closed" and not book["g"].get("entry_cleanup_pending")
+
+
+def test_time_close_remains_reduce_only_intent_but_keeps_active_record_on_cancel_rejection():
+    book = {"g": _gram()}
+    io = RejectedCancelIO(positions=[{"coin": "GRAM", "size": 28}],
+                          orders={"g:open": entry_order("GRAM", 632888567464, "open")})
+    out = h.step(book, [], io=io, now_ms=7 * 24 * H, conf=CONF)
+    assert ("close", "GRAM") in io.calls and ("cancel_exits", "GRAM") not in io.calls
+    assert book["g"]["close_tries"] == 1 and book["g"]["entry_cleanup_pending"]
+    assert book["g"]["state"] == "open" and not out["closed"]
+
+
+def test_pending_expiry_does_not_retire_when_entry_cancel_rejected():
+    book = {"g": {**_gram(), "state": "pending"}}
+    io = RejectedCancelIO(positions=[], orders={"g:open": entry_order("GRAM", 632888567464, "open")})
+    out = h.step(book, [], io=io, now_ms=24 * H, conf=CONF)
+    assert book["g"]["state"] == "pending" and not out["closed"] and out["errors"]
+
+
+def test_cancel_ack_without_terminal_confirmation_is_not_success():
+    class AckOnly(FakeIO):
+        def cancel(self, coin, oid):
+            return {"status": "ok", "response": {"type": "cancel", "data": {"statuses": ["success"]}}}
+    r = _gram()
+    io = AckOnly(orders={"g:open": entry_order("GRAM", 632888567464, "open")})
+    assert not h.cancel_entry_rest(r, io) and not r.get("entry_rest_cancelled")
+    # Even an unknownOid is not affirmative proof for a previously known order.
+    io.orders["g:open"] = {"known": False}
+    assert not h.cancel_entry_rest(r, io)
+
+
+def test_cancel_lookup_wrong_identity_does_not_cancel_unrelated_order():
+    r = _gram()
+    io = FakeIO(orders={"g:open": entry_order("OTHER", 632888567464, "open")})
+    assert not h.cancel_entry_rest(r, io) and not io.calls
+    io = FakeIO(orders={"g:open": entry_order("GRAM", 1, "open")})
+    assert not h.cancel_entry_rest(r, io) and not io.calls
+
+
+def test_cancel_races_fill_requires_fresh_flat_read(monkeypatch):
+    # First position read says flat but entry fills before cancellation.
+    monkeypatch.setenv("HL_1D_SAFETY_GUARD", "1")
+    class FilledDuringCancel(FlatIO):
+        def cancel(self, coin, oid):
+            self.calls.append(("cancel", coin, oid))
+            self.orders["g:open"]["status"] = "filled"
+            return {"status": "ok", "response": {"type": "cancel", "data": {"statuses": [{"error": "already filled"}]}}}
+    book = {"g": _gram()}
+    io = FilledDuringCancel(flat=(True, False), positions=[],
+                            orders={"g:open": entry_order("GRAM", 632888567464, "open")})
+    out = h.step(book, [], io=io, now_ms=H, conf=CONF)
+    assert book["g"]["state"] == "open" and not book["g"].get("entry_rest_cancelled")
+    assert ("cancel_exits", "GRAM") not in io.calls and not out["closed"]
+    assert io.calls.count(("confirm_flat", "GRAM")) == 2
+
+
+def test_full_shock_exit_does_not_retire_when_entry_cancel_rejected(monkeypatch):
+    monkeypatch.setenv("HL_1D_SHOCK_EXIT", "full")
+    class ShockRejected(ShockIO):
+        def cancel(self, coin, oid):
+            return {"status": "ok", "response": {"type": "cancel", "data": {"statuses": [{"error": "rejected"}]}}}
+    io = ShockRejected(DROP, positions=[{"coin": "SOL", "size": 2.0}],
+                       orders={"s1:open": entry_order("SOL", 7, "open")})
+    book = _open_long(cloid="s1:open", oid=7)
+    out = h.step(book, [], io=io, now_ms=6 * H + 5, conf=CONF)
+    assert ("reduce", "SOL", 2.0) in io.calls and ("cancel_exits", "SOL") not in io.calls
+    assert book["s1"]["state"] == "open" and book["s1"]["entry_cleanup_pending"] and not out["closed"]

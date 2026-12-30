@@ -187,24 +187,63 @@ def reconcile(net: str, book: Dict[str, Dict[str, Any]], state: Any, orders: Any
         if isinstance(o, dict) and o.get("coin"):
             ords[str(o["coin"])].append(o)
     cl_by_oid = _cloid_by_oid(hist)
+    # Flat does not mean safe: an original, non-reduce-only entry can still
+    # rest after its trade record is retired. Match exact identifiers, never
+    # infer ownership just because an unrelated order is on the same coin.
+    retired_entries: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+    retired_records: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+    for r in (book or {}).values():
+        if not isinstance(r, dict) or r.get("state") not in ("closed", "cancelled"):
+            continue
+        coin = str(r.get("coin") or "")
+        if not coin:
+            continue
+        for order_coin, lst in ords.items():
+            if order_coin.upper() != coin.upper():
+                continue
+            for o in lst:
+                if o.get("reduceOnly") is not False or o.get("isTrigger") is not False:
+                    continue
+                oid = o.get("oid")
+                cloid = o.get("cloid") or cl_by_oid.get(oid)
+                same_oid = oid is not None and r.get("oid") is not None and str(oid) == str(r["oid"])
+                same_cloid = bool(cloid and r.get("cloid") and str(cloid).lower() == str(r["cloid"]).lower())
+                if not (same_oid or same_cloid):
+                    continue
+                retired_entries[order_coin].append({"oid": oid, "cloid": cloid, "size": _num(o.get("sz")),
+                                                    "signal_id": r.get("signal_id"), "state": r.get("state")})
+                if r not in retired_records[order_coin]:
+                    retired_records[order_coin].append(r)
     rows = []
-    for coin in sorted(set(pos) | {c for c in recs if c}):
+    for coin in sorted(set(pos) | {c for c in recs if c} | set(retired_entries)):
         rs = recs.get(coin, [])
         p = pos.get(coin)
         mark = _num((mids or {}).get(coin)) if mids else None
         open_rs = [r for r in rs if r.get("state") == "open" or (p and r.get("state") == "pending")]
         recorded = round(sum(_num(r.get("size")) or 0 for r in open_rs), 10)
-        direction = (rs[0].get("direction") if rs else None) or (p and ("LONG" if p["side"] == "long" else "SHORT"))
+        direction = ((rs[0].get("direction") if rs else None)
+                     or (p and ("LONG" if p["side"] == "long" else "SHORT"))
+                     or (retired_records[coin][0].get("direction") if retired_records.get(coin) else None))
         side = p["side"] if p else ("long" if direction == "LONG" else "short")
         row: Dict[str, Any] = {"network": net, "coin": coin, "direction": direction,
                                "records": [{"signal_id": r.get("signal_id"), "state": r.get("state"),
                                             "size": r.get("size"), "oid": r.get("oid"), "cloid": r.get("cloid"),
                                             "placed_ms": r.get("placed_ms"), "filled_ms": r.get("filled_ms")}
-                                           for r in rs],
+                                           for r in rs + retired_records.get(coin, [])],
                                "recorded_size": recorded if rs else None,
                                "actual_size": p["size"] if p else (None if not ok_state else 0.0),
                                "issues": []}
         levels = []
+        if retired_entries.get(coin):
+            row["retired_entry_orders"] = retired_entries[coin]
+            for entry in retired_entries[coin]:
+                row["issues"].append(f"resting entry oid {entry['oid']} on {entry['state']} 1D record "
+                                     f"{entry['signal_id']} - original entry still live")
+            levels.append("HIGH")
+        # An active record with a failed cleanup is also not fully reconciled.
+        if any(r.get("entry_cleanup_pending") for r in rs):
+            row["issues"].append("original entry cleanup has not been confirmed")
+            levels.append("HIGH")
         # fills since the earliest record was placed: what the exchange actually did
         if fills is not None and rs:
             since = min(int(r.get("placed_ms") or 0) for r in rs) - 60_000

@@ -12,7 +12,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 import hl_1d as h                                                    # noqa: E402
 import hl_manage                                                     # noqa: E402
 import hl_reconcile as rc                                            # noqa: E402
-from test_hl_1d import CONF, FakeIO, pick                            # noqa: E402
+from test_hl_1d import CONF, FakeIO, pick, entry_order                            # noqa: E402
 
 H = 3_600_000
 T0 = 1_765_000_000_000                                               # Dec 2025-ish, any fixed ms
@@ -265,7 +265,8 @@ def test_missing_position_not_confirmed_flat_keeps_the_trade_and_its_stop(guard)
     io = GIO(positions=[], flat=False, mids={"SOL": 100.0})
     h.step(book, [], io=io, now_ms=T0 + H, conf=CONF)
     assert book["s1"]["state"] == "open" and ("cancel_exits", "SOL") not in io.calls
-    io = GIO(positions=[], flat=True, mids={"SOL": 100.0})                    # really flat: closes as before
+    io = GIO(positions=[], flat=True, mids={"SOL": 100.0},
+             orders={"0xabc": entry_order("SOL", 1)})                       # verified flat and terminal entry
     h.step(book, [], io=io, now_ms=T0 + H, conf=CONF)
     assert book["s1"]["state"] == "closed" and ("cancel_exits", "SOL") in io.calls
 
@@ -339,7 +340,8 @@ def test_gate_blocks_new_entries_but_still_manages_open_trades(guard):
             "s9": {**rec("BNB", 0.064, sid="s9", dec=3), "placed_ms": old, "filled_ms": old}}
     io = GIO(positions=[{"coin": "ADA", "side": "short", "size": 376, "entry_px": 1},
                         {"coin": "BNB", "side": "short", "size": 0.064, "entry_px": 900}],
-             mids={"SOL": 100.5, "ADA": 0.9, "BNB": 880})
+             mids={"SOL": 100.5, "ADA": 0.9, "BNB": 880},
+             orders={"0xabc": entry_order("BNB", 1)})
     out = h.step(book, [pick()], io=io, now_ms=T0, conf=CONF)
     assert out["gate"]["result"] == "BLOCK" and out["skipped"]["SOL"] == "SAFETY_GATE_BLOCK" and places(io) == 0
     assert ("close", "BNB") in io.calls and book["s9"]["state"] == "closed"  # the 7-day close still ran
@@ -688,3 +690,32 @@ def test_bad_cached_score_preserves_existing_unconfirmed_position_and_stop(guard
     io = MainIO(positions=[], flat=False, mids={"SOL": 100.0})
     h.step(book, [pick(strength=float("nan"))], io=io, now_ms=T0 + H, conf=CONF)
     assert book["s1"]["state"] == "open" and not io.calls
+
+
+@pytest.mark.parametrize("match", ["oid", "cloid", "history"])
+@pytest.mark.parametrize("retired", ["closed", "cancelled"])
+def test_resting_original_entry_is_visible_even_on_flat_retired_record(match, retired):
+    original = rec("GRAM", 42, state_=retired, oid=7, cloid="0xold")
+    order = {"coin": "GRAM", "oid": 7 if match == "oid" else 8, "sz": "14",
+             "reduceOnly": False, "isTrigger": False}
+    history = [hist(8, "0xold")] if match == "history" else []
+    if match == "cloid":
+        order["cloid"] = "0xold"
+    report = rc.reconcile("mainnet", {"s1": original}, state(), [order], [], {}, history)
+    assert report["severity"] == "HIGH"
+    r = row(report, "GRAM")
+    assert r["actual_size"] == 0 and r["retired_entry_orders"][0]["size"] == 14
+    assert r["records"][0]["state"] == retired and "original entry still live" in r["issues"][0]
+    import reconcile_report
+    assert "original entry still live" in reconcile_report.render(report)
+
+
+def test_no_inference_from_same_coin_manual_order_or_reduce_only():
+    original = rec("GRAM", 42, state_="closed", oid=7, cloid="0xold")
+    unrelated = {"coin": "GRAM", "oid": 9, "sz": "14", "reduceOnly": False, "isTrigger": False}
+    assert rc.reconcile("mainnet", {"s1": original}, state(), [unrelated], [], {})["severity"] == "OK"
+    # Same ID on a different coin, or a reduce-only/trigger order, isn't the original resting entry.
+    for o in (dict(unrelated, coin="OTHER", oid=7), dict(unrelated, oid=7, reduceOnly=True),
+              dict(unrelated, oid=7, isTrigger=True)):
+        r = rc.reconcile("mainnet", {"s1": original}, state(), [unrelated, o], [], {})
+        assert all(not x.get("retired_entry_orders") for x in r["rows"])

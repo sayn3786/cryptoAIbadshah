@@ -8660,9 +8660,18 @@ def api_hl_1d_close():
                 return jsonify({"ok": False, "error": f"no open {coin} position"}), 404
             io = _h1.real_io(status_fn=lambda sid: None, net=net)
             book = _kv_book(b["kv"])
-            mine = [r for r in book.values() if r.get("coin") == coin and r.get("state") in ("open", "pending")]
-            for r in mine:                     # the unfilled part of an entry must not fill afterwards
-                _h1.cancel_entry_rest(r, io)
+            mine = [r for r in book.values() if _h1._ckey(r.get("coin")) == coin
+                    and r.get("state") in ("open", "pending")]
+            # Evaluate every record, not a short-circuiting generator.
+            entries_gone = all([_h1.cancel_entry_rest(r, io) for r in mine])
+            if not entries_gone:
+                # Persist the unresolved entry before the market close so a
+                # partial close or failed response still leaves a retryable record.
+                import kv as _kv
+                try:
+                    _kv.set_value(b["kv"], json.dumps(_h1.trim(book)), ttl_seconds=HL1D_TTL)
+                except Exception:
+                    app.logger.warning("could not save pending 1d entry cleanup")
             ok, detail = _he.order_accepted(_he.send_market_close(
                 coin, _hx.client_order_id(f"1dclose:{coin}", "close", str(now_ms)), net))
             if not ok:
@@ -8671,6 +8680,11 @@ def api_hl_1d_close():
                 # immediate-or-cancel on a thin book: part is still open - its stop stays
                 return jsonify({"ok": False, "error": "the market close filled only part of the position - "
                                                       "its stop is kept; try again"}), 409
+            if not entries_gone:
+                # A flat position is not a completed cleanup while its entry
+                # is still live or unknown. Preserve the active book/stop.
+                return jsonify({"ok": False, "error": "position flat but entry cancellation not confirmed - "
+                                                      "record and protection retained"}), 409
             io.cancel_exits(coin)
             for r in mine:
                 r.update(state="closed", closed_ms=now_ms, reason="closed from the dashboard")

@@ -829,3 +829,28 @@ def test_vol_bands_today_once_a_day_skips_demo_and_never_raises(monkeypatch):
     assert app._vol_bands_today(picks, now) == {}                          # never tags from demo candles
     monkeypatch.setattr(kv, "get_value", lambda k: (_ for _ in ()).throw(RuntimeError("down")))
     assert app._vol_bands_today(picks, now) == {}
+
+
+def test_dashboard_flat_close_does_not_retire_on_unconfirmed_entry(client, env):
+    import hl_account as ha
+    import hl_exchange as he
+    from test_hl_1d import RejectedCancelIO, entry_order
+    app, c, store = client
+    _main_on(env)
+    book_key = app._hl_1d_key("mainnet")
+    store[book_key] = json.dumps({"g": {"signal_id": "g", "coin": "GRAM", "state": "open",
+                                          "direction": "SHORT", "cloid": "g:open", "oid": 7}})
+    io = RejectedCancelIO(positions=[{"coin": "GRAM", "size": 28}],
+                          orders={"g:open": entry_order("GRAM", 7, "open")})
+    env.setattr(ha, "account_state", lambda **kw: {"open_positions": [{"coin": "GRAM"}]})
+    env.setattr(h, "real_io", lambda **kw: io)
+    calls = []
+    def fake_close(*args):
+        calls.append(args)
+        return {"status": "ok", "response": {"data": {"statuses": ["success"]}}}
+    env.setattr(he, "send_market_close", fake_close)
+    resp = c.post("/api/hl/1d/close", json={"net": "mainnet", "coin": "GRAM"}, headers=HDR)
+    assert resp.status_code == 409 and "cancellation not confirmed" in resp.get_json()["error"]
+    saved = json.loads(store[book_key])["g"]
+    assert saved["state"] == "open" and saved["entry_cleanup_pending"]
+    assert len(calls) == 1 and ("cancel_exits", "GRAM") not in io.calls
