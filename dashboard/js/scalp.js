@@ -77,6 +77,7 @@
       .then(function (j) {
         if (!j) return;
         S.data = j;
+        document.dispatchEvent(new Event("scalp-book-ready"));
         $("updated").textContent = "updated " + hhmm(Date.now());
         render();
       })
@@ -719,6 +720,9 @@
       .catch(function () {});
   }
 
+  if (window.initScalpShadow) {
+    window.initScalpShadow({ $, el, add, usd, dayTime, signCls });
+  }
   load();
   loadRuntime();
   S.timer = setInterval(load, REFRESH_MS);
