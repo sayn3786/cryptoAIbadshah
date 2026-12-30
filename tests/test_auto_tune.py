@@ -11,7 +11,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 
 import auto_tune as at                                               # noqa: E402
 import hl_1d as h                                                    # noqa: E402
-from test_hl_1d import CONF, FakeIO, pick                            # noqa: E402
+from test_hl_1d import CONF, FakeIO, pick, entry_order                            # noqa: E402
 
 D, H = at.DAY_MS, at.HOUR_MS
 T0 = 20_000 * D                                                      # a daily close
@@ -198,8 +198,10 @@ def test_step_uses_tuned_hold_and_reentry_gap():
     conf = at.apply_to_conf(CONF, st, "testnet")
     book = {"s0": {"signal_id": "s0", "symbol": "SOL", "coin": "SOL", "direction": "LONG", "state": "open",
                    "placed_ms": T0 - 5 * D - H, "filled_ms": T0 - 5 * D - H, "size": 2.0, "sz_decimals": 2,
-                   "tps": [105, 110, 115], "entry": 100.0, "sl": 90.0, "tps_ok": True, "tp_tries": {}}}
-    io = FakeIO(positions=[{"coin": "SOL", "side": "long", "size": 2.0, "entry_px": 100}], mids={"SOL": 100.5})
+                   "tps": [105, 110, 115], "entry": 100.0, "sl": 90.0, "tps_ok": True, "tp_tries": {},
+                   "cloid": "s0:open", "oid": 7}}
+    io = FakeIO(positions=[{"coin": "SOL", "side": "long", "size": 2.0, "entry_px": 100}], mids={"SOL": 100.5},
+                orders={"s0:open": entry_order("SOL", 7)})
     h.step(book, [], io=io, now_ms=T0, conf=conf)
     assert book["s0"]["state"] == "closed" and "held 5 days" in book["s0"]["reason"]
     prev = {"old": {"coin": "SOL", "direction": "LONG", "state": "closed", "closed_ms": T0 - 30 * H, "filled_ms": 1,
