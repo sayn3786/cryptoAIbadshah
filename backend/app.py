@@ -10107,7 +10107,7 @@ def _scalp_gate(setup, *, memory, batch, mids, table, now_ms, heat=None) -> tupl
     return why, {"live": live, "quality": q}, risk
 
 
-def _scalp_hl(setups, now_ms, reads=None, *, observation_pilot=None) -> dict:
+def _scalp_hl(setups, now_ms, reads=None, *, observation_pilot=None, btc_bars=None) -> dict:
     """Manage the running scalps (cancel stale entries, promote fills, time out,
     settle and remember how each ended), then take NEW entries from the RANKED
     setups within the book's limits (scalp_guard): per candle, per direction,
@@ -10409,6 +10409,12 @@ def _scalp_hl(setups, now_ms, reads=None, *, observation_pilot=None) -> dict:
             scalp_paired_shadow.observe(env, acct, setups, decisions, recs, now_ms)
         except Exception as exc:
             app.logger.warning("Scalp paired shadow skipped (%s)", type(exc).__name__)
+        if os.getenv("SCALP_BTC_FAST_SHADOW") == "1":
+            try:
+                import scalp_btc_fast_shadow
+                scalp_btc_fast_shadow.observe(env, acct, setups, decisions, recs, now_ms, btc_bars)
+            except Exception as exc:
+                app.logger.warning("Scalp BTC fast shadow skipped (%s)", type(exc).__name__)
     return out
 
 
@@ -10555,6 +10561,8 @@ def _scalp_run(now_ms=None, *, fetch_fn=None, read_fn=None, observation_pilot=No
         _scalp_private(_sl.message(new, auto=_sl.auto_enabled()))
     pilot_kwargs = ({"observation_pilot": observation_pilot}
                     if observation_pilot is not None else {})
+    if os.getenv("SCALP_BTC_FAST_SHADOW") == "1":
+        pilot_kwargs["btc_bars"] = signal_bars.get("BTC")
     hl = _scalp_hl(new, now_ms, reads=reads, **pilot_kwargs)
     if observation_pilot is not None:
         try:
@@ -10781,6 +10789,18 @@ def api_scalp_chop_monitor():
     except Exception as exc:
         app.logger.warning("CHOP monitor unavailable (%s)", type(exc).__name__)
         return jsonify({"status": "unavailable"}), 503, headers
+
+
+@app.get("/api/hl/scalp/btc-fast-shadow")
+def api_scalp_btc_fast_shadow():
+    guard = _require_hl_admin()
+    if guard:
+        return guard
+    try:
+        import scalp_btc_fast_shadow
+        return jsonify(scalp_btc_fast_shadow.report(_deploy_env())), 200, {"Cache-Control": "no-store"}
+    except Exception:
+        return jsonify({"status": "unavailable"}), 503, {"Cache-Control": "no-store"}
 
 
 @app.get("/api/hl/scalp/paired-shadow")
