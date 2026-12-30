@@ -113,6 +113,20 @@
       border: 1px solid var(--border); border-radius: 8px; font: 500 .88rem var(--mono); min-width: 0; }
     #toast { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); background: var(--card2);
              border: 1px solid var(--border); padding: 9px 14px; border-radius: 10px; display: none; max-width: 90vw; }
+    #dailyShadow { margin-top:14px; scroll-margin-top:14px; }
+    #dailyShadow h3 { font-size:1rem; margin:0; }
+    #dailyShadow p { margin:6px 0; }
+    .ds-line { display:flex; flex-wrap:wrap; gap:8px; align-items:center; justify-content:space-between; }
+    .ds-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,310px),1fr)); gap:10px; margin:12px 0; }
+    .ds-tile { border:1px solid var(--border); background:var(--bg2); border-radius:10px; padding:14px; min-width:0; }
+    .ds-tile strong { font:600 1.35rem var(--mono); }
+    .ds-tile progress { width:100%; height:7px; accent-color:var(--line); display:block; margin:4px 0 8px; }
+    #dailyShadow summary { cursor:pointer; color:var(--line); padding:10px 0; }
+    #dailyShadow details { border-top:1px solid var(--border); margin-top:10px; }
+    #dailyShadow .tbl-wrap { margin:6px 0; }
+    #dailyShadow td:not(:first-child), #dailyShadow th:not(:first-child) { text-align:right; }
+    #dailyShadow .ds-status { color:var(--line); font-size:.82rem; }
+    #dailyShadow input { max-width:100%; }
   </style>
 </head>
 <body>
@@ -148,6 +162,7 @@
       <span class="pill" id="status"><span class="dot"></span><span>…</span></span>
       <span class="spacer"></span>
       <span class="muted small" id="updated"></span>
+      <a class="small" href="#dailyShadow">1D shadows</a>
       <button class="btn sm" id="listen" type="button" title="Hear the latest close and your live book">🔊 Listen</button>
       <a class="small" href="/dashboard/">← Dashboard</a>
       <button class="btn sm" id="logout" type="button">Sign out</button>
@@ -253,6 +268,30 @@
       <button type="button" class="pill cf-more" id="cfMore" style="display:none"></button>
     </div>
 
+    <section class="card" id="dailyShadow" aria-labelledby="dsTitle">
+      <div class="ds-line">
+        <h2 id="dsTitle">1D Shadow Dashboard · read only</h2>
+        <button type="button" class="btn sm" id="dsRefresh">Refresh studies</button>
+      </div>
+      <p class="muted small" role="status" id="dsTime">Waiting for book access…</p>
+      <div class="ds-grid" id="dsBooks"></div>
+      <h3>Market conditions · closed trades</h3>
+      <p class="muted small">Each cell shows sample size, win rate and average return in units of initial risk (R). The minimum applies to both the highlighted group and the rest.</p>
+      <div id="dsConditions"></div>
+      <details><summary>Strength breakdown · latest 120 book records</summary><div id="dsStrength"></div></details>
+      <details open><summary>Paper studies · shared across networks</summary><div id="dsPaper"></div></details>
+      <details open><summary>Published picks · TP1 exits and momentum filters</summary>
+        <p class="muted small">Computed on demand from closed 1D picks and daily candles. Runs separately from the trading books.</p>
+        <button type="button" class="btn sm" id="dsPicksLoad">Load four pick studies</button>
+        <div id="dsPicks" role="status"></div>
+      </details>
+      <details><summary>Offline ML checkpoint</summary>
+        <p class="muted small">The included snapshot changes with releases. Choose a newer 1D checkpoint.json to view it locally for this session. No file is uploaded.</p>
+        <input type="file" id="dsFile" accept=".json" aria-label="Open offline 1D checkpoint">
+        <p id="dsFileStatus" class="small muted" role="status"></p>
+      </details>
+    </section>
+
     <div class="grid g-2">
       <div class="card">
         <h2>By coin</h2>
@@ -269,11 +308,11 @@
       <div class="tbl-wrap" id="unfilledTbl"></div>
     </div>
 
-    <p class="muted small" style="margin:16px 2px">Every number here is read from the app and from Hyperliquid;
-      nothing on this page is estimated. Refreshes every 30 seconds.</p>
+    <p class="muted small" style="margin:16px 2px">Trading book refreshes every 30 seconds. Shadow results are research comparisons only.</p>
   </div>
 </div>
 <div id="toast"></div>
-<script src="/dashboard/js/mainnet.js?v=26"></script>
+<script src="/dashboard/js/daily-shadow.js?v=1"></script>
+<script src="/dashboard/js/mainnet.js?v=27"></script>
 </body>
 </html>

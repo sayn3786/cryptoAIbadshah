@@ -1132,3 +1132,19 @@ def test_full_shock_exit_does_not_retire_when_entry_cancel_rejected(monkeypatch)
     out = h.step(book, [], io=io, now_ms=6 * H + 5, conf=CONF)
     assert ("reduce", "SOL", 2.0) in io.calls and ("cancel_exits", "SOL") not in io.calls
     assert book["s1"]["state"] == "open" and book["s1"]["entry_cleanup_pending"] and not out["closed"]
+
+
+def test_record_and_stats_leave_out_a_trade_cut_back_to_size():
+    book = {"ok": {"coin": "SOL", "state": "closed", "filled_ms": 1, "closed_ms": 2, "pnl_usd": -5.0, "r_mult": -0.5},
+            "gram": {"coin": "GRAM", "state": "closed", "filled_ms": 1, "closed_ms": 3, "pnl_usd": 74.48,
+                     "r_mult": 6.53, "reduced_to_record": {"excess": 660, "outcome": "filled"}},
+            "open": {"coin": "ETH", "state": "open", "filled_ms": 1}}
+    rec = h.record(book)
+    assert rec["closed"] == 1 and rec["pnl_usd"] == -5.0 and rec["avg_r"] == -0.5 and rec["wins"] == 0
+    assert rec["oversized_excluded"] == 1 and rec["traded"] == 3 and rec["open"] == 1
+    assert "1 oversized trade left out (cut back to size)" in h.record_line(rec)
+    st = h.stats(book)
+    assert st["closed"] == 1 and st["oversized_excluded"] == 1 and st["best_usd"] == -5.0
+    assert [c["coin"] for c in st["by_coin"]] == ["SOL"]
+    clean = h.record({"ok": book["ok"]})
+    assert clean["oversized_excluded"] == 0 and "oversized" not in h.record_line(clean)
