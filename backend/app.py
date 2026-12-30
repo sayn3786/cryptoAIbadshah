@@ -8659,15 +8659,21 @@ def api_hl_1d_close():
             if coin not in pos:
                 return jsonify({"ok": False, "error": f"no open {coin} position"}), 404
             io = _h1.real_io(status_fn=lambda sid: None, net=net)
+            book = _kv_book(b["kv"])
+            mine = [r for r in book.values() if r.get("coin") == coin and r.get("state") in ("open", "pending")]
+            for r in mine:                     # the unfilled part of an entry must not fill afterwards
+                _h1.cancel_entry_rest(r, io)
             ok, detail = _he.order_accepted(_he.send_market_close(
                 coin, _hx.client_order_id(f"1dclose:{coin}", "close", str(now_ms)), net))
             if not ok:
                 return jsonify({"ok": False, "error": str(detail)[:160]}), 502
+            if not io.confirm_flat(coin):
+                # immediate-or-cancel on a thin book: part is still open - its stop stays
+                return jsonify({"ok": False, "error": "the market close filled only part of the position - "
+                                                      "its stop is kept; try again"}), 409
             io.cancel_exits(coin)
-            book = _kv_book(b["kv"])
-            for r in book.values():
-                if r.get("coin") == coin and r.get("state") in ("open", "pending"):
-                    r.update(state="closed", closed_ms=now_ms, reason="closed from the dashboard")
+            for r in mine:
+                r.update(state="closed", closed_ms=now_ms, reason="closed from the dashboard")
             import kv as _kv
             _kv.set_value(b["kv"], json.dumps(_h1.trim(book)), ttl_seconds=HL1D_TTL)
     except Exception as exc:

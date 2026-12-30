@@ -964,3 +964,69 @@ def test_vol_tag_and_shadow_summary():
     assert s["bands"]["COMPRESSION"]["n"] == 60 and s["ready"] and s["verdict"] == "AGREES"
     assert s["rest_avg_r"] == 0.05
     assert not h.vol_shadow({})["ready"]
+
+
+# ── GRAM, Dec 2026: a partly filled entry kept resting after its trade ended ──
+
+def _gram(**kw):
+    return {"signal_id": "g", "coin": "GRAM", "direction": "SHORT", "state": "open", "placed_ms": 0,
+            "filled_ms": 0, "cloid": "g:open", "oid": 632888567464, "size": 42.0, **kw}
+
+
+class FlatIO(FakeIO):
+    """confirm_flat answers from a queue (True = flat after the close)."""
+    def __init__(self, flat=(True,), **kw):
+        super().__init__(**kw)
+        self.flat = list(flat)
+        self.closes = []
+
+    def close(self, coin, cloid):
+        self.closes.append(cloid)
+        return super().close(coin, cloid)
+
+    def confirm_flat(self, coin):
+        self.calls.append(("confirm_flat", coin))
+        return self.flat.pop(0) if self.flat else True
+
+
+def test_time_limit_close_cancels_the_resting_rest_of_the_entry_first():
+    book = {"g": _gram()}
+    io = FlatIO(positions=[{"coin": "GRAM", "size": 28}], status={"g": "OPEN"},
+                orders={"g:open": {"known": True, "status": "open", "oid": 632888567464}})
+    h.step(book, [], io=io, now_ms=7 * 24 * H, conf=CONF)
+    assert io.calls.index(("cancel", "GRAM", 632888567464)) < io.calls.index(("close", "GRAM"))
+    assert book["g"]["state"] == "closed" and book["g"]["entry_rest_cancelled"] is True
+
+
+def test_a_fully_filled_entry_is_not_cancelled():
+    book = {"g": _gram()}
+    io = FlatIO(positions=[{"coin": "GRAM", "size": 42}], status={"g": "OPEN"},
+                orders={"g:open": {"known": True, "status": "filled", "oid": 632888567464}})
+    h.step(book, [], io=io, now_ms=7 * 24 * H, conf=CONF)
+    assert not [c for c in io.calls if c[0] == "cancel"] and book["g"]["state"] == "closed"
+
+
+def test_stop_or_target_close_also_cancels_the_entry_rest():
+    book = {"g": _gram()}
+    io = FlatIO(positions=[], status={"g": "OPEN"},
+                orders={"g:open": {"known": True, "status": "open", "oid": 5}})
+    h.step(book, [], io=io, now_ms=H, conf=CONF)
+    assert ("cancel", "GRAM", 5) in io.calls and book["g"]["state"] == "closed"
+
+
+def test_partial_market_close_keeps_stop_and_record_then_retries_with_a_new_id():
+    book = {"g": _gram()}
+    io = FlatIO(flat=[False, True], positions=[{"coin": "GRAM", "size": 42}], status={"g": "OPEN"},
+                orders={"g:open": {"known": True, "status": "filled"}})
+    out = h.step(book, [], io=io, now_ms=7 * 24 * H, conf=CONF)
+    assert book["g"]["state"] == "open" and ("cancel_exits", "GRAM") not in io.calls
+    assert any("left part of the position open" in e["error"] for e in out["errors"])
+    h.step(book, [], io=io, now_ms=7 * 24 * H + 60_000, conf=CONF)
+    assert io.closes == ["g:close", "g:close1"]
+    assert book["g"]["state"] == "closed" and ("cancel_exits", "GRAM") in io.calls
+
+
+def test_cancel_entry_rest_uses_the_record_oid_when_the_lookup_fails():
+    io = FakeIO()
+    assert h.cancel_entry_rest(_gram(), io) is True and ("cancel", "GRAM", 632888567464) in io.calls
+    assert h.cancel_entry_rest(_gram(oid=None), FakeIO()) is False
