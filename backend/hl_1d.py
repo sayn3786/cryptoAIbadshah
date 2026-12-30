@@ -568,6 +568,11 @@ def _shock_check(r: Dict[str, Any], io: Any, positions: Dict[str, Any], now_ms: 
         {"what": out["shocked"][-1], "symbol": r.get("symbol") or coin, "direction": r.get("direction"),
          "entry": r.get("fill_px") or r.get("entry"), "px": px, "at": now_ms, "filled_ms": r.get("filled_ms")})
     if mode == "full":
+        cancel_entry_rest(r, io, out)
+        if not _call(io, "confirm_flat", True, coin):
+            out["errors"].append({"coin": coin, "step": "fast-drop exit",
+                                  "error": "the full close left part of the position open - stop kept"})
+            return None
         io.cancel_exits(coin)
         r.update(state="closed", closed_ms=now_ms,
                  reason=f"closed on a fast drop ({mv:+.2f}R in {SHOCK_WINDOW_H}h, before TP1)")
@@ -820,6 +825,7 @@ def step(book: Dict[str, Dict[str, Any]], picks: List[Dict[str, Any]], *, io: An
                                       "error": "position missing from one read but not confirmed flat - kept open"})
                 continue
             r.update(state="closed", closed_ms=now_ms, reason=hl_exit_text(r, io))
+            cancel_entry_rest(r, io, out)
             io.cancel_exits(coin)
             out["closed"].append(r)
             continue
@@ -845,8 +851,17 @@ def step(book: Dict[str, Dict[str, Any]], picks: List[Dict[str, Any]], *, io: An
             why = ended_text(st, _detail(io, sid), filled=True)
         if why:
             try:
-                ok, detail = io.accepted(io.close(coin, io.cloid(sid, "close")))
-                if ok:
+                cancel_entry_rest(r, io, out)            # first, so no part of the entry fills after
+                ok, detail = io.accepted(io.close(coin, io.cloid(sid, close_intent(r))))
+                if ok and not _call(io, "confirm_flat", True, coin):
+                    # A market close is immediate-or-cancel: on a thin book it can fill only
+                    # PART. Keep the stop and targets (reduce-only, they cover what is left)
+                    # and the record open; the next pass closes the rest with a new id.
+                    r["close_tries"] = int(r.get("close_tries") or 0) + 1
+                    out["errors"].append({"coin": coin, "step": "close",
+                                          "error": "market close left part of the position open - "
+                                                   "stop kept, retried next pass"})
+                elif ok:
                     io.cancel_exits(coin)
                     r.update(state="closed", closed_ms=now_ms, reason=why)
                     out["closed"].append(r)
@@ -1040,6 +1055,41 @@ def step(book: Dict[str, Dict[str, Any]], picks: List[Dict[str, Any]], *, io: An
 def _call(io: Any, name: str, default: Any, *a: Any) -> Any:
     fn = getattr(io, name, None)
     return default if fn is None else fn(*a)
+
+
+def cancel_entry_rest(r: Dict[str, Any], io: Any, out: Optional[Dict[str, Any]] = None) -> bool:
+    """Cancel what is still RESTING of this trade's own entry order (a limit
+    entry that filled only in part). Called whenever a trade ends: cancel_exits
+    removes only reduce-only orders, so the unfilled part of the entry used to
+    stay live and could fill later with no stop and no record (GRAM, Dec 2026:
+    42 placed, 28 filled; the other 14 filled after the trade had closed).
+    True when a cancel was sent. Never raises."""
+    coin = r.get("coin")
+    try:
+        o = io.order(r["cloid"]) if r.get("cloid") else None
+    except Exception:                                    # noqa: BLE001
+        o = None
+    status = str((o or {}).get("status") or "").lower()
+    if o is not None and o.get("known", True) and status and status != "open":
+        return False                                     # filled / canceled / rejected: nothing rests
+    oid = (o or {}).get("oid") if (o or {}).get("oid") is not None else r.get("oid")
+    if oid is None or not coin:
+        return False
+    try:
+        io.cancel(coin, oid)
+        r["entry_rest_cancelled"] = True
+        return True
+    except Exception as exc:                             # noqa: BLE001
+        if out is not None:
+            out["errors"].append({"coin": coin, "step": "cancel entry rest", "error": type(exc).__name__})
+        return False
+
+
+def close_intent(r: Dict[str, Any]) -> str:
+    """The client-id intent for a market close: a retry after a PARTIAL close
+    needs a new id (the exchange rejects a re-used one as a duplicate)."""
+    n = int(r.get("close_tries") or 0)
+    return "close" if not n else f"close{n}"
 
 
 UNKNOWN_GRACE_MS = 10 * 60_000
