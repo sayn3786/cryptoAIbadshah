@@ -32,7 +32,13 @@ def snapshot():
     entries = [{k: row.get(k) for k in fields} for row in audit
                if row.get("direction") == "SHORT" and row.get("event") == "entry"
                and row.get("protection") == "STOP_CONFIRMED"]
-    return dict(network="testnet", short_entries=entries,
+    # Keep the three existing reports usable if the new journal cannot be read.
+    try:
+        import scalp_btc_fast_shadow
+        btc_fast = scalp_btc_fast_shadow.report("production")
+    except Exception:
+        btc_fast = {"status": "unavailable"}
+    return dict(network="testnet", short_entries=entries, btc_fast=btc_fast,
                 paired=scalp_paired_shadow.report("production"),
                 rf=scalp_rf_shadow.report("production"),
                 signal=scalp_signal_shadow.report("production"))
