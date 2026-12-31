@@ -7,6 +7,10 @@ from datetime import datetime, timedelta, timezone
 from http.client import HTTPSConnection
 from pathlib import Path
 
+BACKEND = str(Path(__file__).resolve().parents[1]/"backend")
+if BACKEND not in sys.path:
+    sys.path.insert(0, BACKEND)
+
 FILE = Path.home()/".config"/"cryptostars"/"scalp-ml-read"
 HOST = "cryptomarket-sigma.vercel.app"
 
@@ -53,7 +57,6 @@ def check(data):
                    and v["placed"] == e["placed"]), None)
         match = None
         if rf:
-            sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"backend"))
             from scalp_rf_v1 import FIELDS
             from scalp_paired_shadow import predict
             scores = predict([rf["features"][k] for k in FIELDS])
@@ -68,8 +71,73 @@ def check(data):
     if out["disagreements"] != p["disagreements"]:
         raise ValueError("disagreement count")
     # First possible 15m scan after PR 632 went live, 2026-12-24 09:00 UTC.
-    out["unmatched_audit"] = [k for k in audit if k[1] >= 1798102800000 and k not in seen]
+    out["unmatched_audit"] = [k for k in audit if type(k[1]) is int and k[1] >= 1798102800000 and k not in seen]
+    try:
+        out["btc_fast"] = check_btc(data.get("btc_fast"), data["short_entries"], r)
+    except (KeyError, TypeError, ValueError, OverflowError, AttributeError):
+        out["btc_fast"] = {"status": "invalid"}
     return out
+
+
+# First complete 15m slot after the PR 643 production rollout.
+BTC_START = 1798642800000
+
+
+def check_btc(report, entries, rf):
+    if report is None:
+        return {"status": "unavailable"}
+    state = report["status"]
+    if state in ("inactive", "unavailable"):
+        return {"status": state}
+    events = report["events"]
+    count = len(events)
+    resolved = report["resolved"]
+    expected = "complete" if resolved == 50 else "awaiting_outcomes" if count == 50 else "tracking"
+    if (state != expected or report["goal"] != 50 or report["threshold"] != .4
+            or count != report["count"] or not 0 <= resolved <= count <= 50):
+        raise ValueError("invalid study state")
+
+    def key(e):
+        return e["symbol"], e["slot"], e["placed"]
+
+    audit = {(a.get("coin") or a["symbol"], a["signal_slot_ms"], a["at_ms"]) for a in entries
+             if type(a.get("signal_slot_ms")) is int and a["signal_slot_ms"] >= BTC_START}
+    baseline = {key(e): e for e in rf["events"]}
+    seen = set()
+    checks = []
+    from scalp_rf_shadow import probability
+    from scalp_rf_v1 import FIELDS
+    for e in events:
+        k = key(e)
+        closes, x = e["btc_closes"], e["features"]
+        if (k[1] < BTC_START or k[1] != k[2] // 900000 * 900000 or k[:2] in seen
+                or len(closes) != 5 or len(x) != len(FIELDS)
+                or not all(type(v) in (float, int) and math.isfinite(v) for v in closes + x)
+                or min(closes) <= 0):
+            raise ValueError("invalid BTC evidence")
+        seen.add(k[:2])
+        score = probability(x)
+        turn = closes[3] < closes[0] and closes[4] > closes[3]
+        skip = score < .4 or turn
+        other = baseline.get(k)
+        checks.append(dict(symbol=k[0], slot=k[1], audit=k in audit, probability=score,
+                           reversal=turn, would_skip=skip,
+                           rf_match=(other["probability"] == score and
+                                     x == [other["features"][f] for f in FIELDS]) if other else None,
+                           recomputed_match=(score == e["probability"] and e["reversal"] is turn
+                                             and e["ml_skip"] is (score < .4)
+                                             and e["would_skip"] is skip)))
+    closed = {key(o) for o in report["outcomes"]}
+    if (len(closed) != resolved or len(report["outcomes"]) != resolved
+            or not closed.issubset(map(key, events))
+            or report["would_skip"] != sum(e["would_skip"] for e in events)):
+        raise ValueError("invalid BTC totals")
+    # Missing bars can legitimately exclude an entry. Do not call it a lost trade.
+    unmatched = sorted(audit - set(map(key, events))) if count < 50 else []
+    return dict(status=state, count=count, resolved=resolved, goal=50, threshold=.4,
+                events=checks, unmatched_audit=unmatched,
+                **{k: report[k] for k in ("actual", "retained_only", "net_change", "would_skip",
+                                          "missed_winners", "avoided_losses", "btc_only_skips")})
 
 
 if __name__ == "__main__":

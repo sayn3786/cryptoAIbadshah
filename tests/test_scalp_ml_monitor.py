@@ -29,7 +29,7 @@ def test_isolation(client, monkeypatch):
     import auth
     import hl_account
     for path in ("/api/hl/scalp", "/api/hl/scalp/rf-shadow", "/api/hl/scalp/paired-shadow",
-                 "/api/hl/scalp/signal-shadow"):
+                 "/api/hl/scalp/signal-shadow", "/api/hl/scalp/btc-fast-shadow"):
         assert client.get(path, headers=AUTH).status_code in (401, 403)
     assert client.post(PATH, headers=AUTH).status_code in (401, 405)
     for enabled in (True, False):
@@ -49,7 +49,7 @@ def test_isolation(client, monkeypatch):
 def test_snapshot(client, monkeypatch):
     import kv
     import json
-    for module in ("scalp_paired_shadow", "scalp_rf_shadow", "scalp_signal_shadow"):
+    for module in ("scalp_btc_fast_shadow", "scalp_paired_shadow", "scalp_rf_shadow", "scalp_signal_shadow"):
         monkeypatch.setattr(module+".report", lambda env: {"status": "tracking"})
     row = dict(symbol="ETH", coin="ETH", direction="SHORT", event="entry",
                protection="STOP_CONFIRMED", signal_slot_ms=1, at_ms=2, size=10)
@@ -58,7 +58,7 @@ def test_snapshot(client, monkeypatch):
     response = client.get(PATH, headers=AUTH)
     assert response.status_code == 200 and "no-store" in response.headers["Cache-Control"]
     result = response.get_json()
-    assert result["paired"] == result["signal"] == result["rf"] == {"status": "tracking"}
+    assert result["btc_fast"] == result["paired"] == result["signal"] == result["rf"] == {"status": "tracking"}
     assert result["short_entries"] == [dict(symbol="ETH", coin="ETH", signal_slot_ms=1,
                                             at_ms=2, protection="STOP_CONFIRMED")]
     monkeypatch.setattr(kv, "get_strict", lambda k: "invalid")
@@ -87,3 +87,50 @@ def test_reader_reconciliation():
     data["rf"]["events"].append(rf)
     with pytest.raises(ValueError):
         check(data)
+
+
+def test_btc_unavailable_is_isolated(client, monkeypatch):
+    import kv
+    monkeypatch.setattr(kv, "get_strict", lambda k: "[]")
+    for module in ("scalp_paired_shadow", "scalp_rf_shadow", "scalp_signal_shadow"):
+        monkeypatch.setattr(module+".report", lambda env: {"status": "tracking"})
+
+    def failed(env):
+        raise TimeoutError("private detail")
+
+    monkeypatch.setattr("scalp_btc_fast_shadow.report", failed)
+    response = client.get(PATH, headers=AUTH)
+    assert response.status_code == 200
+    assert response.get_json()["btc_fast"] == {"status": "unavailable"}
+    assert response.get_json()["paired"]["status"] == "tracking"
+
+
+def test_btc_verify_and_detect_mismatch():
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+    from read_scalp_ml import check_btc, BTC_START
+    from scalp_rf_v1 import FIELDS
+    import scalp_btc_fast_shadow as study
+
+    x = [106, 20, 5, 44.6, 24.8, 1.12, 1.92, 1, 2]
+    p = study.rf.probability(x)
+    assert p > .4
+    key = dict(symbol="ETH", slot=BTC_START, placed=BTC_START+90000)
+    event = dict(key, probability=p, features=x, btc_closes=[100,99,98,97,98],
+                 reversal=True, ml_skip=False, would_skip=True)
+    entries = [dict(coin="ETH", signal_slot_ms=BTC_START, at_ms=key["placed"])]
+    rf = dict(events=[dict(key, probability=p, features=dict(zip(FIELDS, x)))])
+    assert check_btc(None, entries, rf)["status"] == "unavailable"
+    empty = check_btc(study.summarize([], []), entries, rf)
+    assert empty["count"] == 0 and len(empty["unmatched_audit"]) == 1
+    report = study.summarize([event], [])
+    checked = check_btc(report, entries, rf)
+    assert not checked["unmatched_audit"]
+    row, = checked["events"]
+    assert row["audit"] and row["rf_match"] and row["recomputed_match"] and row["would_skip"]
+    event["btc_closes"][-1] = 96
+    assert not check_btc(report, entries, rf)["events"][0]["recomputed_match"]
+    with pytest.raises(ValueError):
+        check_btc(study.summarize([event, event], []), entries, rf)
+    event["btc_closes"] = []
+    with pytest.raises(ValueError):
+        check_btc(report, entries, rf)
