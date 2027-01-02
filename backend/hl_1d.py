@@ -568,11 +568,13 @@ def _shock_check(r: Dict[str, Any], io: Any, positions: Dict[str, Any], now_ms: 
         {"what": out["shocked"][-1], "symbol": r.get("symbol") or coin, "direction": r.get("direction"),
          "entry": r.get("fill_px") or r.get("entry"), "px": px, "at": now_ms, "filled_ms": r.get("filled_ms")})
     if mode == "full":
-        cancel_entry_rest(r, io, out)
-        if not _call(io, "confirm_flat", True, coin):
+        entry_gone = cancel_entry_rest(r, io, out)
+        if not _call(io, "confirm_flat", False, coin):
             out["errors"].append({"coin": coin, "step": "fast-drop exit",
                                   "error": "the full close left part of the position open - stop kept"})
             return None
+        if not entry_gone:
+            return "cleanup_pending"                     # keep the record and protection
         io.cancel_exits(coin)
         r.update(state="closed", closed_ms=now_ms,
                  reason=f"closed on a fast drop ({mv:+.2f}R in {SHOCK_WINDOW_H}h, before TP1)")
@@ -808,9 +810,12 @@ def step(book: Dict[str, Dict[str, Any]], picks: List[Dict[str, Any]], *, io: An
                 out["filled"].append(r)
             elif now_ms - r["placed_ms"] >= FILL_MS or (st and st not in WORKING):
                 try:
-                    oid = r.get("oid") if r.get("oid") is not None else ((o or {}).get("oid") if guard else None)
-                    if oid is not None:
-                        io.cancel(coin, oid)
+                    if not cancel_entry_rest(r, io, out):
+                        continue
+                    if not _call(io, "confirm_flat", False, coin):
+                        out["errors"].append({"coin": coin, "step": "cancel", "error":
+                                              "position not confirmed flat after entry cleanup - kept pending"})
+                        continue
                     r.update(state="cancelled", closed_ms=now_ms,
                              reason="our limit order did not fill within 24 hours - cancelled" if now_ms - r["placed_ms"] >= FILL_MS
                              else ended_text(st, _detail(io, sid), filled=False))
@@ -824,18 +829,30 @@ def step(book: Dict[str, Dict[str, Any]], picks: List[Dict[str, Any]], *, io: An
                 out["errors"].append({"coin": coin, "step": "close check",
                                       "error": "position missing from one read but not confirmed flat - kept open"})
                 continue
+            if not cancel_entry_rest(r, io, out):
+                continue
+            # A remaining entry could have filled between the first position
+            # read and its cancellation. Only retire after a FRESH flat read.
+            if not _call(io, "confirm_flat", False, coin):
+                out["errors"].append({"coin": coin, "step": "close check",
+                                      "error": "position not confirmed flat after entry cleanup - kept open"})
+                continue
             r.update(state="closed", closed_ms=now_ms, reason=hl_exit_text(r, io))
-            cancel_entry_rest(r, io, out)
             io.cancel_exits(coin)
             out["closed"].append(r)
             continue
+        entry_gone = None
+        if r.get("entry_cleanup_pending"):
+            # A previous close left the exact entry unresolved. Retry only
+            # that cleanup; keep normal management of any remaining exposure.
+            entry_gone = cancel_entry_rest(r, io, out)
         try:
             if r.get("size"):
                 _repair_tps(r, io, table, out, _live_size(r, positions), now_ms)
         except Exception as exc:                         # noqa: BLE001 - never blocks the exits below
             out["errors"].append({"coin": coin, "step": "tp repair", "error": type(exc).__name__})
         try:
-            if _shock_check(r, io, positions, now_ms, out, conf.get("shock_mode")) == "closed":
+            if _shock_check(r, io, positions, now_ms, out, conf.get("shock_mode")) in ("closed", "cleanup_pending"):
                 continue
         except Exception as exc:                         # noqa: BLE001 - never blocks the exits below
             out["errors"].append({"coin": coin, "step": "fast-drop exit", "error": type(exc).__name__})
@@ -851,9 +868,12 @@ def step(book: Dict[str, Dict[str, Any]], picks: List[Dict[str, Any]], *, io: An
             why = ended_text(st, _detail(io, sid), filled=True)
         if why:
             try:
-                cancel_entry_rest(r, io, out)            # first, so no part of the entry fills after
+                if entry_gone is None:
+                    entry_gone = cancel_entry_rest(r, io, out)
+                # Still perform the existing risk-reducing close even if
+                # cancellation is unresolved, but never retire its record.
                 ok, detail = io.accepted(io.close(coin, io.cloid(sid, close_intent(r))))
-                if ok and not _call(io, "confirm_flat", True, coin):
+                if ok and not _call(io, "confirm_flat", False, coin):
                     # A market close is immediate-or-cancel: on a thin book it can fill only
                     # PART. Keep the stop and targets (reduce-only, they cover what is left)
                     # and the record open; the next pass closes the rest with a new id.
@@ -861,6 +881,10 @@ def step(book: Dict[str, Dict[str, Any]], picks: List[Dict[str, Any]], *, io: An
                     out["errors"].append({"coin": coin, "step": "close",
                                           "error": "market close left part of the position open - "
                                                    "stop kept, retried next pass"})
+                elif ok and not entry_gone:
+                    # A fresh fill may appear later; an accepted close has
+                    # used this client id even if the entry remains unknown.
+                    r["close_tries"] = int(r.get("close_tries") or 0) + 1
                 elif ok:
                     io.cancel_exits(coin)
                     r.update(state="closed", closed_ms=now_ms, reason=why)
@@ -1057,32 +1081,85 @@ def _call(io: Any, name: str, default: Any, *a: Any) -> Any:
     return default if fn is None else fn(*a)
 
 
+# Explicitly terminal orderStatus values (limit entries, not triggers).
+# Unknown or malformed statuses do not prove that a resting entry is gone.
+_ENTRY_TERMINAL = {
+    "filled", "canceled", "cancelled", "rejected", "margincanceled",
+    "vaultwithdrawalcanceled", "openinterestcapcanceled", "selftradecanceled",
+    "reduceonlycanceled", "siblingfilledcanceled", "delistedcanceled",
+    "liquidatedcanceled", "scheduledcancel", "tickrejected",
+    "mintradentlrejected", "perpmarginrejected",
+    "reduceonlyrejected", "badalopxrejected", "ioccancelrejected",
+    "badtriggerpxrejected", "marketordernoliquidityrejected",
+    "positionincreaseatopeninterestcaprejected", "positionflipatopeninterestcaprejected",
+    "tooaggressiveatopeninterestcaprejected", "openinterestincreaserejected",
+    "insufficientspotbalancerejected", "oraclerejected", "perpmaxpositionrejected",
+}
+
+
 def cancel_entry_rest(r: Dict[str, Any], io: Any, out: Optional[Dict[str, Any]] = None) -> bool:
-    """Cancel what is still RESTING of this trade's own entry order (a limit
-    entry that filled only in part). Called whenever a trade ends: cancel_exits
-    removes only reduce-only orders, so the unfilled part of the entry used to
-    stay live and could fill later with no stop and no record (GRAM, Dec 2026:
-    42 placed, 28 filled; the other 14 filled after the trade had closed).
-    True when a cancel was sent. Never raises."""
-    coin = r.get("coin")
-    try:
-        o = io.order(r["cloid"]) if r.get("cloid") else None
-    except Exception:                                    # noqa: BLE001
-        o = None
-    status = str((o or {}).get("status") or "").lower()
-    if o is not None and o.get("known", True) and status and status != "open":
-        return False                                     # filled / canceled / rejected: nothing rests
-    oid = (o or {}).get("oid") if (o or {}).get("oid") is not None else r.get("oid")
-    if oid is None or not coin:
+    """True only when a fresh exact-order lookup proves the original entry
+    terminal. A cancel call can return a rejection inside HTTP 200, or race
+    with a fill. Do not retire the book record on acknowledgment alone."""
+    coin, cloid, oid = r.get("coin"), r.get("cloid"), r.get("oid")
+
+    def unresolved(detail):
+        r["entry_cleanup_pending"] = True
+        r.pop("entry_rest_cancelled", None)             # old optimistic flag is not evidence
+        if out is not None:
+            out["errors"].append({"coin": coin, "step": "cancel entry rest", "error": detail})
         return False
+
+    def read(ref):
+        try:
+            return io.order(ref) if ref is not None and ref != "" else None
+        except Exception:                              # noqa: BLE001
+            return None
+
+    def identity_ok(o, expected_oid):
+        return (isinstance(o, dict) and o.get("known") is True
+                and bool(coin) and _ckey(o.get("coin")) == _ckey(coin)
+                and o.get("oid") is not None
+                and (expected_oid is None or str(o["oid"]) == str(expected_oid)))
+
+    def terminal(o):
+        return str(o.get("status") or "").lower() in _ENTRY_TERMINAL
+
+    def resolved(o):
+        r.pop("entry_cleanup_pending", None)
+        r["oid"] = o["oid"]                            # retain an ID found through the client id
+        if str(o.get("status") or "").lower() in ("canceled", "cancelled"):
+            r["entry_rest_cancelled"] = True
+        else:
+            r.pop("entry_rest_cancelled", None)
+        return True
+
+    if not coin or (not cloid and oid is None):
+        return unresolved("entry order identity unavailable - kept active")
+    o = read(cloid)
+    if isinstance(o, dict) and o.get("known") is True:
+        if not identity_ok(o, oid):
+            return unresolved("entry order identity mismatch - kept active")
+        oid = o["oid"]                                 # exact client-ID lookup supplies the oid
+        r["oid"] = oid                                # preserve it even if cancellation is unresolved
+    elif oid is not None:
+        o = read(oid)
+        if isinstance(o, dict) and o.get("known") is True and not identity_ok(o, oid):
+            return unresolved("entry order identity mismatch - kept active")
+    if identity_ok(o, oid) and terminal(o):
+        return resolved(o)
+    if oid is None:
+        return unresolved("entry order id unavailable - kept active")
     try:
         io.cancel(coin, oid)
-        r["entry_rest_cancelled"] = True
-        return True
-    except Exception as exc:                             # noqa: BLE001
-        if out is not None:
-            out["errors"].append({"coin": coin, "step": "cancel entry rest", "error": type(exc).__name__})
-        return False
+    except Exception:                                  # noqa: BLE001
+        pass                                           # a timed-out cancel may have succeeded
+    # Re-read the exact oid, including when the cancel returned an error.
+    # Only a verified terminal state is proof; never trust a cached flag.
+    final = read(oid)
+    if identity_ok(final, oid) and terminal(final):
+        return resolved(final)
+    return unresolved("entry cancellation not confirmed by exchange - kept active")
 
 
 def close_intent(r: Dict[str, Any]) -> str:
