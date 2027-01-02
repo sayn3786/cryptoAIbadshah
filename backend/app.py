@@ -10434,6 +10434,12 @@ def _scalp_hl(setups, now_ms, reads=None, *, observation_pilot=None, btc_bars=No
                 scalp_btc_fast_shadow.observe(env, acct, setups, decisions, recs, now_ms, btc_bars)
             except Exception as exc:
                 app.logger.warning("Scalp BTC fast shadow skipped (%s)", type(exc).__name__)
+        if os.getenv("SCALP_ADAPTIVE_BTC_SHADOW") == "1":
+            try:
+                import scalp_adaptive_shadow
+                scalp_adaptive_shadow.observe(env, acct, setups, decisions, recs, now_ms, btc_bars)
+            except Exception as exc:
+                app.logger.warning("Scalp adaptive BTC shadow skipped (%s)", type(exc).__name__)
     return out
 
 
@@ -10580,7 +10586,7 @@ def _scalp_run(now_ms=None, *, fetch_fn=None, read_fn=None, observation_pilot=No
         _scalp_private(_sl.message(new, auto=_sl.auto_enabled()))
     pilot_kwargs = ({"observation_pilot": observation_pilot}
                     if observation_pilot is not None else {})
-    if os.getenv("SCALP_BTC_FAST_SHADOW") == "1":
+    if os.getenv("SCALP_BTC_FAST_SHADOW") == "1" or os.getenv("SCALP_ADAPTIVE_BTC_SHADOW") == "1":
         pilot_kwargs["btc_bars"] = signal_bars.get("BTC")
     hl = _scalp_hl(new, now_ms, reads=reads, **pilot_kwargs)
     if observation_pilot is not None:
@@ -10818,6 +10824,18 @@ def api_scalp_btc_fast_shadow():
     try:
         import scalp_btc_fast_shadow
         return jsonify(scalp_btc_fast_shadow.report(_deploy_env())), 200, {"Cache-Control": "no-store"}
+    except Exception:
+        return jsonify({"status": "unavailable"}), 503, {"Cache-Control": "no-store"}
+
+
+@app.get("/api/hl/scalp/adaptive-btc-shadow")
+def api_scalp_adaptive_shadow():
+    guard = _require_hl_admin()
+    if guard:
+        return guard
+    try:
+        import scalp_adaptive_shadow
+        return jsonify(scalp_adaptive_shadow.report(_deploy_env())), 200, {"Cache-Control": "no-store"}
     except Exception:
         return jsonify({"status": "unavailable"}), 503, {"Cache-Control": "no-store"}
 

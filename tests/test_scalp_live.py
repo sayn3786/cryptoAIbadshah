@@ -1355,7 +1355,7 @@ def test_deployed_scalp_limits_and_maximum_valid_score(monkeypatch):
     assert not sl.valid_engine_score({"strength": 99.99})
 
 
-@pytest.mark.parametrize("observer", ["scalp_rf_shadow", "scalp_paired_shadow", "scalp_btc_fast_shadow"])
+@pytest.mark.parametrize("observer", ["scalp_rf_shadow", "scalp_paired_shadow", "scalp_btc_fast_shadow", "scalp_adaptive_shadow"])
 def test_rf_failure_after_unlock_does_not_change_book(app_mod, hl_fake, monkeypatch, observer):
     import scalp_rf_shadow
     import scalp_expiry_shadow
@@ -1369,6 +1369,7 @@ def test_rf_failure_after_unlock_does_not_change_book(app_mod, hl_fake, monkeypa
         raise TimeoutError()
 
     monkeypatch.setattr(scalp_rf_shadow, "observe", lambda *a: None)
+    monkeypatch.setenv("SCALP_ADAPTIVE_BTC_SHADOW", "1")
     monkeypatch.setenv("SCALP_BTC_FAST_SHADOW", "1")
     monkeypatch.setattr(observer + ".observe", broken)
     out = app_mod._scalp_hl([_setup("ETH")], H)
@@ -1408,18 +1409,24 @@ def test_rf_would_skip_still_opens_protected_short(app_mod, hl_fake, monkeypatch
                  target=98, rr=2, slot_ms=H, quality=GOOD_Q,
                  score_detail=dict(base=81, context=dict(points=20), h1=5, final=106,
                                    passes=True, regime=dict(chop=42, adx=23, atr_vs_median=1)))
+    monkeypatch.setenv("SCALP_ADAPTIVE_BTC_SHADOW", "1")
     monkeypatch.setenv("SCALP_BTC_FAST_SHADOW", "1")
     bars = [dict(timestamp=H-(5-i)*900000, close=p) for i,p in enumerate([100,99,98,97,98])]
+    bars = [dict(timestamp=H-i*900000, close=100) for i in range(97,5,-1)] + bars
     out = app_mod._scalp_hl([setup], H, btc_bars=bars)
     assert out["results"][0]["protection"] == "STOP_CONFIRMED"
     assert app_mod._scalp_records()["ETH"]["state"] == "open"
     assert rf.report("production")["would_skip"] == 1
     with app_mod.app.test_request_context():
         monkeypatch.setattr(app_mod, "_hl_admin_ok", lambda: False)
+        assert app_mod.api_scalp_adaptive_shadow()[1] == 401
         assert app_mod.api_scalp_btc_fast_shadow()[1] == 401
         assert app_mod.api_scalp_paired_shadow()[1] == 401
         assert app_mod.api_scalp_rf_shadow()[1] == 401
         monkeypatch.setattr(app_mod, "_hl_admin_ok", lambda: True)
+        response, status, headers = app_mod.api_scalp_adaptive_shadow()
+        assert status == 200 and headers["Cache-Control"] == "no-store"
+        assert response.get_json()["count"] == 1
         response, status, headers = app_mod.api_scalp_btc_fast_shadow()
         assert status == 200 and headers["Cache-Control"] == "no-store"
         assert response.get_json()["would_skip"] == 1
